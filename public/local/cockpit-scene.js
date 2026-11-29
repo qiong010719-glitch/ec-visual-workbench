@@ -119,7 +119,9 @@
       const key=new THREE.DirectionalLight(0xe0f4ff,2.6);key.position.set(-3,5,5);world.add(key);
       const rim=new THREE.PointLight(0x9ac6f5,40,20);rim.position.set(4,2,-2);world.add(rim);
       const fill=new THREE.PointLight(0xd8cbb0,26,20);fill.position.set(-4,1,3);world.add(fill);
-      api.ready=true;stage.dataset.scene='ready';stage.dataset.pipeline='physical-transmission+bloom+fxaa';api.select(selected);resize();renderFrame(performance.now());startIntro();requestFrame();
+      api.ready=true;stage.dataset.scene='ready';stage.dataset.pipeline='physical-transmission+bloom+fxaa';api.select(selected);resize();renderFrame(performance.now());
+      if (document.documentElement.dataset.workspaceFirstPage === 'true') startIntro();
+      requestFrame();
       on(renderer.domElement,'webglcontextlost',event=>{event.preventDefault();finishIntro(true);restoreFallback();replay.disabled=true;renderer.domElement.style.display='none';status.hidden=false;status.textContent='3D 渲染已暂停，可使用平面视图继续。';cancelAnimationFrame(frame);frame=0;});
     }catch(error){
       finishIntro(true);restoreFallback();composer?.passes.forEach(pass=>pass.dispose?.());composer?.dispose();renderer?.dispose();renderer?.domElement.remove();

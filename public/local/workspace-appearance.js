@@ -10,6 +10,15 @@
   const path = location.pathname.replace(/\/+$/, '') || '/';
   const entry = ({'/':'overview','/app':'overview','/cockpit.html':'overview','/products':'products','/workspace.html':'products','/sourcing':'sourcing','/sourcing.html':'sourcing','/sourcing/free':'sourcing','/free-sourcing.html':'sourcing','/sourcing/listing':'listings','/listing-workflow.html':'listings','/tasks':'tasks','/settings':'settings','/merchant.html':'settings','/listings':'listings','/listing':'listings','/temu/listings':'listings','/temu-listings.html':'listings','/platform-listings.html':'listings'})[path] || 'content';
   root.dataset.workspaceEntry = entry;
+  try {
+    const sessionKey = 'commerce-workspace-opened';
+    if (!sessionStorage.getItem(sessionKey)) {
+      sessionStorage.setItem(sessionKey, '1');
+      root.dataset.workspaceFirstPage = 'true';
+    }
+  } catch {
+    // 无法记录本次会话时，仍可通过总览按钮手动播放开场。
+  }
   // The observer runs while HTML is parsed, before painting the initial navigation.
   // Waiting for the closing header also covers streamed/incremental document parsing.
   function markCurrent() {

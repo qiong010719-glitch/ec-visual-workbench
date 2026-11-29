@@ -41,6 +41,12 @@ const ready=async page=>{
   await page.waitForFunction(()=>document.getElementById('cockpitIntro').hidden&&!document.getElementById('cockpitMain').inert);
 };
 const gotoHome=async page=>{await page.goto(base+'/cockpit.html',{waitUntil:'domcontentloaded'});await ready(page);};
+async function assertIntroStarted(page,expected,reason){
+  // 开场可能在断言前自然结束，阶段属性能区分“播放过”和“一直未播放”。
+  await page.waitForFunction(()=>['ready','fallback'].includes(document.getElementById('orbitStage')?.dataset.scene));
+  assert.equal(await page.locator('#orbitStage').getAttribute('data-scene'),'ready','开场回归场景需要可用的 WebGL');
+  assert.equal(await page.locator('#cockpitIntro').evaluate(el=>el.hasAttribute('data-phase')),expected,reason);
+}
 const makeContext=async(options={},disableWebGL=false)=>{
   const context=await browser.newContext({viewport:{width:1440,height:1000},...options});
   context.setDefaultTimeout(15000);
@@ -73,7 +79,31 @@ try{
   mark('根路径与/app重定向到总览并保留查询参数');
   browser=await chromium.launch({channel:'msedge',headless:true});
   const context=await makeContext(),page=await context.newPage();
-  await gotoHome(page);
+  await page.goto(base);
+  await assertIntroStarted(page,true,'新工作台首次打开总览应自动播放');
+  await ready(page);
+  const overviewLink='.workbench-nav a[data-workspace-entry="overview"]';
+  await page.locator('.workbench-nav a[data-workspace-entry="products"]').click();
+  await page.waitForURL(base+'/products');
+  await page.locator(overviewLink).click();
+  await assertIntroStarted(page,false,'从商品库菜单回总览时不应自动播放');
+  await page.reload();
+  await assertIntroStarted(page,false,'刷新总览时不应自动播放');
+  await page.locator('#introReplay').click();
+  await assertIntroStarted(page,true,'手动点击重播应开始播放');
+  await ready(page);
+
+  const reopened=await makeContext({storageState:await context.storageState()});
+  const freshPage=await reopened.newPage();
+  await freshPage.goto(base);
+  await assertIntroStarted(freshPage,true,'保留本机偏好并新开工作台时应再次自动播放');
+  await freshPage.close();
+  const directEntry=await reopened.newPage();
+  await directEntry.goto(base+'/products');
+  await directEntry.locator(overviewLink).click();
+  await assertIntroStarted(directEntry,false,'直接打开商品库后回总览时不应自动播放');
+  await reopened.close();
+  mark('工作台首次开场、菜单返回、刷新、手动重播、重新打开及业务页直接进入均符合预期');
   assert.equal(await readNumber(page,'metricProducts'),2);
   assert.equal(await readNumber(page,'metricVersions'),3);
   assert.equal(await readNumber(page,'metricStores'),2);
