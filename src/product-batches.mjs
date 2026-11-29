@@ -38,14 +38,15 @@ export function createProductBatches({store,mediaDirectory,saveImage,multisets,e
       const recovered=p.qualityBlocked&&!problem&&group?.phase==='ready'&&titles.length===group.sets.length;
       const titleReview=group?reviewTitleFacts(titleContext(b,p,group).source,titles):null;
       const failures=group?.sets.flatMap((s,i)=>s.planning.status==='failed'?[`第 ${i+1} 套构思失败：${s.planning.error||'未取得完整方案'}`]:[])||[];
-      const error=recovered?null:failures.length?failures.join('\n'):checking?null:(p.qualityBlocked?problem:p.error||problem)||null;
       const {pendingTitles,...visible}=p;
+      if(group?.recommendation.status==='failed')return {...visible,group,titles,titleReview,status:'failed',error:group.recommendation.error};
+      const error=recovered?null:failures.length?failures.join('\n'):checking?null:(p.qualityBlocked?problem:p.error||problem)||null;
       return {...visible,group,titles,titleReview,status:checking?'planning':problem&&!active.has(b.id)?'attention':recovered?'ready':p.status,error};
     });
     let phase=b.phase;
     if(!active.has(b.id)){
       if(products.some(p=>p.group&&busy(p.group)))phase='planning';
-      else if(products.some(p=>qualityError(p.group)))phase='attention';
+      else if(products.some(p=>p.group?.recommendation.status==='failed'||qualityError(p.group)))phase='attention';
       else if(phase==='attention'&&products.every(p=>p.status==='ready'))phase='ready';
     }
     let titleLanguage;try{titleLanguage=marketLanguage(b.site);}catch{}
@@ -167,7 +168,9 @@ export function createProductBatches({store,mediaDirectory,saveImage,multisets,e
             if(b.stopRequested){b.phase='paused';return;}
             const group=multisets.create({request_id:'product_'+p.id,source:{platform:b.platform,image_workflow:'shared',design_scope:'main_count',image_count:b.imageCount,image_ratio:b.ratio,generation_mode:b.mode,visual_style:'scene_advertising',info_density:'high',scene_intensity:'high',product_name:p.description?p.name:p.recognition.productName,product_desc:p.description||p.recognition.description,product_fact_source:p.description?'user':'image',target_market:b.site,target_lang:'English',categorized_images:p.images},count:p.count,variation:'style',sharedAudience:'关注本产品已确认用途与外观的用户',model:b.model});p.groupId=group.id;save(b);
           }
-          let g=await settle(p.groupId);if(g.recommendation.status==='failed'){multisets.recommend(p.groupId);g=await settle(p.groupId);}
+          let g=await settle(p.groupId);
+          // 方向推荐由套图创建时发起，失败后只在该套图内显式重试。
+          if(g.recommendation.status==='failed'){p.status='pending';save(b);continue;}
           if(g.recommendation.status!=='completed')throw fail(g.recommendation.error||'方向推荐未完成');
           multisets.plan(p.groupId);g=await settle(p.groupId);
           if(g.sets.some(s=>s.planning.status!=='completed'))throw fail(g.sets.flatMap((s,i)=>s.planning.status!=='completed'?[`第 ${i+1} 套构思失败：${s.planning.error||'图片方案未完成'}`]:[]).join('\n'));

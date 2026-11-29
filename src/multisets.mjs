@@ -15,6 +15,8 @@ const fail=(status,message)=>Object.assign(new Error(message),{status});
 const id=()=>crypto.randomUUID();
 const requestId=value=>typeof value==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_-]{7,100}$/.test(value);
 const busy=task=>['pending','running'].includes(task?.status);
+const reviewRecommendation='方向推荐结果未知，请先在模型服务核对本次请求记录，再决定是否重新推荐。';
+const incompleteRecommendation=cause=>Object.assign(new Error(reviewRecommendation,{cause}),{code:'RECOMMENDATION_UNCONFIRMED'});
 const signature=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const sourceFields=['platform','workspace_product_id','image_workflow','image_ratio','image_count','product_name','product_desc','product_fact_source','generation_mode','visual_style','design_scope','custom_layout','target_market','target_lang','model_ethnicity','strict_requirements','text_depth','info_density','scene_intensity','category','category_confirmed','image_allocation','structure_notes','slot_directives','reference_ids','categorized_images'];
 
@@ -73,12 +75,17 @@ export async function recommendDirections(group,configuration){
   ]},configuration);
   const response=await new Promise((resolve,reject)=>{
     const request=(endpoint.protocol==='https:'?https:http).request(endpoint,{method:'POST',agent:false,signal:AbortSignal.timeout(timeout),headers:{'Content-Type':'application/json','Content-Length':Buffer.byteLength(body),'Accept-Encoding':'identity',Authorization:`Bearer ${configuration.PLANNER_API_KEY}`}},resolve);
-    request.on('error',reject);request.end(body);
+    request.on('error',cause=>reject(incompleteRecommendation(cause)));request.end(body);
   });
   if(response.statusCode<200||response.statusCode>=300){response.destroy();throw new Error(`方向推荐服务 HTTP ${response.statusCode}，未自动重试`);}
   let text='';response.setEncoding('utf8');
-  for await(const chunk of response){text+=chunk;if(text.length>2000000){response.destroy();throw new Error('方向推荐返回内容过大');}}
-  const completion=textResult(JSON.parse(text),configuration),choice=completion.choices?.[0];
+  try{
+    for await(const chunk of response){text+=chunk;if(text.length>2000000)break;}
+  }catch(cause){throw incompleteRecommendation(cause);}
+  if(text.length>2000000)throw new Error('方向推荐返回内容过大');
+  let envelope;
+  try{envelope=JSON.parse(text);}catch(cause){throw incompleteRecommendation(cause);}
+  const completion=textResult(envelope,configuration),choice=completion.choices?.[0];
   if(choice?.finish_reason==='length'||typeof choice?.message?.content!=='string')throw new Error('方向推荐不完整，请重新推荐');
   const data=JSON.parse(choice.message.content.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));
   return {source:'ai',directions:data.directions};
@@ -86,7 +93,7 @@ export async function recommendDirections(group,configuration){
 
 export function createMultiSetService({store,configuration,mediaDirectory,enqueue,submitPlan,submitImages,publicTask,retryDownload,directionPlanner,copyRewriter=rewriteCopy}){
   store.state.multisets ??= {};
-  for(const group of Object.values(store.state.multisets))if(group.recommendation.status==='running')group.recommendation={status:'failed',error:'服务重启，方向推荐结果未确认，请手动重试。'};
+  for(const group of Object.values(store.state.multisets))if(group.recommendation.status==='running')group.recommendation={...group.recommendation,status:'failed',needsReview:true,error:'上次服务已中断。'+reviewRecommendation};
   for(const group of Object.values(store.state.multisets))if(busy(group.copyRepair))group.copyRepair={...group.copyRepair,status:'failed',error:'上次文案修正被中断，原方案已保留，请检查后重试。'};
   store.save();
   const groups=store.state.multisets;
@@ -148,14 +155,15 @@ export function createMultiSetService({store,configuration,mediaDirectory,enqueu
   function recommend(group){
     if(group.locked)throw fail(409,'方向已确认，请新建批次调整方向');
     if(group.recommendation.status==='running')return;
-    group.recommendation={status:'running'};save(group);
+    const startedAt=new Date().toISOString();
+    group.recommendation={status:'running',startedAt};save(group);
     enqueue(async()=>{
       try{
         const result=await (directionPlanner||recommendDirections)(structuredClone(group),configuration);
         const directions=directionsFor(group,result.directions);
         group.sets=directions.map(direction=>({id:id(),direction,images:group.slots.map(slot=>({...slot,attempts:[]})),retries:{}}));
-        group.recommendation={status:'completed',source:result.source};group.revision++;save(group);
-      }catch(error){group.recommendation={status:'failed',error:String(error.message).slice(0,500)};save(group);}
+        group.recommendation={status:'completed',startedAt,source:result.source};group.revision++;save(group);
+      }catch(error){group.recommendation={status:'failed',startedAt,needsReview:error.code==='RECOMMENDATION_UNCONFIRMED',error:String(error.message).slice(0,500)};save(group);}
     });
   }
   function create(payload){

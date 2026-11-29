@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
 import path from 'node:path';
 import {buildPlan,splitPlan,planProduct} from '../src/planner.mjs';
 import {readCreativeCopy,headlineField} from '../src/creative-direction.mjs';
@@ -18,6 +19,61 @@ async function upstream(t,respond){
   return {requests,configuration:{PLANNER_BASE_URL:'http://127.0.0.1:'+server.address().port,PLANNER_API_KEY:'fixture-only',PLANNER_MODEL:'fixture',PLANNER_API_FORMAT:'responses',TITLE_API_FORMAT:'responses'}};
 }
 const reply=(res,text)=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify({status:'completed',output_text:typeof text==='string'?text:JSON.stringify(text)}));};
+
+for(const scenario of ['正常响应','处理后断开','响应正文中断']){
+  test('批量构思只提交一次方向推荐：'+scenario,async t=>{
+    const model=await upstream(t,async(body,res,attempt)=>{
+      const request=JSON.parse(body.input[0].content);
+      const directions=[{name:'展示画布细节',audience:request.sharedAudience,motivation:'观察画布纹理',scene:'画面局部',styleId:request.styles[0].id}];
+      if(attempt===1&&scenario==='处理后断开'){res.destroy();return;}
+      if(attempt===1&&scenario==='响应正文中断'){
+        res.writeHead(200,{'Content-Type':'application/json'});
+        res.write('{"status":',()=>res.destroy());
+        return;
+      }
+      reply(res,{directions});
+    });
+    const fixture=await merchantFixture({configuration:{WORKBENCH_FRESH:'true',...model.configuration},planner:async payload=>buildPlan(payload)});
+    t.after(async()=>{
+      await fixture.close();
+      assert.equal(fs.existsSync(fixture.dir),false,'本次模拟数据应已清理');
+    });
+    const imported=await fixture.api('/api/products/import-folder',{folder:fixture.input});
+    const batch=await fixture.api('/api/products',{requestId:'recommendation-once',storeKey:'merchant-ca',products:[{...imported.products[0],count:1}],imageCount:1,ratio:'1:1',mode:'fast'});
+    const route='/api/products/'+batch.id;
+    await fixture.api(route+'/plan',{});
+    const settled=await fixture.wait(route,b=>b.phase!=='planning');
+    assert.equal(model.requests.length,1,'一次批量构思只能发出一次推荐请求');
+    if(scenario==='正常响应'){
+      assert.equal(settled.phase,'ready',settled.products[0].error);
+      assert.equal(settled.products[0].group.recommendation.status,'completed');
+      return;
+    }
+    assert.equal(settled.phase,'attention');
+    const product=settled.products[0];
+    assert.match(product.error,/核对/);
+    assert.deepEqual(product.titles,[]);
+    const groupRoute='/api/temu/multisets/'+product.groupId;
+    const {recommendation}=await fixture.api(groupRoute);
+    assert.equal(recommendation.needsReview,true);
+    assert.equal(recommendation.status,'failed');
+    assert.ok(Number.isFinite(Date.parse(recommendation.startedAt)));
+
+    await fixture.api(route+'/plan',{});
+    const held=await fixture.wait(route,b=>b.phase!=='planning');
+    assert.equal(held.phase,'attention');
+    assert.deepEqual(held.products[0].group.recommendation,recommendation);
+    assert.equal(model.requests.length,1,'查看详情和再次继续批次应保留原请求供核对');
+
+    await fixture.api(groupRoute+'/recommend',{});
+    await fixture.wait(groupRoute,g=>g.recommendation.status==='completed');
+    await fixture.api(route+'/plan',{});
+    const recovered=await fixture.wait(route,b=>b.phase!=='planning');
+    assert.equal(recovered.phase,'ready',recovered.products[0].error);
+    assert.equal(recovered.products[0].groupId,product.groupId);
+    assert.equal(model.requests.length,2,'明确重新推荐后应只增加一次请求');
+  });
+}
 
 test('formatted headlines share one source span; within-set and cross-set conflicts repair only title fields',()=>{
   const plain='Clear and non-yellowing';
