@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import {platforms,platformFor} from './platforms.mjs';
 import {erpProviderFor} from './erp-providers.mjs';
 
@@ -9,6 +11,7 @@ const text=(value,max=30000)=>typeof value==='string'?value.trim().slice(0,max):
 const own=(value,key)=>Object.hasOwn(value,key);
 const platform=value=>value==='temu'?'temu':'amazon';
 const contentUrl=(id,target='amazon')=>'/content?product='+encodeURIComponent(id)+'&platform='+target;
+const numberedCode=/^P\d{3,}$/;
 const badKeys=new Set(['__proto__','prototype','constructor','password','cookie','authorization','token','access_token','accesstoken','refresh_token','refreshtoken','api_key','apikey','api_token','apitoken','secret','secret_key','client_secret','clientsecret','private_key','credentials']);
 
 // Persist only JSON application data. Provider/account credentials remain in settings.
@@ -66,6 +69,42 @@ function mergeVersions(previous=[],next=[]){
   const result=copy(previous);
   for(const version of next){const index=result.findIndex(v=>v.platform===version.platform&&v.id===version.id);if(index<0)result.push(copy(version));else result[index]=copy(version);}
   return result;
+}
+
+function sameImportedPhotos(previous,incoming,mediaDirectory){
+  if(!previous?.length||previous.length!==incoming.length)return false;
+  return previous.every((image,index)=>{
+    const urls=[image.url,incoming[index].url];
+    if(!urls.every(url=>/^\/media\/[\w-]+\.png$/i.test(url)))return false;
+    const [a,b]=urls.map(url=>path.join(mediaDirectory,path.basename(url)));
+    try{
+      return fs.statSync(a).size===fs.statSync(b).size&&fs.readFileSync(a).equals(fs.readFileSync(b));
+    }catch(error){
+      if(error.code==='ENOENT')return false;
+      throw error;
+    }
+  });
+}
+
+function importedFolderRecord(records,item,fixedCodes,mediaDirectory){
+  const directory=item.sourceDirectory,parent=path.dirname(directory),folderName=path.basename(directory);
+  const current=records.find(({source})=>source.directory===directory&&
+    (item.automaticCode?source.automaticCode:!source.automaticCode&&source.productCode===item.productCode));
+  if(current)return current;
+
+  // 老档案只保存当时选择的入口目录。P001 等顺序号不能证明某个中文子目录的身份。
+  const legacy=records.filter(({source,name})=>{
+    if(source.directory)return false;
+    const fromParent=path.relative(source.folder,parent)==='';
+    if(!fromParent&&path.relative(source.folder,directory)!=='')return false;
+    if(item.automaticCode)return numberedCode.test(source.productCode)&&!fixedCodes.has(source.productCode)&&name===folderName;
+    if(source.productCode!==item.productCode)return false;
+    if(fromParent&&source.productCode!==folderName)return false;
+    return !numberedCode.test(source.productCode)||name===folderName||name===item.name;
+  });
+  if(legacy.length!==1)return;
+  const [candidate]=legacy;
+  if(!numberedCode.test(candidate.source.productCode)||sameImportedPhotos(candidate.images,item.images,mediaDirectory))return candidate;
 }
 
 /** A shared index over the existing services, never a second execution engine.
@@ -270,15 +309,39 @@ export function createWorkspace({store,preferences,products,multisets,erp,sourci
   async function importFolder(input){
     if(!products?.importFolder)throw fail('当前环境没有本地素材导入功能',503);
     const result=await products.importFolder({...input,folder:input.folder||input.folderPath||input.path});
-    const imported=[];
-    for(const item of result.products||[]){
-      const identity=result.sourceFolder+'\n'+item.productCode,id='local_'+crypto.createHash('sha256').update(identity).digest('hex').slice(0,24),existing=state.products[id];
-      const fields=productFields(item,existing),at=now();
-      state.products[id]={...existing,id,...fields,source:{kind:'local-folder',folder:result.sourceFolder,productCode:item.productCode},versions:existing?.versions||[],url:contentUrl(id,context().platform),createdAt:existing?.createdAt||at,updatedAt:at};
-      imported.push(id);
+    const items=result.products;
+    if(!items.length)return {...result,revision:state.revision};
+    const records=Object.values(state.products).filter(p=>p.id.startsWith('local_')&&p.source?.kind==='local-folder');
+    const parent=path.dirname(items[0].sourceDirectory);
+    const fixedCodes=new Set(items.filter(item=>!item.automaticCode).map(item=>item.productCode));
+    // 为暂时移出目录的商品保留旧号，也为本批明确填写的货号留位。
+    const reserved=new Set(fixedCodes);
+    for(const {source} of records){
+      if(path.relative(source.folder,parent)===''||path.relative(path.dirname(source.directory||source.folder),parent)==='')reserved.add(source.productCode);
     }
-    if(imported.length)save();
-    return {...result,products:imported.map(getProduct),revision:state.revision};
+    let nextNumber=1;
+    const assigned=new Set(fixedCodes),mediaDirectory=path.join(store.directory,'media');
+    const at=now(),target=context().platform;
+    const imported=items.map(item=>{
+      const existing=importedFolderRecord(records,item,fixedCodes,mediaDirectory);
+      let productCode=item.productCode;
+      if(item.automaticCode){
+        if(existing&&!assigned.has(existing.source.productCode))productCode=existing.source.productCode;
+        else{
+          while(reserved.has(productCode))productCode='P'+String(nextNumber++).padStart(3,'0');
+        }
+        reserved.add(productCode);
+        assigned.add(productCode);
+      }
+      const identity=JSON.stringify([item.sourceDirectory,item.automaticCode?null:item.productCode]);
+      const id=existing?.id||'local_'+crypto.createHash('sha256').update(identity).digest('hex').slice(0,24);
+      const source={kind:'local-folder',folder:result.sourceFolder,directory:item.sourceDirectory,automaticCode:item.automaticCode,productCode};
+      return {...existing,id,...productFields({...item,productCode},existing),source,versions:existing?.versions||[],
+        url:contentUrl(id,target),createdAt:existing?.createdAt||at,updatedAt:at};
+    });
+    for(const record of imported)state.products[record.id]=record;
+    save();
+    return {...result,products:imported.map(record=>getProduct(record.id)),revision:state.revision};
   }
   function view(){return {revision:state.revision,products:catalog(),tasks:taskViews(),context:context(),platforms:copy(Object.values(platforms)),stores:storeViews()};}
   return {view,createProduct,updateProduct,context,designState,uiState,importFolder};

@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import sharp from 'sharp';
 import {Store} from '../src/store.mjs';
 import {createWorkspace} from '../src/workspace.mjs';
 import {createSettings} from '../src/settings.mjs';
@@ -114,15 +116,151 @@ test('legacy UI draft persistence uses scoped keys and refuses stale updates and
 });
 
 test('local folder ingestion reuses the existing importer and stable catalog identity',async t=>{
-  const f=fixture(t),calls=[];
-  const products={importFolder:async input=>{calls.push(input);return {sourceFolder:'C:\\Users\\merchant\\Desktop\\products',outputParent:'C:\\Users\\merchant\\Desktop\\results',label:'原图产品',ignoredFolders:[],products:[{id:'old-import-id',productCode:'CANVAS',name:'画',description:'原始事实',count:2,templateKey:'mother',images:[{url:'/media/original.png',filename:'产品主体图-1.png'}]}]};},create:()=>assert.fail('import must not create execution batch')};
+  const f=fixture(t),calls=[],folder=path.join(f.directory,'原图产品'),sourceDirectory=path.join(folder,'CANVAS');
+  fs.mkdirSync(sourceDirectory,{recursive:true});
+  const products={importFolder:async input=>{calls.push(input);return {sourceFolder:folder,outputParent:path.join(f.directory,'results'),label:'原图产品',ignoredFolders:[],products:[{id:'old-import-id',sourceDirectory,automaticCode:false,productCode:'CANVAS',name:'画',description:'原始事实',count:2,templateKey:'mother',images:[{url:'/media/original.png',filename:'产品主体图-1.png'}]}]};},create:()=>assert.fail('import must not create execution batch')};
   const workspace=createWorkspace({...f,products});
-  const result=await workspace.importFolder({folder:'C:\\Users\\merchant\\Desktop\\products'});
-  const repeat=await workspace.importFolder({folder:'C:\\Users\\merchant\\Desktop\\products'});
+  const result=await workspace.importFolder({folder});
+  const repeat=await workspace.importFolder({folder});
   assert.equal(result.products[0].id,repeat.products[0].id);assert.equal(workspace.view().products.length,1);
   assert.equal(result.products[0].productCode,'CANVAS');assert.equal(result.products[0].count,2);assert.equal(result.products[0].templateKey,'mother');
   assert.equal(result.products[0].source.kind,'local-folder');assert.equal(calls.length,2);
   assert.equal(f.store.state.productBatches,undefined);
+});
+
+async function writeFolderMedia(directory){
+  const media=path.join(directory,'media');
+  fs.mkdirSync(media,{recursive:true});
+  for(const [label,background] of [['A','#ff0000'],['B','#0000ff']]){
+    const png=await sharp({create:{width:1,height:1,channels:3,background}}).png({compressionLevel:0}).toBuffer();
+    for(const prefix of ['old','new'])fs.writeFileSync(path.join(media,prefix+'-'+label+'.png'),png);
+  }
+  return media;
+}
+
+function addLegacyFolderProduct(store,folder,name,productCode,image,versions){
+  const id='local_'+createHash('sha256').update(folder+'\n'+productCode).digest('hex').slice(0,24);
+  const product={id,name,productCode,images:[{url:image}],versions,description:'旧资料',source:{kind:'local-folder',folder,productCode},createdAt:'2026-11-20T12:00:00.000Z',updatedAt:'2026-11-20T12:00:00.000Z'};
+  store.state.workspace.products[id]=product;
+  return structuredClone(product);
+}
+
+async function legacyFolderFixture(t,firstProductName){
+  const f=fixture(t),parent=path.join(f.directory,'商品原图'),remaining=path.join(parent,'甲');
+  fs.mkdirSync(remaining,{recursive:true});
+  const media=await writeFolderMedia(f.directory);
+  const products={importFolder:async({folder})=>{
+    assert.ok(folder===parent||folder===remaining);
+    return {sourceFolder:folder,products:[{sourceDirectory:remaining,automaticCode:true,productCode:'P001',name:'甲',description:'甲的新资料',images:[{url:'/media/new-A.png'}]}]};
+  }};
+  const workspace=createWorkspace({...f,products});
+  const firstImage=firstProductName==='甲'?'/media/old-A.png':'/media/old-B.png';
+  const first=addLegacyFolderProduct(f.store,parent,firstProductName,'P001',firstImage,['amazon','temu'].map(platform=>({id:platform+'-B',platform,status:'completed',images:[{url:'/media/'+platform+'-B.png'}]})));
+  const second=addLegacyFolderProduct(f.store,parent,'甲','P002','/media/old-A.png',[]);
+  workspace.context({productId:first.id});
+  workspace.designState(second.id+':amazon',{data:{productId:second.id,name:'甲的设计草稿'}});
+  const reopen=()=>createWorkspace({...f,products,store:new Store(f.directory)});
+  return {parent,remaining,first,second,media,reopen};
+}
+
+for(const initialRoute of ['父目录','商品目录']){
+  test('首次从'+initialRoute+'重导旧档案时保留原商品 ID、货号和成品归属',async t=>{
+    const {parent,remaining,first,second,reopen}=await legacyFolderFixture(t,'乙');
+    const routes=initialRoute==='父目录'?[parent,remaining]:[remaining,parent];
+    for(const folder of routes){
+      const workspace=reopen();
+      const {products:[imported]}=await workspace.importFolder({folder});
+      assert.equal(imported.id,second.id);
+      assert.equal(imported.productCode,'P002');
+      assert.equal(imported.description,'甲的新资料');
+      assert.deepEqual(imported.images,[{url:'/media/new-A.png'}]);
+      assert.deepEqual(imported.versions,[]);
+      const saved=workspace.view().products;
+      assert.equal(saved.length,2);
+      const archived=saved.find(product=>product.id===first.id);
+      assert.equal(archived.name,'乙');
+      assert.deepEqual(archived.images,first.images);
+      assert.deepEqual(archived.versions,first.versions);
+      assert.equal(workspace.context().productId,first.id);
+      assert.equal(workspace.designState(imported.id+':amazon').data.productId,second.id);
+    }
+  });
+}
+
+test('旧档案目录名称出现歧义时，重导创建独立商品并保留两份旧档案',async t=>{
+  const {parent,remaining,first,second,reopen}=await legacyFolderFixture(t,'甲');
+  const workspace=reopen(),{products:[imported]}=await workspace.importFolder({folder:parent});
+  assert.notEqual(imported.id,first.id);
+  assert.notEqual(imported.id,second.id);
+  assert.deepEqual(imported.versions,[]);
+  const saved=workspace.view().products;
+  assert.equal(saved.length,3);
+  for(const original of [first,second]){
+    const archived=saved.find(product=>product.id===original.id);
+    assert.deepEqual(archived.images,original.images);
+    assert.deepEqual(archived.versions,original.versions);
+  }
+  const {products:[again]}=await reopen().importFolder({folder:remaining});
+  assert.equal(again.id,imported.id);
+});
+
+test('旧档案名称相符但原图内容不符时，成品保留在原档案',async t=>{
+  const {parent,first,second,media,reopen}=await legacyFolderFixture(t,'乙');
+  const oldImage=path.join(media,'old-A.png'),newImage=path.join(media,'new-A.png');
+  fs.copyFileSync(path.join(media,'old-B.png'),newImage);
+  assert.equal(fs.statSync(oldImage).size,fs.statSync(newImage).size);
+  assert.notDeepEqual(fs.readFileSync(oldImage),fs.readFileSync(newImage));
+  const workspace=reopen();
+  const original=workspace.updateProduct(second.id,{version:{id:'amazon-A',platform:'amazon',status:'completed',images:[{url:'/media/amazon-A.png'}]}});
+  const {products:[imported]}=await workspace.importFolder({folder:parent});
+  assert.notEqual(imported.id,second.id);
+  assert.notEqual(imported.id,first.id);
+  assert.deepEqual(imported.versions,[]);
+  assert.deepEqual(imported.images,[{url:'/media/new-A.png'}]);
+  const saved=reopen().view().products;
+  assert.equal(saved.length,3);
+  for(const old of [first,original]){
+    const archived=saved.find(product=>product.id===old.id);
+    assert.deepEqual(archived.images,old.images);
+    assert.deepEqual(archived.versions,old.versions);
+  }
+});
+
+test('曾分别导入且旧货号均为 P001 的两个商品，一起重导保留各自 ID 和成品并分配不同货号',async t=>{
+  const f=fixture(t),parent=path.join(f.directory,'商品原图');
+  await writeFolderMedia(f.directory);
+  const entries=[{name:'甲',label:'A',platform:'amazon'},{name:'乙',label:'B',platform:'temu'}];
+  const items=entries.map(({name,label},index)=>{
+    const sourceDirectory=path.join(parent,name);
+    fs.mkdirSync(sourceDirectory,{recursive:true});
+    return {sourceDirectory,automaticCode:true,productCode:'P00'+(index+1),name,images:[{url:'/media/new-'+label+'.png'}]};
+  });
+  const products={importFolder:async({folder})=>{
+    assert.equal(folder,parent);
+    return {sourceFolder:parent,products:structuredClone(items)};
+  }};
+  createWorkspace({...f,products});
+  const originals=entries.map(({name,label,platform},index)=>{
+    const version={id:platform+'-'+label,platform,status:'completed',images:[{url:'/media/'+platform+'-'+label+'.png'}]};
+    return addLegacyFolderProduct(f.store,items[index].sourceDirectory,name,'P001','/media/old-'+label+'.png',[version]);
+  });
+  f.store.save();
+  const reopen=()=>createWorkspace({...f,products,store:new Store(f.directory)});
+  async function importAndCheck(){
+    const {products:imported}=await reopen().importFolder({folder:parent});
+    assert.equal(imported.length,2);
+    for(const old of originals){
+      const current=imported.find(product=>product.name===old.name);
+      assert.equal(current.id,old.id);
+      assert.deepEqual(current.versions,old.versions);
+    }
+    const codes=imported.map(product=>product.productCode);
+    assert.equal(new Set(codes).size,2);
+    assert.equal(reopen().view().products.length,2);
+    return codes;
+  }
+  const codes=await importAndCheck();
+  assert.deepEqual(await importAndCheck(),codes);
 });
 
 test('selected sourcing records enter the catalog through read-only views without paid detail requests',t=>{

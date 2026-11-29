@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {createHash} from 'node:crypto';
 import sharp from 'sharp';
 import {createWorkbench} from '../src/server.mjs';
+import {writeWorkbook} from '../src/workbook.mjs';
 
 async function fixture(t){
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'workspace-http-')),calls={images:0,plans:0,erpWrites:0,publications:0,collections:0};
@@ -24,6 +26,125 @@ async function fixture(t){
   return {app,directory,calls,request,post,base};
 }
 const noExternalCalls=calls=>assert.deepEqual(calls,{images:0,plans:0,erpWrites:0,publications:0,collections:0});
+
+test('H02 中文商品子目录移出再导入时保留原档案、货号和平台成品',async t=>{
+  const f=await fixture(t),folder=path.join(f.directory,'原图');
+  const png=color=>sharp({create:{width:16,height:16,channels:3,background:color}}).png().toBuffer();
+  async function addFolder(name,color){
+    const productDir=path.join(folder,name);
+    fs.mkdirSync(productDir,{recursive:true});
+    fs.writeFileSync(path.join(productDir,'商品资料.txt'),name+'的原始资料');
+    fs.writeFileSync(path.join(productDir,'原图.png'),await png(color));
+  }
+  async function importProducts(sourceFolder=folder){
+    const response=await f.post('/api/workspace/import-folder',{folder:sourceFolder});
+    assert.equal(response.status,200,JSON.stringify(response.body));
+    return response.body.products;
+  }
+  async function originalColor(product){
+    const response=await fetch(new URL(product.images[0].url,f.base));
+    assert.equal(response.status,200);
+    const pixels=await sharp(Buffer.from(await response.arrayBuffer())).removeAlpha().raw().toBuffer();
+    return [...pixels.subarray(0,3)];
+  }
+  await addFolder('乙','#0000ff');
+  await addFolder('甲','#ff0000');
+  const initial=await importProducts();
+  assert.equal(initial.length,2);
+  const first=initial.find(p=>p.name==='甲'),second=initial.find(p=>p.name==='乙');
+  assert.notEqual(first.id,second.id);
+  assert.notEqual(first.productCode,second.productCode);
+  assert.deepEqual(await originalColor(first),[255,0,0]);
+  assert.deepEqual(await originalColor(second),[0,0,255]);
+  const versions=[];
+  for(const [platform,color] of [['amazon','#00ff00'],['temu','#ffff00']]){
+    versions.push({id:'乙-'+platform,platform,status:'completed',images:[{url:f.app.saveImage(await png(color)),kind:'main'}]});
+  }
+  const saved=await f.post('/api/workspace/products/'+second.id,{versions});
+  assert.equal(saved.status,200);
+  assert.deepEqual(saved.body.versions.map(v=>v.platform).sort(),['amazon','temu']);
+
+  const outside=path.join(f.directory,'暂存乙');
+  fs.renameSync(path.join(folder,'乙'),outside);
+  const remaining=await importProducts();
+  assert.equal(remaining.length,1);
+  assert.equal(remaining[0].id,first.id,'重导的甲必须仍落在甲的原档案');
+  assert.equal(remaining[0].productCode,first.productCode);
+  assert.deepEqual(await originalColor(remaining[0]),[255,0,0]);
+  assert.deepEqual(remaining[0].versions,[]);
+  const library=(await f.request('/api/workspace')).body.products;
+  assert.equal(library.length,2);
+  assert.deepEqual(library.find(p=>p.id===second.id),saved.body,'移出的乙应完整保留原图、资料及两个平台的成品');
+  assert.deepEqual(library.map(p=>p.name).sort(),['乙','甲']);
+
+  await addFolder('丙','#ffffff');
+  const third=(await importProducts()).find(p=>p.name==='丙');
+  assert.ok(third&&!initial.some(p=>p.id===third.id||p.productCode===third.productCode),'新商品不能复用保留中的档案或货号');
+  fs.renameSync(outside,path.join(folder,'乙'));
+  const returned=await importProducts();
+  assert.equal(returned.length,3);
+  for(const original of [first,second,third]){
+    const current=returned.find(p=>p.name===original.name);
+    assert.equal(current.id,original.id);
+    assert.equal(current.productCode,original.productCode);
+  }
+  const restored=returned.find(p=>p.id===second.id);
+  assert.deepEqual(await originalColor(restored),[0,0,255]);
+  assert.deepEqual(restored.versions,saved.body.versions);
+  const directFolder=path.join(folder,'甲');
+  const [direct]=await importProducts(process.platform==='win32'?directFolder.toLowerCase():directFolder);
+  assert.equal(direct.id,first.id);
+  assert.equal(direct.productCode,first.productCode);
+  assert.equal((await f.request('/api/workspace')).body.products.length,3);
+  noExternalCalls(f.calls);
+});
+
+test('H02 旧版 Excel 固定货号的标题与新目录同名、同图时保留原成品归属',async t=>{
+  const f=await fixture(t),folder=path.join(f.directory,'货号与中文目录');
+  const fixedFolder=path.join(folder,'P001'),newFolder=path.join(folder,'甲'),sheet=path.join(folder,'商品.xlsx');
+  fs.mkdirSync(fixedFolder,{recursive:true});
+  const image=await sharp({create:{width:16,height:16,channels:3,background:'#5077aa'}}).png().toBuffer();
+  fs.writeFileSync(path.join(fixedFolder,'原图.png'),image);
+  writeWorkbook([{productCode:'P001',title:'甲',englishTitle:'Fixed item'}],sheet);
+  const imported=await f.post('/api/workspace/import-folder',{folder});
+  assert.equal(imported.status,200,JSON.stringify(imported.body));
+  const [fixed]=imported.body.products;
+  assert.equal(fixed.name,'甲');
+  assert.equal(fixed.productCode,'P001');
+
+  // 还原旧版的主键和来源字段；其余资料仍来自真实 Excel 导入。
+  const sourceFolder=imported.body.sourceFolder;
+  const legacyId='local_'+createHash('sha256').update(sourceFolder+'\nP001').digest('hex').slice(0,24);
+  const records=f.app.store.state.workspace.products;
+  const legacy={...records[fixed.id],id:legacyId,source:{kind:'local-folder',folder:sourceFolder,productCode:'P001'}};
+  delete records[fixed.id];
+  records[legacyId]=legacy;
+  f.app.store.save();
+  const versions=['amazon','temu'].map(platform=>({id:'P001-'+platform,platform,status:'completed',images:[{url:f.app.saveImage(image),kind:'main'}]}));
+  const saved=await f.post('/api/workspace/products/'+legacyId,{versions});
+  assert.equal(saved.status,200);
+  assert.deepEqual(saved.body.versions.map(version=>version.platform).sort(),['amazon','temu']);
+
+  fs.renameSync(sheet,path.join(f.directory,'移出的商品.xlsx'));
+  fs.mkdirSync(newFolder);
+  fs.copyFileSync(path.join(fixedFolder,'原图.png'),path.join(newFolder,'原图.png'));
+  const again=await f.post('/api/workspace/import-folder',{folder});
+  assert.equal(again.status,200,JSON.stringify(again.body));
+  assert.equal(again.body.products.length,2);
+  const fixedResult=again.body.products.find(item=>item.name==='P001');
+  const newResult=again.body.products.find(item=>item.name==='甲');
+  assert.equal(fixedResult.productCode,'P001');
+  assert.notEqual(newResult.id,legacyId,'新目录不能沿用同标题的旧档案');
+  assert.notEqual(newResult.id,fixedResult.id);
+  assert.notEqual(newResult.productCode,fixedResult.productCode);
+  assert.deepEqual(newResult.versions,[]);
+  const library=(await f.request('/api/workspace')).body.products;
+  const original=library.find(item=>item.id===legacyId);
+  assert.equal(original.productCode,'P001');
+  assert.deepEqual(original.versions,saved.body.versions);
+  assert.deepEqual(library.filter(item=>item.versions.length).map(item=>item.id),[legacyId]);
+  noExternalCalls(f.calls);
+});
 
 test('workspace mutation routes require a same-origin local session, including import and listing handoff',async t=>{
   const f=await fixture(t);

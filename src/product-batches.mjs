@@ -110,7 +110,10 @@ export function createProductBatches({store,mediaDirectory,saveImage,multisets,e
       }
       const info=path.join(base,'商品资料.txt');let description=row?.metadata['商品资料']||'';
       if(!description&&fs.existsSync(info)){const real=fs.realpathSync(info);if(!inside(root,real)||fs.statSync(real).size>100000)throw fail('商品资料文件无效');description=fs.readFileSync(real,'utf8').replace(/^\uFEFF/,'');}
-      products.push({id:crypto.randomUUID(),productCode:row?.productCode||(code(dir.name)?dir.name:'P'+String(i+1).padStart(3,'0')),name:row?.title||dir.name,description,count:Number(row?.metadata['裂变数量'])||2,templateKey:row?.metadata['母稿编号']||'',images});
+      const fixedCode=row?.productCode||(code(dir.name)?dir.name:'');
+      products.push({id:crypto.randomUUID(),sourceDirectory:fs.realpathSync.native(base),automaticCode:!fixedCode,
+        productCode:fixedCode||'P'+String(i+1).padStart(3,'0'),name:row?.title||dir.name,description,
+        count:Number(row?.metadata['裂变数量'])||2,templateKey:row?.metadata['母稿编号']||'',images});
     }
     return {label:path.basename(root),sourceFolder:root,outputParent:output,products,ignoredFolders};
   }
