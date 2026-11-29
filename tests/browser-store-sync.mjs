@@ -22,13 +22,13 @@ try{
   await listing.locator('[data-product="1"] [data-field=templateKey]').selectOption('canvas-b');
   const before=await listing.locator('#productInputs [data-field]').evaluateAll(es=>es.map(e=>[e.dataset.field,e.value]));
   await settings.goto(f.base+'/settings');await fillNewStore('新增店铺二','987654351');
-  assert.match(await settings.locator('#storeSaveHint').textContent(),/保存成功后/);
+  assert.match(await settings.locator('#storeSaveHint').textContent(),/上架页会自动更新/);
   assert.equal((await storeOptions()).length,2,'unsaved input is not a saved store');
   f.invalidMothers.add('987654351');assert.equal((await save()).status(),409);
   assert.match(await settings.locator('#storeSaveStatus').textContent(),/尚未保存/);
   assert.equal((await storeOptions()).length,2,'failed saves must not announce a store');
   f.invalidMothers.delete('987654351');assert.equal((await save()).status(),200);
-  assert.match(await settings.locator('#storeSaveStatus').textContent(),/已保存.*自动更新/);
+  assert.match(await settings.locator('#storeSaveStatus').textContent(),/已校验并保存/);
   await waitStore('新增店铺二');
   assert.equal(await listing.inputValue('#targetStore'),'merchant-ca');
   assert.deepEqual(await listing.locator('#productInputs [data-field]').evaluateAll(es=>es.map(e=>[e.dataset.field,e.value])),before,'live sync preserves product edits and per-product mothers');

@@ -275,7 +275,14 @@
   setInterval(refreshStoreConfig,5000);
   window.ListingWorkspace={
     getState:()=>({ready:configReady,busy:isBusy(),locked:!!taskContext||!!preview||!!generation.batch||!!batch,storeKey:$('targetStore').value,erpKey:$('erpConnection').value}),
-    selectStore:store=>{if(taskContext||preview||generation.batch||batch)return false;renderConnections(store.erpKey,store.key);$('targetStore').onchange();return true;}
+    selectStore:store=>{
+      if(taskContext||preview||generation.batch||batch)return false;
+      // 切回标签会重新同步店铺，只有绑定变化时才重置逐商品母稿。
+      if($('erpConnection').value===store.erpKey&&$('targetStore').value===store.key)return true;
+      renderConnections(store.erpKey,store.key);
+      $('targetStore').onchange();
+      return true;
+    }
   };
   (async()=>{try{
     token=(await request('/api/session')).token;config=await api('config');renderConnections(listingErps().length===1?listingErps()[0].key:'','');$('folderPath').value=config.defaultFolder;
