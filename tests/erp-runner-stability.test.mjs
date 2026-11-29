@@ -18,7 +18,8 @@ test('real runner saves and verifies three fixture products using two tabs and n
   const saved=new Map(),saves=[],navigations=[],created=[];
   const browser=await chromium.launch({channel:'msedge',headless:true});t.after(()=>browser.close());const context=await browser.newContext();
   const imageHost='https://wxalbum-10001658-file.dianxiaomi.com/',motherId='12345678';
-  const mother={title:'Mother',englishTitle:'Mother English',code:'MOTHER',sku:'MOTHER-SKU',main:[imageHost+'source.png'],details:[]};
+  const skuPreview='https://img.cdnfe.com/product/mother-sku.png';
+  const mother={title:'Mother',englishTitle:'Mother English',code:'MOTHER',sku:'MOTHER-SKU',skuPreview,main:[imageHost+'source.png'],details:[]};
   const originalFetch=globalThis.fetch;
   globalThis.fetch=async url=>{assert.ok(String(url).startsWith(imageHost),'unexpected network: '+url);return new Response(bytes);};
   t.after(()=>{globalThis.fetch=originalFetch;});
@@ -39,7 +40,7 @@ test('real runner saves and verifies three fixture products using two tabs and n
     <div><span>${selection('风格')}</span><div><div class="theme-value-add"></div><span class="theme-value-text">A</span></div></div><div><span>${selection('颜色')}</span><div><div class="theme-value-add"></div></div></div>
     <div class="in-selector ant-select-multiple ant-select-allow-clear">${selection('加拿大仓')}</div>
     ${['variationSku','price','skuLength','skuWidth','skuHeight','weight','stock','identifierCode'].map(n=>`<input name="${n}" value="${n==='variationSku'?data.sku:n==='stock'&&quoted?'':'10'}">`).join('')}
-    <div class="sku-image">${img(imageHost+'source.png')}</div>
+    <div class="sku-image">${img(data.skuPreview)}</div>
     <div class="mainImage"><div class="upload-trigger"><button>选择图片</button><div class="popup" role="menuitem" onclick="chooseFile()">本地图片</div></div><div class="img-list">${data.main.map(u=>`<div>${img(u)}<a class="icon_delete" onclick="this.parentElement.remove()">删除</a></div>`).join('')}</div></div>
     <div id="wirelessDescBox"><div id="baiduStatisticsSmtNewEditorEditClickNum"><button onclick="openEditor()">编辑描述</button></div><div id="wirelessDescContentBox">${data.details.map(img).join('')}</div></div>
     <button onclick="saveProduct()">保存</button>
@@ -55,11 +56,11 @@ test('real runner saves and verifies three fixture products using two tabs and n
     function confirmPicker(){document.querySelector('.batch-smt-image-content .img-list').innerHTML=images(urls('.selected-box img'));document.querySelector('.picker').remove();}
     function confirmBatch(){document.querySelector('.desc-img-box').innerHTML=images(urls('.batch-smt-image-content .img-list img'));document.querySelector('.batch-smt-image-content').remove();document.querySelector('#confirm-batch').remove();}
     function saveDescription(){document.querySelector('#wirelessDescContentBox').innerHTML=images(urls('.desc-img-box img'));document.querySelector('.editor').remove();}
-    async function saveProduct(){const data={title:document.querySelector('#title').value,englishTitle:document.querySelector('#englishTitle').value,code:document.querySelector('#code').value,sku:document.querySelector('[name=variationSku]').value,main:urls('.mainImage .img-list img'),details:urls('#wirelessDescContentBox img')};const id=await window.fixtureSave(data);const modal=document.createElement('div');modal.className='ant-modal';modal.innerHTML='您的产品已保存到「待发布」<button>继续编辑</button>';modal.querySelector('button').onclick=()=>location.href='/web/popTemu/edit?id='+id;document.body.appendChild(modal);}
+    async function saveProduct(){const data={title:document.querySelector('#title').value,englishTitle:document.querySelector('#englishTitle').value,code:document.querySelector('#code').value,sku:document.querySelector('[name=variationSku]').value,skuPreview:document.querySelector('.sku-image img').src,main:urls('.mainImage .img-list img'),details:urls('#wirelessDescContentBox img')};const id=await window.fixtureSave(data);const modal=document.createElement('div');modal.className='ant-modal';modal.innerHTML='您的产品已保存到「待发布」<button>继续编辑</button>';modal.querySelector('button').onclick=()=>location.href='/web/popTemu/edit?id='+id;document.body.appendChild(modal);}
     </script>`;
   await context.route('**/*',async route=>{
     const u=new URL(route.request().url());assert.equal(route.request().method(),'GET');
-    if(u.origin===new URL(imageHost).origin)return route.fulfill({contentType:'image/png',body:bytes});
+    if(u.href===skuPreview||u.origin===new URL(imageHost).origin)return route.fulfill({contentType:'image/png',body:bytes});
     assert.equal(u.hostname,'www.dianxiaomi.com');
     navigations.push({page:route.request().frame().page(),path:u.pathname,id:u.searchParams.get('id')});
     if(u.pathname.endsWith('/offline'))return route.fulfill({contentType:'text/html; charset=utf-8',body:`<meta charset="utf-8">共 ${saved.size} 条记录<table>${[...saved].map(([id,d])=>`<tr rowid="${id}"><td>${d.sku}</td></tr>`).join('')}</table>`});
@@ -76,8 +77,14 @@ test('real runner saves and verifies three fixture products using two tabs and n
   const store={draftId:motherId,expectedStore:'店铺1',expectedSite:'加拿大站'};
   for(let i=1;i<=3;i++){
     const row={productCode:'ITEM'+i,sku:'ITEM'+i+'-SKU',title:'Product '+i,englishTitle:'English '+i,images:[{file:imageFile,name:'image.png',sha256:crypto.createHash('sha256').update(bytes).digest('hex')}]};
-    const result=await runDraft({store,row,browserKey:'fixture',browserConfig:{key:'fixture'},draftSession,evidenceDirectory:path.join(directory,'runs','batch',row.productCode),onProgress:(_phase,detail)=>Object.assign(row,detail)});
+    const evidenceDirectory=path.join(directory,'runs','batch',row.productCode);
+    const result=await runDraft({store,row,browserKey:'fixture',browserConfig:{key:'fixture'},draftSession,evidenceDirectory,onProgress:(_phase,detail)=>Object.assign(row,detail)});
     assert.equal(result.sourceUnchanged,true);assert.equal(result.published,false);assert.equal(result.checks.uniquePendingSku,true);
+    const {motherAfter,readback}=JSON.parse(fs.readFileSync(path.join(evidenceDirectory,'verification.json'),'utf8'));
+    assert.deepEqual(motherAfter.media.skuPreviewImages,[skuPreview]);
+    assert.deepEqual(readback.media.skuPreviewImages,[skuPreview]);
+    assert.deepEqual(readback.media.mainImages,[imageHost+row.productCode+'.png']);
+    assert.deepEqual(readback.media.detailImages,readback.media.mainImages);
   }
   assert.deepEqual(saves,['ITEM1-SKU','ITEM2-SKU','ITEM3-SKU']);assert.equal(created.length,2);
   const editor=created.find(c=>!c.background).page;

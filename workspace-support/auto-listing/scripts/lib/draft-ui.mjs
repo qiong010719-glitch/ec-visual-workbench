@@ -215,7 +215,7 @@ export async function addSingleStyle(page, style) {
 // sourcePreview must come from the matching source SKU, never the new main-image list.
 // Existing previews are preserved; a mismatch requires explicit correction, not silent replacement.
 export async function setPreservedSkuPreview(page, sourcePreview) {
-  if (!/^https:\/\/wxalbum-10001658-file\.dianxiaomi\.com\/.+/.test(sourcePreview ?? '')) {
+  if (!/^https:\/\/(?:wxalbum-10001658-file\.dianxiaomi\.com|img\.cdnfe\.com)\/(?!assets\/addImg-).+/.test(sourcePreview ?? '')) {
     throw new Error('A source SKU preview URL is required');
   }
   await page.evaluate(domAction, { locator: { selector: '.sku-image' } });

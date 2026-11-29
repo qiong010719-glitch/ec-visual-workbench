@@ -2,21 +2,48 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import sharp from 'sharp';
-import {readMother,copyMother} from '../../scripts/lib/temu-mothers.mjs';
+import {readMother,copyMother,checkMother,readMotherExtras} from '../../scripts/lib/temu-mothers.mjs';
 import {domAction,clearInheritedMainImages} from '../../scripts/lib/draft-ui.mjs';
 import {readPage} from '../../scripts/inspect-draft.mjs';
 
+const imageHost = 'wxalbum-10001658-file.dianxiaomi.com';
+const store = {draftId:'220114595116064422',expectedStore:'店铺1',expectedSite:'加拿大站'};
+
+async function cdp(page) {
+  const session = await page.context().newCDPSession(page);
+  return {send:(...args)=>session.send(...args),evaluate:(...args)=>page.evaluate(...args)};
+}
+
+function motherForm({skuImages, mainImage, detailImage, shop = store.expectedStore, title = '测试母稿', stock = '12'}) {
+  const selection = text => `<span class="ant-select-selection-item">${text}</span>`;
+  const field = (label, content) => `<div class="ant-form-item"><label class="ant-form-item-label">${label}</label>${content}</div>`;
+  const inputs = {variationSku:'QA-0',price:'10',skuLength:'10',skuWidth:'10',skuHeight:'10',weight:'10',stock};
+  return `<meta charset="utf-8">
+    <div class="btn-user"><span class="user-name">fixture</span></div>
+    ${field('店铺账号',selection(shop))}
+    ${field('经营站点',selection(store.expectedSite))}
+    ${field('产品分类',selection('海报和印刷品'))}
+    ${field('承诺发货时效',selection('2天'))}
+    ${field('运费模板',selection('加拿大'))}
+    ${field('产品标题',`<input value="${title}">`)}
+    <div><span>${selection('风格')}</span><div><div class="theme-value-add"></div><span class="theme-value-text">日系</span></div></div>
+    <div><span>${selection('颜色')}</span><div><div class="theme-value-add"></div></div></div>
+    <div class="in-selector ant-select-multiple ant-select-allow-clear">${selection('加拿大仓')}</div>
+    ${Object.entries(inputs).map(([name,value])=>`<input name="${name}" value="${value}">`).join('')}
+    <div class="sku-image">${skuImages.map(url=>`<img src="${url}">`).join('')}</div>
+    <div class="mainImage"><div class="img-list"><div><img src="${mainImage}"><a class="icon_delete" onclick="this.parentElement.remove()">删除</a></div></div></div>
+    <div id="wirelessDescContentBox"><img src="${detailImage}"></div>`;
+}
+
 test('exact link creates an unsaved copy; wrong shops, changed copied fields and original edit writes are rejected',async t=>{
  const browser=await chromium.launch({channel:'msedge',headless:true});t.after(()=>browser.close());const context=await browser.newContext();const original=await context.newPage(),copy=await context.newPage();
- const cdp=async page=>{const session=await context.newCDPSession(page);return {send:(...args)=>session.send(...args),evaluate:(...args)=>page.evaluate(...args)};};const source=await cdp(original),target=await cdp(copy);
- const store={draftId:'220114595116064422',expectedStore:'店铺1',expectedSite:'加拿大站'},seen=[];let wrongShop=false,wrongTitle=false;
- const item=(label,content)=>`<div class="ant-form-item"><label class="ant-form-item-label">${label}</label>${content}</div>`;
- const selection=s=>`<span class="ant-select-selection-item">${s}</span>`;
- const image='https://wxalbum-10001658-file.dianxiaomi.com/source.jpg';
+ const source=await cdp(original),target=await cdp(copy);
+ const seen=[];let wrongShop=false,wrongTitle=false;
+ const image='https://'+imageHost+'/source.jpg';
  const square=await sharp({create:{width:800,height:800,channels:3,background:'#eee'}}).jpeg().toBuffer();let imageBytes=square;
  await context.route('**/*',async route=>{assert.equal(route.request().method(),'GET','mother validation must never save or publish');const u=new URL(route.request().url());if(u.hostname!=='www.dianxiaomi.com')return route.fulfill({status:200,contentType:'image/jpeg',headers:{'access-control-allow-origin':'*'},body:imageBytes});seen.push(u.pathname+u.search);const quoted=u.pathname.endsWith('quoteEdit');
-  const html=`<div class="btn-user"><span class="user-name">fixture</span></div>${item('店铺账号',selection(wrongShop&&quoted?'店铺2':'店铺1'))}${item('经营站点',selection('加拿大站'))}${item('产品分类',selection('海报'))}${item('承诺发货时效',selection('2天'))}${item('运费模板',selection('加拿大'))}${item('产品标题',`<input value="${wrongTitle&&quoted?'另一商品':'source '+u.searchParams.get('id')}">`)}<div><span>${selection('风格')}</span><div><div class="theme-value-add"></div><span class="theme-value-text">A</span></div></div><div><span>${selection('颜色')}</span><div><div class="theme-value-add"></div></div></div><div class="in-selector ant-select-multiple ant-select-allow-clear">${selection('加拿大仓')}</div>${['variationSku','price','skuLength','skuWidth','skuHeight','weight','stock'].map(n=>`<input name="${n}" value="${n==='variationSku'?'SKU-1':n==='stock'?(quoted?'':'12'):'10'}">`).join('')}<div class="sku-image"><img src="${image}"></div><div class="mainImage"><div class="img-list"><div><img src="${image}"><a class="icon_delete" onclick="this.parentElement.remove()">删除</a></div></div></div><div id="wirelessDescContentBox"><img src="${image}"></div>`;
-  await route.fulfill({contentType:'text/html; charset=utf-8',body:'<meta charset="utf-8">'+html.replace('>海报<','>海报和印刷品<')});});
+  const html=motherForm({skuImages:[image],mainImage:image,detailImage:image,shop:wrongShop&&quoted?'店铺2':store.expectedStore,title:wrongTitle&&quoted?'另一商品':'source '+u.searchParams.get('id'),stock:quoted?'':'12'});
+  await route.fulfill({contentType:'text/html; charset=utf-8',body:html});});
  imageBytes=await sharp({create:{width:1280,height:1949,channels:3,background:'#eee'}}).jpeg().toBuffer();
  await assert.rejects(readMother(source,store),/1280×1949.*方图/);assert.equal(seen.some(s=>s.includes('quoteEdit')),false);
  imageBytes=Buffer.from('broken image');await assert.rejects(readMother(source,store),/无法核验母稿 SKU 预览图/);
@@ -28,4 +55,66 @@ test('exact link creates an unsaved copy; wrong shops, changed copied fields and
  await copy.goto('https://www.dianxiaomi.com/web/popTemu/quoteEdit?id=220114595118926212');await assert.rejects(target.evaluate(domAction,{locator:{selector:'input[name=stock]'},action:'fill',value:'999'}),/new unsaved/);
  wrongShop=true;await assert.rejects(copyMother(target,store,mother,extra),/母稿属于.*店铺2/);wrongShop=false;wrongTitle=true;await assert.rejects(copyMother(target,store,mother,extra),/产品标题.*不一致/);
  assert.deepEqual((await source.evaluate(readPage,store)).variantFields,mother.variantFields);
+});
+
+test('H01：同一单 SKU 母稿只更换预览图域名，字段、原图和副本均通过校验', async t => {
+  const browser = await chromium.launch({channel:'msedge',headless:true});
+  t.after(()=>browser.close());
+  const context = await browser.newContext({serviceWorkers:'block'});
+  const original = await context.newPage();
+  const source = await cdp(original);
+  const copy = await cdp(await context.newPage());
+  const imageBytes = await sharp({create:{width:1000,height:1000,channels:3,background:'#eee'}}).jpeg().toBuffer();
+  const mainImage = `https://${imageHost}/main.jpg`;
+  const detailImage = `https://${imageHost}/detail.jpg`;
+  let skuImages = [];
+
+  await context.route('**/*', async route => {
+    const request = route.request();
+    assert.equal(request.method(),'GET');
+    const url = new URL(request.url());
+    if (url.hostname === 'www.dianxiaomi.com') {
+      assert.ok(['/web/popTemu/edit','/web/popTemu/quoteEdit'].includes(url.pathname));
+      assert.equal(url.searchParams.get('id'),store.draftId);
+      const stock = url.pathname.endsWith('quoteEdit') ? '' : '12';
+      return route.fulfill({contentType:'text/html; charset=utf-8',body:motherForm({skuImages,mainImage,detailImage,stock})});
+    }
+    assert.ok([mainImage,detailImage,...skuImages].includes(url.href));
+    return route.fulfill({contentType:'image/jpeg',headers:{'access-control-allow-origin':'*'},body:imageBytes});
+  });
+
+  for (const host of [imageHost,'img.cdnfe.com']) {
+    await t.test(host, async () => {
+      skuImages = [`https://${host}/sku.jpg`];
+      await original.goto(`https://www.dianxiaomi.com/web/popTemu/edit?id=${store.draftId}`);
+      const loaded = await original.locator('.sku-image img').evaluate(async img => {
+        await img.decode();
+        return [img.naturalWidth,img.naturalHeight];
+      });
+      assert.deepEqual(loaded,[1000,1000]);
+      const snapshot = await source.evaluate(readPage,store);
+      const fields = await source.evaluate(readMotherExtras);
+      assert.deepEqual(snapshot.variantFields.variationSku,['QA-0']);
+      assert.deepEqual(fields.variants,[{kind:'风格',values:['日系']},{kind:'颜色',values:[]}]);
+      assert.deepEqual(snapshot.media,{mainImages:[mainImage],skuPreviewImages:skuImages,detailImages:[detailImage]});
+      assert.deepEqual(checkMother(snapshot,fields),[]);
+      const {mother,extra} = await readMother(source,store);
+      assert.deepEqual(extra.skuPreviewCheck,{width:1000,height:1000,format:'jpeg',bytes:imageBytes.length,category:'海报和印刷品',checked:true});
+      const inherited = await copyMother(copy,store,mother,extra);
+      assert.deepEqual(inherited.media,snapshot.media);
+    });
+  }
+
+  const invalidPreviews = [
+    ['0 张 SKU 图', []],
+    ['2 张 SKU 图', [`https://${imageHost}/sku.jpg`,'https://img.cdnfe.com/second.jpg']],
+    ['添加图片占位图', ['https://img.cdnfe.com/assets/addImg-fixture.svg']],
+    ['域名不匹配的图片', ['https://img.cdnfe.com.example.org/sku.jpg']]
+  ];
+  for (const [description,images] of invalidPreviews) {
+    await t.test(`${description}仍被拒绝`, async () => {
+      skuImages = images;
+      await assert.rejects(readMother(source,store),/需要一张 SKU 预览图/);
+    });
+  }
 });

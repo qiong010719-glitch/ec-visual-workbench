@@ -78,11 +78,14 @@ export async function checkRejectedDraft({store,row,browserConfig,evidenceDirect
 async function readDraft(page,store,id,expected){
   await navigateAndWait(page,'https://www.dianxiaomi.com/web/popTemu/edit?id='+id,id=>location.pathname==='/web/popTemu/edit'&&new URL(location.href).searchParams.get('id')===id
     &&document.querySelectorAll('.theme-value-add').length===2&&document.getElementsByName('variationSku').length>0
-    &&document.querySelector('.sku-image img')?.src?.includes('wxalbum')
+    &&document.querySelector('.sku-image img[src]')
     &&document.querySelectorAll('input[name="stock"]').length>0,id,{label:'核验页完整加载'});
   await checkAccount(page,store);
-  if(expected)return poll(()=>navigating(async()=>{const actual=await page.evaluate(readPage,{...store,draftId:id});return isDeepStrictEqual(stable(actual),stable(expected))?actual:null;}),{timeout:30000,label:id===store.draftId?'母稿内容与执行前一致':'已保存商品与保存前快照一致'});
-  return page.evaluate(readPage,{...store,draftId:id});
+  return poll(()=>navigating(async()=>{
+    const actual=await page.evaluate(readPage,{...store,draftId:id});
+    if(!actual.media.skuPreviewImages.length)return null;
+    return !expected||isDeepStrictEqual(stable(actual),stable(expected))?actual:null;
+  }),{timeout:30000,label:id===store.draftId?'母稿内容与执行前一致':'回读已保存商品并核对 SKU 预览图'});
 }
 
 async function pendingList(page){

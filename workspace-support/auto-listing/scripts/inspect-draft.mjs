@@ -70,10 +70,15 @@ export function readPage(expected) {
     .map(el => ({ width: el.naturalWidth, height: el.naturalHeight }));
   const warehouseContext = [...document.querySelectorAll('table')].filter(visible)
     .map(el => clean(el.innerText)).filter(text => text.includes('库存')).map(text => text.slice(0, 700));
-  const imageUrls = selector => [...document.querySelectorAll(selector)].map(el => el.src)
-    .filter(src => /^https:\/\/wxalbum-10001658-file\.dianxiaomi\.com\//.test(src));
-  const media = { mainImages: imageUrls('.mainImage .img-list img'),
-    skuPreviewImages: imageUrls('.sku-image img'), detailImages: imageUrls('#wirelessDescContentBox img') };
+  const uploadedImage = /^https:\/\/wxalbum-10001658-file\.dianxiaomi\.com\//;
+  const skuPreview = /^https:\/\/(?:wxalbum-10001658-file\.dianxiaomi\.com|img\.cdnfe\.com)\/(?!assets\/addImg-).+/;
+  const imageUrls = (selector, source) => [...document.querySelectorAll(selector)]
+    .map(el => el.src).filter(src => source.test(src));
+  const media = {
+    mainImages: imageUrls('.mainImage .img-list img', uploadedImage),
+    skuPreviewImages: imageUrls('.sku-image img', skuPreview),
+    detailImages: imageUrls('#wirelessDescContentBox img', uploadedImage)
+  };
   return { draftId: expected.isNew ? null : expected.draftId, url: location.origin + location.pathname + (expected.isNew ? '' : '?id=' + expected.draftId),
     title: document.title, store, site, items, variantFields, imageDimensions, warehouseContext, media };
 }

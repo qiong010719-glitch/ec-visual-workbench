@@ -23,7 +23,7 @@ export function motherSkuPreviewPolicy(mother) {
 // a Content-Length estimate. Never send account credentials to image hosts.
 export async function readSkuPreviewImage({url,maximumBytes,timeoutMs=10000}) {
   const parsed=new URL(url);
-  if(parsed.protocol!=='https:'||parsed.port||parsed.username||parsed.password||!['wxalbum-10001658-file.dianxiaomi.com','img.kwcdn.com'].includes(parsed.hostname))throw new Error('母稿 SKU 预览图地址不受支持，请在店小秘重新上传图片并保存母稿');
+  if(parsed.protocol!=='https:'||parsed.port||parsed.username||parsed.password||!['wxalbum-10001658-file.dianxiaomi.com','img.kwcdn.com','img.cdnfe.com'].includes(parsed.hostname))throw new Error('母稿 SKU 预览图地址不受支持，请在店小秘重新上传图片并保存母稿');
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
   try{
     const response=await fetch(url,{credentials:'omit',redirect:'error',cache:'no-store',signal:controller.signal});

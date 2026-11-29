@@ -11,8 +11,8 @@
   },
   {
     "path": "scripts/inspect-draft.mjs",
-    "sha256": "423AA31582E551E9CBDD031476C7B03B65744C896E0109C64CAE2D008B4DCA22",
-    "bytes": 9409
+    "sha256": "36C30CF0DF02AEE0841041712B12A77236AD05484FC8E1C48D93DDE8DDEE8E4A",
+    "bytes": 9620
   },
   {
     "path": "scripts/lib/bit-cdp.mjs",
@@ -41,13 +41,13 @@
   },
   {
     "path": "scripts/lib/draft-ui.mjs",
-    "sha256": "4576B8EE8B036E915D4E2E6683649CD8372404CD89F483C6CC93CF95B0600FB3",
-    "bytes": 25487
+    "sha256": "054ECAE0FC32D3269D8D55FFAC41637F2237E8B4446FE4DD41233DF862D0B533",
+    "bytes": 25526
   },
   {
     "path": "scripts/lib/erp-image-rules.mjs",
-    "sha256": "F45A90EC46DEE1CCF048974EEFBEAB5E44A4BF45D5917006B37B7F18B7E62B98",
-    "bytes": 4009
+    "sha256": "A189ABADC1B921771B499C0324116C3A6F75FCD375081BDC47BF951CF7B80CC7",
+    "bytes": 4025
   },
   {
     "path": "scripts/lib/erp-page-state.mjs",
@@ -71,8 +71,8 @@
   },
   {
     "path": "scripts/lib/temu-runner.mjs",
-    "sha256": "D6A15967054715B1EBA82E09A0757DE72BE4757842434B3C55D434A42E4B56C7",
-    "bytes": 19375
+    "sha256": "B65834D5B446D41485620041157E911EC2F045B08667A22ABF6EA72B342815CD",
+    "bytes": 19373
   },
   {
     "path": "scripts/lib/temu-templates.mjs",
