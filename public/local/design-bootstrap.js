@@ -39,9 +39,22 @@
     for(const name of ['aplus_newbie_tour_v1','hyrule_result_tour_done','hyrule_veteran'])localStorage.setItem(name,'true');
     const restored=boot.localPendingData||boot.data;
     let state=restored?.appState;
-    if(!state&&boot.product){
-      state={prodName:boot.product.name,prodDesc:boot.product.description,generationMode:'fast',designScope:'main_and_6',
-        materialMeta:boot.product.images.slice(0,8).map((image,i)=>({...image,id:'product-image-'+i,category:image.category||'产品主体图'})),imageSlots:Array(14).fill(null),activeKieTasks:[]};
+    if(boot.product){
+      const product=boot.product,base=state?.productSourceRevision,current=product.sourceRevision;
+      state={...(state||{generationMode:'fast',designScope:'main_and_6',imageSlots:Array(14).fill(null),activeKieTasks:[]})};
+      // 草稿单独保存构图等设置。商品库改过的字段以库为准；无来源版本的旧草稿首次使用当前商品。
+      const refresh=field=>!base||!current||base[field]!==current[field];
+      let sourceChanged=false;
+      if(refresh('name')){sourceChanged=state.prodName!==product.name;state.prodName=product.name;}
+      if(refresh('description')){sourceChanged||=state.prodDesc!==product.description;state.prodDesc=product.description;}
+      if(refresh('images')){
+        const materials=product.images.slice(0,8).map((image,i)=>({...image,id:'product-image-'+i,category:image.category||'产品主体图'}));
+        const refs=images=>JSON.stringify((images||[]).map(image=>[image.url,image.category||'产品主体图']));
+        sourceChanged||=refs(state.materialMeta)!==refs(materials);
+        state.materialMeta=materials;
+      }
+      if(sourceChanged)state.sopText='';
+      state.productSourceRevision=current;
     }
     if(!state&&!boot.productId){
       const old=boot.platform==='temu'?'hyrule_state_v13::temu::'+location.host:'hyrule_state_v13::'+location.host;

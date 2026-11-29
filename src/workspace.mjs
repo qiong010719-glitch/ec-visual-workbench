@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
 import {platforms,platformFor} from './platforms.mjs';
 import {erpProviderFor} from './erp-providers.mjs';
 
@@ -11,6 +12,7 @@ const text=(value,max=30000)=>typeof value==='string'?value.trim().slice(0,max):
 const own=(value,key)=>Object.hasOwn(value,key);
 const platform=value=>value==='temu'?'temu':'amazon';
 const contentUrl=(id,target='amazon')=>'/content?product='+encodeURIComponent(id)+'&platform='+target;
+const designSourceFields=['name','description','images'];
 const numberedCode=/^P\d{3,}$/;
 const badKeys=new Set(['__proto__','prototype','constructor','password','cookie','authorization','token','access_token','accesstoken','refresh_token','refreshtoken','api_key','apikey','api_token','apitoken','secret','secret_key','client_secret','clientsecret','private_key','credentials']);
 
@@ -69,6 +71,14 @@ function mergeVersions(previous=[],next=[]){
   const result=copy(previous);
   for(const version of next){const index=result.findIndex(v=>v.platform===version.platform&&v.id===version.id);if(index<0)result.push(copy(version));else result[index]=copy(version);}
   return result;
+}
+
+function withSourceRevision(product){
+  const sourceRevision={};
+  for(const field of designSourceFields){
+    sourceRevision[field]=crypto.createHash('sha256').update(JSON.stringify(product[field]??null)).digest('hex');
+  }
+  return {...product,sourceRevision};
 }
 
 function sameImportedPhotos(previous,incoming,mediaDirectory){
@@ -234,7 +244,11 @@ export function createWorkspace({store,preferences,products,multisets,erp,sourci
     for(const job of listingWorkflow?.view?.().jobs||[])result.push({id:'listing-workflow:'+job.id,title:job.keyword||'固定模板上架',type:'固定模板上架',platform:job.templateSnapshot?.platform||'temu',status:job.status,url:'/sourcing/listing#job-'+encodeURIComponent(job.id),createdAt:job.createdAt});
     return result.sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
   }
-  function getProduct(id){const value=catalog().find(p=>p.id===id);if(!value)throw fail('商品不存在，请从商品库重新选择',404);return value;}
+  function getProduct(id,{design=false}={}){
+    const value=catalog().find(p=>p.id===id);
+    if(!value)throw fail('商品不存在，请从商品库重新选择',404);
+    return design?withSourceRevision(value):value;
+  }
   function productFields(input,existing){
     if(!input||typeof input!=='object'||Array.isArray(input))throw fail('商品资料格式无效');
     const result={};
@@ -250,19 +264,25 @@ export function createWorkspace({store,preferences,products,multisets,erp,sourci
     return result;
   }
   function createProduct(input){
-    const fields=productFields(input),requestId=input.requestId;
+    const fields=productFields(input),requestId=input.requestId,design=input.source?.kind==='single-design';
     if(requestId!==undefined&&(typeof requestId!=='string'||!/^[\w-]{8,100}$/.test(requestId)))throw fail('商品创建请求编号无效');
     const fingerprint=crypto.createHash('sha256').update(JSON.stringify(input)).digest('hex');
-    if(requestId&&state.requests[requestId]){const previous=state.requests[requestId];if(previous.fingerprint!==fingerprint)throw fail('该请求编号已用于另一份商品资料',409);return getProduct(previous.id);}
+    if(requestId&&state.requests[requestId]){const previous=state.requests[requestId];if(previous.fingerprint!==fingerprint)throw fail('该请求编号已用于另一份商品资料',409);return getProduct(previous.id,{design});}
     const id='product_'+crypto.randomUUID(),at=now();
     state.products[id]={id,...fields,source:fields.source||{kind:'manual'},versions:fields.versions||[],url:contentUrl(id,input.platform?platformFor(input.platform).id:context().platform),createdAt:at,updatedAt:at};
-    if(requestId)state.requests[requestId]={id,fingerprint};save();return getProduct(id);
+    if(requestId)state.requests[requestId]={id,fingerprint};save();return getProduct(id,{design});
   }
   function updateProduct(id,input){
-    const existing=getProduct(id),fields=productFields(input,existing);
+    const design=input?.source?.kind==='single-design',existing=getProduct(id,{design});
+    if(design&&designSourceFields.some(field=>input.expectedSourceRevision?.[field]!==existing.sourceRevision[field])){
+      throw fail('商品库资料已更新或草稿缺少来源版本，请刷新设计页，重新核对商品资料后再生成',409);
+    }
+    const fields=productFields(input,existing);
+    // 核对资料和写入在同一同步调用中完成。只核对或值相同时保留商品的更新时间。
+    if(design&&Object.entries(fields).every(([key,value])=>isDeepStrictEqual(value,existing[key])))return existing;
     if(state.products[id])Object.assign(state.products[id],fields,{updatedAt:now()});
     else state.edits[id]={...state.edits[id],...fields,updatedAt:now()};
-    save();return getProduct(id);
+    save();return getProduct(id,{design});
   }
   function context(input){
     if(input===undefined){
@@ -344,5 +364,5 @@ export function createWorkspace({store,preferences,products,multisets,erp,sourci
     return {...result,products:imported.map(record=>getProduct(record.id)),revision:state.revision};
   }
   function view(){return {revision:state.revision,products:catalog(),tasks:taskViews(),context:context(),platforms:copy(Object.values(platforms)),stores:storeViews()};}
-  return {view,createProduct,updateProduct,context,designState,uiState,importFolder};
+  return {view,getProduct,createProduct,updateProduct,context,designState,uiState,importFolder};
 }

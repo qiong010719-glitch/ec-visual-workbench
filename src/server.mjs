@@ -605,8 +605,7 @@ export function createWorkbench({dataDirectory = path.join(root, 'data'), config
         const platform=pathname==='/design'?(url.searchParams.get('platform')||workspace.context().platform):'temu';
         if(!['amazon','temu'].includes(platform))throw fail(400,'请选择 Amazon 或 Temu');
         const remembered=workspace.context();
-        const productId=url.searchParams.get('product')||(['temu','/temu','/temu/','/temu.html','/index.html'].includes(pathname)&&remembered.platform==='temu'?remembered.productId:'')||'',product=productId?workspace.view().products.find(p=>p.id===productId):null;
-        if(productId&&!product)throw fail(404,'商品不存在，请从商品库重新选择');
+        const productId=url.searchParams.get('product')||(['temu','/temu','/temu/','/temu.html','/index.html'].includes(pathname)&&remembered.platform==='temu'?remembered.productId:'')||'',product=productId?workspace.getProduct(productId,{design:true}):null;
         const key=(productId||'blank')+':'+platform,saved=workspace.designState(key),boot={platform,productId,key,revision:saved.revision,data:saved.data,product};
         let html=fs.readFileSync(path.join(root,'public/index.html'),'utf8')
           .replace('<head>','<head><base href="/"><script>window.WorkspaceDesignBoot='+encoded(boot)+'</script><script src="/local/design-bootstrap.js"></script>')

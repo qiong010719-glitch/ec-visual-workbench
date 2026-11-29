@@ -10,7 +10,7 @@
   const adapterKey=window.WorkspaceDesignAdapterKey;
   const adapterState=()=>{try{return adapterKey?JSON.parse(localStorage.getItem(adapterKey)||'{}'):{};}catch{return {};}};
   const restored=adapterState();
-  let productId=boot.productId||null,preparing=null,sourceFingerprint='',resultSnapshot=restored.workspaceResult||null,savedVersion=restored.workspaceVersion||null,observing=null;
+  let productId=boot.productId||null,preparing=null,contextSelected=false,resultSnapshot=restored.workspaceResult||null,savedVersion=restored.workspaceVersion||null,observing=null;
   if(!savedVersion&&boot.productId){
     const previous=boot.product?.versions?.find(version=>version.platform===platform&&version.status==='completed'&&version.source?.id===boot.data?.appState?.lastAgentTaskId);
     if(previous)savedVersion={productId:boot.productId,id:previous.id};
@@ -36,15 +36,22 @@
     preparing=(async()=>{
       const name=$('prodName').value.trim(),description=$('prodDesc').value.trim(),images=localImages();
       if(!name||!description||!images.length)throw new Error('请填写商品名称、资料并上传主体图');
-      const fingerprint=JSON.stringify({name,description,images});
-      if(productId&&sourceFingerprint===fingerprint)return productId;
-      // An opened design keeps its own product binding even if another tab has
-      // since changed the workspace's current product.
-      if(!productId&&!Object.hasOwn(boot,'productId')){const context=await api('/api/workspace/context');productId=context.productId||null;}
-      const product=await api('/api/workspace/products'+(productId?'/'+encodeURIComponent(productId):''),{name,description,images,source:{kind:'single-design'}});
-      bindProduct(product);
-      await api('/api/workspace/context',{productId:product.id,platform});
-      sourceFingerprint=fingerprint;return productId;
+      const fields={source:{kind:'single-design'}};
+      if(productId){
+        const base=boot.product;
+        if(!base?.sourceRevision)throw new Error('请刷新单品设计页面，重新核对商品库资料。');
+        fields.expectedSourceRevision=base.sourceRevision;
+        if(name!==base.name)fields.name=name;
+        if(description!==base.description)fields.description=description;
+        // 编辑器最多展示八张图，只改可见素材，保留商品库中其余原图和图片元数据。
+        const visible=base.images.slice(0,8);
+        const sameImages=images.length===visible.length&&images.every((image,i)=>image.url===visible[i].url&&image.category===(visible[i].category||'产品主体图'));
+        if(!sameImages)fields.images=[...images.map(image=>({...visible.find(old=>old.url===image.url),...image})),...base.images.slice(8)];
+      }else Object.assign(fields,{name,description,images});
+      const product=await api('/api/workspace/products'+(productId?'/'+encodeURIComponent(productId):''),fields);
+      if(productId)boot.product=product;else bindProduct(product);
+      if(!contextSelected){await api('/api/workspace/context',{productId:product.id,platform});contextSelected=true;}
+      return product.id;
     })();
     try{return await preparing;}finally{preparing=null;}
   }

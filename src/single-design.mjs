@@ -3,7 +3,7 @@ import {validateSingleDesignPlatform,singleDesignPlanSignature} from './design-p
 import {resolveImageModel} from './image-models.mjs';
 
 const fail=(status,message)=>Object.assign(new Error(message),{status});
-export const SINGLE_DESIGN_REVISION='single-design-one-click-20261115';
+export const SINGLE_DESIGN_REVISION='single-design-source-revision-20261129';
 
 // The server owns the continuation. Reloads only observe the same task IDs.
 export function createSingleDesign({store,configuration,imageAvailable,submitPlan,submitImages}) {

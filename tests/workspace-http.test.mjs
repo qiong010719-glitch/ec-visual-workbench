@@ -27,6 +27,54 @@ async function fixture(t){
 }
 const noExternalCalls=calls=>assert.deepEqual(calls,{images:0,plans:0,erpWrites:0,publications:0,collections:0});
 
+test('H05 旧设计客户端和并发写入不能覆盖最新的商品资料',async t=>{
+  const f=await fixture(t),source={kind:'single-design'};
+  const original={name:'小台灯',description:'20 cm',images:[{url:'/media/old.png'}]};
+  const created=await f.post('/api/workspace/products',original);
+  assert.equal(created.status,201);
+  assert.equal(created.body.sourceRevision,undefined);
+  const route='/api/workspace/products/'+created.body.id;
+  async function designRevision(){
+    const page=await f.request('/design?platform=amazon&product='+created.body.id);
+    assert.equal(page.status,200);
+    const boot=JSON.parse(page.body.match(/window\.WorkspaceDesignBoot=(.*?)<\/script>/)[1]);
+    return boot.product.sourceRevision;
+  }
+  const base=await designRevision();
+  assert.deepEqual(Object.keys(base).sort(),['description','images','name']);
+  const stored=fs.readFileSync(f.app.store.file);
+  for(const fields of [{},original]){
+    const checked=await f.post(route,{...fields,source,expectedSourceRevision:base});
+    assert.equal(checked.status,200);
+    assert.equal(checked.body.updatedAt,created.body.updatedAt);
+  }
+  assert.deepEqual(fs.readFileSync(f.app.store.file),stored);
+
+  // 两个窗口从同一基线提交修改，只有先被受理的请求可以更新商品。
+  const outcomes=await Promise.all(['大台灯','床头灯'].map(name=>f.post(route,{name,source,expectedSourceRevision:base})));
+  assert.deepEqual(outcomes.map(r=>r.status).sort(),[200,409]);
+  const winner=outcomes.find(r=>r.status===200).body;
+  assert.notEqual(winner.sourceRevision.name,base.name);
+  assert.equal(winner.sourceRevision.description,base.description);
+  assert.equal(winner.sourceRevision.images,base.images);
+
+  const corrected=await f.post(route,{description:'40 cm',images:[{url:'/media/new.png'}]});
+  assert.equal(corrected.status,200);
+  assert.equal(corrected.body.sourceRevision,undefined);
+  const current=await designRevision();
+  assert.equal(current.name,winner.sourceRevision.name);
+  assert.notEqual(current.description,base.description);
+  assert.notEqual(current.images,base.images);
+  const afterEdit=fs.readFileSync(f.app.store.file);
+  for(const expectedSourceRevision of [undefined,{name:current.name},base,{...current,description:base.description},{...current,images:base.images}]){
+    const rejected=await f.post(route,{...original,source,expectedSourceRevision});
+    assert.equal(rejected.status,409);
+    assert.match(rejected.body.error,/刷新.*核对/);
+  }
+  assert.deepEqual(fs.readFileSync(f.app.store.file),afterEdit);
+  noExternalCalls(f.calls);
+});
+
 test('H02 中文商品子目录移出再导入时保留原档案、货号和平台成品',async t=>{
   const f=await fixture(t),folder=path.join(f.directory,'原图');
   const png=color=>sharp({create:{width:16,height:16,channels:3,background:color}}).png().toBuffer();

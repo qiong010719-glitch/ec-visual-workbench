@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import {SINGLE_DESIGN_REVISION} from '../src/single-design.mjs';
 
 const release=path.resolve(process.argv[2]);
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'single-native-smoke-'));
@@ -23,7 +24,7 @@ try{
   const response=await fetch(origin+'/api/single-design',{method:'POST',headers:{'Content-Type':'application/json','X-Workbench-Token':token},body:'{}'});
   assert.equal(response.status,400);assert.match((await response.json()).error,/任务编号/);
   const status=await (await fetch(origin+'/api/status')).json();
-  assert.equal(status.singleDesignRevision,'single-design-one-click-20261115');
+  assert.equal(status.singleDesignRevision,SINGLE_DESIGN_REVISION);
   assert.equal(status.imageConfigured,false);assert.equal(status.busy,false);
   const report={passed:true,packaged,release,checks:['native desktop loaded its window','isolated fresh profile without keys','single-design UI and API included','single-design backend revision verified'],paidCalls:0};
   fs.mkdirSync('tests/results/single-design',{recursive:true});

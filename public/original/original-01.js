@@ -929,7 +929,9 @@ window.addEventListener('DOMContentLoaded', function () {
             Promise.race([__idbGet().catch(e => { console.warn('[persist] IndexedDB 读取失败（改用 localStorage）', e); return null; }), timeout]).then(full => {
                 if (full === '__timeout__') full = null;
                 // 同一件商品才用 IndexedDB 顶替（防止极端情况下拿到别的会话的旧存档）
-                const sameSession = full && (!lsObj || !lsObj.prodName || lsObj.prodName === full.prodName);
+                const sourceRevision = window.WorkspaceDesignBoot?.product?.sourceRevision;
+                const sameSource = !sourceRevision || Object.keys(sourceRevision).every(key => sourceRevision[key] === full?.productSourceRevision?.[key]);
+                const sameSession = full && sameSource && (!lsObj || !lsObj.prodName || lsObj.prodName === full.prodName);
                 if (full && sameSession && __isDegraded(lsObj, full)) {
                     console.info('[persist] localStorage 为降级/缺失存档，改用 IndexedDB 完整恢复');
                     __loadAppStateFrom(JSON.stringify(full));
@@ -983,6 +985,7 @@ window.addEventListener('DOMContentLoaded', function () {
                 modelEthnicity: document.getElementById('modelEthnicity')?.value || 'auto',
                 prodName: document.getElementById('prodName').value, 
                 prodDesc: document.getElementById('prodDesc').value, 
+                ...(window.WorkspaceDesignBoot?.product?.sourceRevision ? {productSourceRevision: window.WorkspaceDesignBoot.product.sourceRevision} : {}),
                 strictReq: document.getElementById('strictReq').value,
                 textDepth: isTextDepthOn(),
                 sopText: document.getElementById('sopText').value, 
