@@ -1,5 +1,6 @@
 import {COPY_REPAIR_REVISION} from './copy-review.mjs';
 import http from 'node:http';
+import {once} from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -66,7 +67,7 @@ export function createListingWorkflowDispatcher({temu,requiredFields}){
   return {...Object.fromEntries(methods.map(method=>[method,dispatch(method)])),capabilities:{...temu.capabilities,...requiredFields.capabilities,inspect:true,prepare:true,verify:true,readCategories:true,moveToPending:true,verifyPublication:true,publish:temu.capabilities?.publish===true,reviewCorrections:temu.capabilities?.reviewCorrections===true,nativePrepare:nativePreparePlatforms.length>0,nativePending:nativePendingPlatforms.length>0,nativePreparePlatforms,nativePendingPlatforms,categorySearchPlatforms,platforms:['temu','shein','tiktok']}};
 }
 
-export function createWorkbench({dataDirectory = path.join(root, 'data'), configuration = process.env, provider, download, planner, directionPlanner, titlePlanner, chineseTranslator, productRecognizer, copyRewriter, erpAdapter, sourcingClient, collectionAdapter, chromeInspector, chromeExistingInspector, freeSourcingAdapter, freeCollectionAdapter, freePluginAdapter, claimAdapter, listingPreparer, listingWorkflowAdapter, allocationAdapter, legacyUi = false, researchOptions = {}, settingsCodec} = {}) {
+export function createWorkbench({dataDirectory = path.join(root, 'data'), configuration = process.env, provider, download, planner, directionPlanner, titlePlanner, chineseTranslator, productRecognizer, copyRewriter, erpAdapter, sourcingClient, collectionAdapter, chromeInspector, chromeExistingInspector, freeSourcingAdapter, freeCollectionAdapter, freePluginAdapter, claimAdapter, listingPreparer, listingWorkflowAdapter, allocationAdapter, legacyUi = false, researchOptions = {}, settingsCodec} = {}, server = http.createServer()) {
   configuration={...configuration};
   const preferences=createSettings({directory:path.join(dataDirectory,'preferences'),configuration,legacyDirectory:configuration.WORKBENCH_FRESH==='true'?null:path.join(root,'../config'),codec:settingsCodec});
   const store = new Store(dataDirectory);
@@ -264,7 +265,7 @@ export function createWorkbench({dataDirectory = path.join(root, 'data'), config
   const workspace=createWorkspace({store,preferences,products,multisets,erp,sourcing,freeSourcing,listingWorkflow});
   const browserConnections=createBrowserConnections({preferences,inspector:chromeInspector,existingInspector:chromeExistingInspector,configuration,isBusy:()=>active>0||queue.length>0||products.isBusy()||erp.isBusy()||sourcing.isBusy()||freeSourcing.isBusy()||listingWorkflow.isBusy()});
 
-  const server = http.createServer(async (request, response) => {
+  server.on('request', async (request, response) => {
     try {
       const host = request.headers.host || '';
       if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) throw fail(403, '本服务只允许本机访问');
@@ -653,9 +654,21 @@ export function createWorkbench({dataDirectory = path.join(root, 'data'), config
   return {server,store,mediaDirectory,saveImage,research,erp,preferences,products,sourcing,freeSourcing,listingTemplates,listingWorkflow,workspace,isBusy:()=>active>0||queue.length>0||products.isBusy()||erp.isBusy()||sourcing.isBusy()||freeSourcing.isBusy()||listingWorkflow.isBusy()};
 }
 
+export async function startWorkbench(port, options) {
+  const server = http.createServer();
+  // 先取得监听端口，再恢复磁盘上的任务；后续请求沿用同一个监听器。
+  await once(server.listen(port, '127.0.0.1'), 'listening');
+  try {
+    return createWorkbench(options, server);
+  } catch (error) {
+    server.close();
+    throw error;
+  }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {process.loadEnvFile(path.join(root,'.env'));} catch(error) {if(error.code !== 'ENOENT') throw error;}
-  const app = createWorkbench();
   const port = Number(process.env.PORT || 4173);
-  app.server.listen(port,'127.0.0.1',() => console.log(`电商视觉工作台：http://127.0.0.1:${port}（本地草稿模式）`));
+  const app = await startWorkbench(port);
+  console.log(`电商视觉工作台：http://127.0.0.1:${app.server.address().port}（本地草稿模式）`);
 }

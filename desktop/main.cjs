@@ -18,7 +18,7 @@ else {
     const root=path.resolve(__dirname,'..');
     const profile=desktopProfile({root,packaged:app.isPackaged,resourcesPath:process.resourcesPath,userDataPath:app.getPath('userData')});
     const {dataDirectory,configuration,port}=profile;
-    const {createWorkbench,WORKSPACE_REVISION}=await import(pathToFileURL(path.join(root,'src/server.mjs')).href);
+    const {startWorkbench,WORKSPACE_REVISION}=await import(pathToFileURL(path.join(root,'src/server.mjs')).href);
     const {ERP_AUTOMATION_REVISION}=await import(pathToFileURL(path.join(root,'src/erp.mjs')).href);
     const {SINGLE_DESIGN_REVISION}=await import(pathToFileURL(path.join(root,'src/single-design.mjs')).href);
     const {TEMU_DESIGN_REVISION}=await import(pathToFileURL(path.join(root,'src/image-scope.mjs')).href);
@@ -27,8 +27,12 @@ else {
     let reused=false;
     if(profile.reuseService){try{const r=await fetch('http://127.0.0.1:'+port+'/api/status',{signal:AbortSignal.timeout(1200)});const s=await r.json();if(s.workbenchVersion==='merchant-1'&&s.workspaceRevision===WORKSPACE_REVISION&&s.sourcingRevision===SOURCING_REVISION&&s.copyRepairRevision===COPY_REPAIR_REVISION&&s.erpAutomationRevision===ERP_AUTOMATION_REVISION&&s.singleDesignRevision===SINGLE_DESIGN_REVISION&&s.temuDesignRevision===TEMU_DESIGN_REVISION){reused=true;origin='http://127.0.0.1:'+port;}else throw new Error('旧版本工作台服务仍在运行，请完成当前任务并关闭旧工作台及旧服务，再启动新版。');}catch(e){if(e.message.startsWith('旧版本'))throw e;}}
     if(!reused){
-      workbench=createWorkbench({dataDirectory,configuration});
-      await new Promise((resolve,reject)=>{workbench.server.once('error',error=>reject(profile.isolated&&error.code==='EADDRINUSE'?new Error('测试工作台端口 '+port+' 已被占用。请关闭占用该端口的程序后重开；本次没有连接其他工作台。'):error));workbench.server.listen(port,'127.0.0.1',resolve);});
+      try {
+        workbench=await startWorkbench(port,{dataDirectory,configuration});
+      } catch (error) {
+        if(error.code==='EADDRINUSE')throw new Error('工作台端口 '+port+' 已被占用，本次启动已退出。请先查看原工作台的运行状态。',{cause:error});
+        throw error;
+      }
       origin='http://127.0.0.1:'+workbench.server.address().port;
     }
     const trusted=e=>e.sender===window?.webContents&&e.senderFrame?.url?.startsWith(origin+'/');
