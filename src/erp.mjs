@@ -10,7 +10,7 @@ import {erpProviderFor,requireListingProvider} from './erp-providers.mjs';
 import {marketLanguage,validateMarketTitle} from './market-language.mjs';
 import {prepareTemuUploadImage} from './temu.mjs';
 import {isDeepStrictEqual} from 'node:util';
-export const ERP_AUTOMATION_REVISION='active-erp-pages-20261115';
+export const ERP_AUTOMATION_REVISION='temu-draft-recovery-20261129';
 
 const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const fail=(message,status=409)=>Object.assign(new Error(message),{status});
@@ -270,20 +270,21 @@ export function createErpService({directory,mediaDirectory,store,multisets,adapt
       const runner=await engine(b.store.erpConnection,b.store.platform);
       for(const row of b.rows){
         if(done(b,row))continue;if(b.stopRequested){b.status='paused';break;}
-        const resumeSaved=!!row.draftId;
-        row.status=row.draftId?'verified':'running';row.error=null;row.errorDetails=null;save();
+        const recheckBeforePublish=!!row.draftId&&b.executionMode==='publish';
+        // 复查结果落盘前保持待核对，进程中断也不会沿用上次的核验状态。
+        row.status=recheckBeforePublish?'needs-review':row.draftId?'verified':'running';row.error=null;row.errorDetails=null;save();
         try{
           if(!row.draftId&&!draftSession&&runner.createDraftSession)draftSession=await runner.createDraftSession(b.browserConfig||currentBrowser);
           const args={store:row.mother||b.store,row,browserKey:b.browserKey,browserConfig:b.browserConfig||currentBrowser,draftSession,onProgress:(phase,detail)=>event(row,phase,detail),evidenceDirectory:path.join(directory,'runs',b.id,row.productCode)};
           if(!row.draftId){const result=await runner.runDraft(args);event(row,'verified',{...result,status:'verified',error:null});}
           if(b.executionMode==='publish'){
-            if(resumeSaved){const verified=await runner.reconcileDraft({...args,draftId:row.draftId});event(row,'verified',{...verified,error:null});}
+            if(recheckBeforePublish){const verified=await runner.reconcileDraft({...args,draftId:row.draftId});event(row,'verified',{...verified,error:null});}
             const result=await runner.publishDraft(args);
             if(![...publicationDone,'failed'].includes(result.publicationStatus))throw new Error('未取得明确的发布提交结果');
             event(row,result.publicationStatus==='failed'?'publication-failed':result.publicationStatus,{...result,status:result.publicationStatus==='failed'?'publication-failed':result.publicationStatus,error:result.error||null});
             if(result.publicationStatus==='failed')throw new Error(result.error||'店小秘拒绝发布');
           }
-        }catch(e){row.status=row.status==='publishing'?'publication-unknown':row.status==='publication-failed'?'publication-failed':row.status==='saving'?'needs-review':row.draftId?'verified':'failed';row.error=e.message;row.errorDetails={step:e.step||row.step,waitLabel:e.waitLabel,waitMs:e.waitMs};if(e.reviewTargetId)row.reviewTargetId=e.reviewTargetId;b.status='failed';throw e;}
+        }catch(e){row.status=row.status==='publishing'?'publication-unknown':row.status==='publication-failed'?'publication-failed':['saving','needs-review'].includes(row.status)?'needs-review':row.draftId?'verified':'failed';row.error=e.message;row.errorDetails={step:e.step||row.step,waitLabel:e.waitLabel,waitMs:e.waitMs};if(e.reviewTargetId)row.reviewTargetId=e.reviewTargetId;b.status='failed';throw e;}
       }
       if(b.rows.every(r=>done(b,r)))b.status='completed';
     }).catch(e=>{b.status='failed';b.error=e.message;}).finally(async()=>{

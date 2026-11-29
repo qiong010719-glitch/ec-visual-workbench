@@ -40,20 +40,25 @@ async function checkAccount(page,store){
   if(account!==store.erpConnection.expectedAccount)throw new Error('店小秘当前登录账号与绑定账号不一致，请检查连接设置');
 }
 
-// Resolve an ambiguous save only by comparing a real ERP draft with the pre-save snapshot.
-export async function reconcileDraft({store,row,draftId,browserConfig,evidenceDirectory}){
+export async function reconcileDraft({store,row,draftId,browserConfig,evidenceDirectory,draftSession}){
   if(!/^\d{6,30}$/.test(draftId)||draftId===store.draftId)throw new Error('请输入新建草稿的编辑链接，不是母稿链接');
+  if(row.draftId&&row.draftId!==draftId)throw new Error('输入的草稿编号与本条保存回执不一致');
   const preparedFile=path.join(evidenceDirectory,'prepared.json');
   if(!fs.existsSync(preparedFile))throw new Error('缺少保存前快照，不能自动确认该条结果');
+  const motherFile=path.join(evidenceDirectory,'mother-before.json');
+  if(!fs.existsSync(motherFile))throw new Error('缺少执行前的母稿快照，不能确认母稿是否发生变化');
   const prepared=JSON.parse(fs.readFileSync(preparedFile,'utf8'));
-  const info=await connection(browserConfig),browser=await connect(info.ws);let page;
+  const {mother}=JSON.parse(fs.readFileSync(motherFile,'utf8'));
+  if(!mother||mother.draftId!==store.draftId)throw new Error('执行前的母稿快照与本条绑定的母稿编号不一致');
+  equal(prepared?.variantFields?.variationSku,[row.sku],'保存前快照的 SKU 与本条商品不一致');
+  const session=draftSession||await createDraftSession(browserConfig);
   try{
-    const {targetId}=await browser.send('Target.createTarget',{url:'about:blank'});page=await pageById(info,targetId);
-    const readback=await readDraft(page,store,draftId);equal(stable(readback),stable(prepared),'现有草稿与保存前数据不一致');
-    equal(readback.variantFields.variationSku,[row.sku],'草稿 SKU 不匹配');
-    const result={draftId,url:'https://www.dianxiaomi.com/web/popTemu/edit?id='+draftId,verifiedAt:new Date().toISOString(),published:false,reconciled:true};
-    fs.writeFileSync(path.join(evidenceDirectory,'reconciled.json'),JSON.stringify({result,readback},null,2));return result;
-  }finally{page?.close();browser.close();}
+    const {page}=await session.page('inspector');
+    const {result,...snapshots}=await verifySavedDraft({page,store,row,draftId,prepared,mother});
+    result.reconciled=true;
+    fs.writeFileSync(path.join(evidenceDirectory,'reconciled.json'),JSON.stringify({result,...snapshots},null,2));
+    return result;
+  }finally{if(!draftSession)await session.close();}
 }
 
 // A missing draft alone cannot establish a rejected save. Also require the original
@@ -76,6 +81,7 @@ export async function checkRejectedDraft({store,row,browserConfig,evidenceDirect
 }
 
 async function readDraft(page,store,id,expected){
+  const expectedState=stable(expected);
   await navigateAndWait(page,'https://www.dianxiaomi.com/web/popTemu/edit?id='+id,id=>location.pathname==='/web/popTemu/edit'&&new URL(location.href).searchParams.get('id')===id
     &&document.querySelectorAll('.theme-value-add').length===2&&document.getElementsByName('variationSku').length>0
     &&document.querySelector('.sku-image img[src]')
@@ -84,8 +90,8 @@ async function readDraft(page,store,id,expected){
   return poll(()=>navigating(async()=>{
     const actual=await page.evaluate(readPage,{...store,draftId:id});
     if(!actual.media.skuPreviewImages.length)return null;
-    return !expected||isDeepStrictEqual(stable(actual),stable(expected))?actual:null;
-  }),{timeout:30000,label:id===store.draftId?'母稿内容与执行前一致':'回读已保存商品并核对 SKU 预览图'});
+    return isDeepStrictEqual(stable(actual),expectedState)?actual:null;
+  }),{timeout:30000,label:id===store.draftId?'母稿内容与执行前快照一致':'新草稿内容与保存前快照一致（含 SKU 预览图）'});
 }
 
 async function pendingList(page){
@@ -103,6 +109,24 @@ async function pendingList(page){
   }
   if(list.total!==list.rows.length)throw new Error('待发布列表存在分页或筛选，当前无法完整核对重复商品；未创建新稿。');
   return list;
+}
+
+// 首次保存和恢复都必须在同一次核对中确认草稿、原母稿和完整待发布列表。
+async function verifySavedDraft({page,store,row,draftId,prepared,mother,progress=()=>{}}){
+  const readback=await readDraft(page,store,draftId,prepared);
+  equal(readback.variantFields.variationSku,[row.sku],'草稿 SKU 不匹配');
+  progress('checking-mother','核验母稿未变');
+  const motherAfter=await readDraft(page,store,store.draftId,mother);
+  progress('checking-saved-sku','核验待发布 SKU 唯一');
+  const pending=await pendingList(page);
+  const matches=pending.rows.filter(record=>record.text.split(/\s+/).includes(row.sku));
+  if(!matches.length)throw new Error('待发布列表未找到本条商品的 SKU');
+  equal(matches.length,1,'待发布 SKU 重复');
+  equal(matches[0].id,draftId,'待发布 SKU 所属草稿编号与本次核对的草稿不一致');
+  const result={draftId,url:'https://www.dianxiaomi.com/web/popTemu/edit?id='+draftId,verifiedAt:new Date().toISOString(),published:false,sourceUnchanged:true,
+    checks:{store:true,site:true,mainAndDetail:true,skuPreview:true,serverPersistence:true,uniquePendingSku:true},
+    limitations:['沿用母稿的类目、规格、价格、库存与运费设置；本步骤不验证正式发布条件']};
+  return {result,readback,motherAfter,pending};
 }
 
 export async function uploadMainImages(page,images,identity,{timeout=60000}={}){
@@ -203,15 +227,8 @@ export async function runDraft({store,row,browserKey,browserConfig=config,onProg
     if(configured.some(s=>s.draftId===draftId))throw new Error('保存结果指向母稿，停止');
     const url='https://www.dianxiaomi.com/web/popTemu/edit?id='+draftId;progress('reading-back','回读核验已保存商品',{draftId,url});
     page=inspector.page;targetId=inspector.targetId;
-    const readback=await readDraft(page,store,draftId,prepared);equal(stable(readback),stable(prepared),'服务端回读与保存前不一致');
-    progress('checking-mother','核验母稿未变');const motherAfter=await readDraft(page,store,store.draftId,mother);equal(stable(motherAfter),stable(mother),'母稿发生变化');
-    progress('checking-saved-sku','核验待发布 SKU 唯一');
-    const list=await pendingList(page);equal(list.rows.filter(r=>r.id===draftId&&r.text.split(/\s+/).includes(row.sku)).length,1,'待发布记录核验失败');
-    equal(list.rows.filter(r=>r.text.split(/\s+/).includes(row.sku)).length,1,'待发布 SKU 重复');
-    const result={draftId,url,verifiedAt:new Date().toISOString(),published:false,sourceUnchanged:true,
-      checks:{store:true,site:true,mainAndDetail:true,skuPreview:true,serverPersistence:true,uniquePendingSku:true},
-      limitations:['沿用母稿的类目、规格、价格、库存与运费设置；本步骤不验证正式发布条件']};
-    evidence('verification',{...result,readback,motherAfter,pending:list});
+    const {result,...snapshots}=await verifySavedDraft({page,store,row,draftId,prepared,mother,progress});
+    evidence('verification',{...result,...snapshots});
     return result;
   }catch(error){
     if(claimed)session.keepEditor();

@@ -71,6 +71,48 @@ test('explicit publication failure retries the same draft only after a fresh con
   f.service.start(b.id);assert.equal((await terminal(f.service,b.id)).status,'completed');assert.equal(writes,1);assert.equal(reads,1);assert.equal(publishes,2);
 });
 
+test('H03 继续发布前复查失败或中断，重启后仍须核对原草稿',async t=>{
+  const draftId='123456789';
+  let writes=0,publishes=0,changed=false,duringCheck;
+  const f=await fixture(t,{
+    runDraft:async({onProgress})=>{
+      writes++;
+      onProgress('saving');
+      throw new Error('保存回执中断');
+    },
+    reconcileDraft:async({draftId})=>{
+      if(changed){
+        duringCheck=fs.readFileSync(stateFile);
+        throw new Error('母稿发生变化');
+      }
+      return {draftId,verifiedAt:new Date().toISOString()};
+    },
+    publishDraft:async()=>{publishes++;return {publicationStatus:'submitted'};}
+  });
+  const stateFile=path.join(f.dir,'erp','state.json');
+  const batch=f.service.prepare({...f.payload,executionMode:'publish'});
+  f.service.start(batch.id);
+  assert.equal((await terminal(f.service,batch.id)).rows[0].status,'needs-review');
+  await f.service.reconcile(batch.id,{rowId:batch.rows[0].rowId,draftId});
+  changed=true;
+  f.service.start(batch.id);
+  const failed=await terminal(f.service,batch.id);
+  assert.equal(failed.rows[0].status,'needs-review');
+  assert.match(failed.rows[0].error,/母稿发生变化/);
+  const assertLocked=service=>{
+    assert.equal(service.get(batch.id).rows[0].draftId,draftId);
+    assert.equal(service.get(batch.id).rows[0].status,'needs-review');
+    assert.throws(()=>service.start(batch.id),/待核对/);
+  };
+  assertLocked(f.service);
+  assertLocked(createErpService(f.options));
+  // 模拟只读复查尚未返回时进程退出，按当时的落盘状态重新加载。
+  fs.writeFileSync(stateFile,duringCheck);
+  assertLocked(createErpService(f.options));
+  assert.equal(writes,1);
+  assert.equal(publishes,0);
+});
+
 test('manual publication recovery clears stale errors and resumes only the remaining product after restart',async t=>{
   const writes=[],publishes=[];let resolved=false;
   const f=await fixture(t,{runDraft:async({row})=>{writes.push(row.productCode);return {draftId:row.productCode==='FIRST'?'220114595121490272':'220114595121490273',verifiedAt:new Date().toISOString()};},publishDraft:async({row,onProgress})=>{publishes.push(row.productCode);onProgress('publishing',{publicationAttemptedAt:new Date().toISOString()});if(row.productCode==='FIRST')throw new Error('lost publication receipt');return {publicationStatus:'submitted',published:false};},checkPublication:async()=>({publicationStatus:resolved?'listed':'unknown',published:false,erpState:resolved?'online':null})});

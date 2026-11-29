@@ -71,8 +71,8 @@
   },
   {
     "path": "scripts/lib/temu-runner.mjs",
-    "sha256": "B65834D5B446D41485620041157E911EC2F045B08667A22ABF6EA72B342815CD",
-    "bytes": 19373
+    "sha256": "14978A0EDD741B084D792C2A6D7703F4238C42C74D731AA3C13ACBCAF12471F1",
+    "bytes": 20052
   },
   {
     "path": "scripts/lib/temu-templates.mjs",
