@@ -20,9 +20,14 @@ export function checkMother(mother,extra){
   for(const label of ['产品分类','承诺发货时效','运费模板']){
     const i=field(mother,label);if(!i||![...i.selections,...i.checked,...i.controls.map(c=>c.value)].some(v=>String(v).trim()))issues.push(`母稿未填写${label}`);
   }
-  if(mother.variantFields.variationSku.length!==1||!mother.variantFields.variationSku[0]||mother.media.skuPreviewImages.length!==1)issues.push('当前支持单 SKU 母稿，且需要一张 SKU 预览图');
-  for(const name of ['price','skuLength','skuWidth','skuHeight','weight','stock']){
-    const v=mother.variantFields[name];if(v?.length!==1||!String(v[0]).trim()||!Number.isFinite(Number(v[0]))||Number(v[0])<=0)issues.push(`母稿${({price:'价格',skuLength:'包裹长度',skuWidth:'包裹宽度',skuHeight:'包裹高度',weight:'重量',stock:'库存'})[name]}需大于 0`);
+  const fields=mother.variantFields;
+  const skuCount=fields.variationSku.length;
+  if(skuCount!==1)issues.push(`当前仅支持单 SKU 母稿，本次读取到 ${skuCount} 行 SKU`);
+  else if(!fields.variationSku[0]||mother.media.skuPreviewImages.length!==1)issues.push('当前支持单 SKU 母稿，且需要一张 SKU 预览图');
+  for(const [name,label] of Object.entries({price:'价格',skuLength:'包裹长度',skuWidth:'包裹宽度',skuHeight:'包裹高度',weight:'重量',stock:'库存'})){
+    const numbers=Array.isArray(fields[name])?fields[name].map(Number):[];
+    if(numbers.length!==skuCount)issues.push(`母稿${label}读取到 ${numbers.length} 个值，与 ${skuCount} 行 SKU 不一致`);
+    if(numbers.some(value=>!Number.isFinite(value)||value<=0))issues.push(`母稿${label}需大于 0`);
   }
   if(!equal(extra.variants.map(v=>v.kind),['风格','颜色'])||extra.variants[0]?.values.length!==1||extra.variants[1]?.values.length)issues.push('当前支持一个风格规格、颜色为空的母稿');
   if(extra.warehouses.length!==1||extra.warehouses[0].includes('...'))issues.push('母稿需选择一个可完整识别的仓库');

@@ -17,7 +17,7 @@ async function cdp(page) {
   return {send:(...args)=>session.send(...args),evaluate:(...args)=>page.evaluate(...args)};
 }
 
-function motherForm({skuImages, mainImage, detailImage, shop = store.expectedStore, title = '测试母稿', stock = '12'}) {
+function motherForm({skuImages, mainImage, detailImage, shop = store.expectedStore, title = '测试母稿', stock = '12', rows = [{}]}) {
   const selection = text => `<span class="ant-select-selection-item">${text}</span>`;
   const field = (label, content) => `<div class="ant-form-item"><label class="ant-form-item-label">${label}</label>${content}</div>`;
   const inputs = {variationSku:'QA-0',price:'10',skuLength:'10',skuWidth:'10',skuHeight:'10',weight:'10',stock};
@@ -32,14 +32,14 @@ function motherForm({skuImages, mainImage, detailImage, shop = store.expectedSto
     <div><span>${selection('风格')}</span><div><div class="theme-value-add"></div><span class="theme-value-text">日系</span></div></div>
     <div><span>${selection('颜色')}</span><div><div class="theme-value-add"></div></div></div>
     <div class="in-selector ant-select-multiple ant-select-allow-clear">${selection('加拿大仓')}</div>
-    ${Object.entries(inputs).map(([name,value])=>`<input name="${name}" value="${value}">`).join('')}
+    ${rows.map(row=>Object.entries({...inputs,...row}).map(([name,value])=>`<input name="${name}" value="${value}">`).join('')).join('')}
     <div class="sku-image">${skuImages.map(url=>`<img src="${url}">`).join('')}</div>
     <div class="mainImage"><div class="img-list"><div><img src="${mainImage}"><a class="icon_delete" onclick="this.parentElement.remove()">删除</a></div></div></div>
     <div id="wirelessDescContentBox"><img src="${detailImage}"></div>`;
 }
 
-test('M01：母稿控件缺失、数据无效及异步加载能分别判断', {concurrency:true}, async t=>{
-  const directory=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'erp-mother-m01-'));
+async function isolatedMotherContext(t, prefix) {
+  const directory=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),prefix));
   let context;
   t.after(async()=>{
     try {await context?.close();}
@@ -51,6 +51,11 @@ test('M01：母稿控件缺失、数据无效及异步加载能分别判断', {c
   });
   context=await chromium.launchPersistentContext(path.join(directory,'edge'),{channel:'msedge',headless:true,
     serviceWorkers:'block',env:{...process.env,TEMP:directory,TMP:directory}});
+  return context;
+}
+
+test('M01：母稿控件缺失、数据无效及异步加载能分别判断', {concurrency:true}, async t=>{
+  const context=await isolatedMotherContext(t,'erp-mother-m01-');
   const image='https://'+imageHost+'/mother.jpg';
   const jpeg=await sharp({create:{width:800,height:800,channels:3,background:'#eee'}}).jpeg().toBuffer();
   await context.route('**/*',async route=>{
@@ -117,6 +122,69 @@ test('M01：母稿控件缺失、数据无效及异步加载能分别判断', {c
       assert.deepEqual(mother.media.detailImages,[image]);
     })
   ]);
+});
+
+test('M02：区分母稿 SKU 行数、字段数量与实际数值错误', async t=>{
+  const context=await isolatedMotherContext(t,'erp-mother-m02-');
+  const page=await context.newPage();
+  const source=await cdp(page);
+  const editUrl='https://www.dianxiaomi.com/web/popTemu/edit?id='+store.draftId;
+  const image='https://'+imageHost+'/mother.jpg';
+  const jpeg=await sharp({create:{width:800,height:800,channels:3,background:'#eee'}}).jpeg().toBuffer();
+  const first={variationSku:'SKU-A',price:'74.26',skuLength:'20',skuWidth:'15',skuHeight:'3',weight:'0.4',stock:'500'};
+  const second={variationSku:'SKU-B',price:'100.70',skuLength:'30',skuWidth:'25',skuHeight:'4',weight:'0.6',stock:'500'};
+  const requests=[];
+  let html;
+  await context.route('**/*',async route=>{
+    const request=route.request();
+    requests.push({method:request.method(),url:request.url()});
+    if(request.method()==='GET'&&request.url()===editUrl)return route.fulfill({contentType:'text/html; charset=utf-8',body:html});
+    if(request.method()==='GET'&&request.url()===image)return route.fulfill({contentType:'image/jpeg',headers:{'access-control-allow-origin':'*'},body:jpeg});
+    return route.abort();
+  });
+  const read=async(rows,extraInput='')=>{
+    html=motherForm({rows,skuImages:[image],mainImage:image,detailImage:image})+extraInput;
+    return readMother(source,store);
+  };
+  await t.test('两行均为正数时只提示实际行数',async()=>{
+    await assert.rejects(read([first,second]),error=>{
+      assert.match(error.message,/单 SKU/);
+      assert.match(error.message,/2\s*行/);
+      assert.doesNotMatch(error.message,/预览图|需大于 0/);
+      assert.equal(error.message.split('；').length,1);
+      return true;
+    });
+    assert.deepEqual((await source.evaluate(readPage,store)).variantFields.stock,['500','500']);
+  });
+  await t.test('第二行出现无效重量时只追加重量错误',async()=>{
+    await assert.rejects(read([first,{...second,weight:'0'}]),error=>{
+      assert.match(error.message,/2\s*行/);
+      assert.deepEqual(error.message.split('；').filter(issue=>issue.includes('需大于 0')),['母稿重量需大于 0']);
+      return true;
+    });
+  });
+  await t.test('单行合法母稿通过数值和图片校验',async()=>{
+    const {mother,extra}=await read([first]);
+    assert.deepEqual(mother.variantFields.price,['74.26']);
+    assert.equal(extra.skuPreviewCheck.checked,true);
+  });
+  await t.test('单行中空值、非数值及非正数均提示对应字段',async()=>{
+    const invalid={...first,price:'0',skuLength:'-1',skuWidth:'abc',skuHeight:'',weight:'Infinity',stock:' '};
+    await assert.rejects(read([invalid]),error=>{
+      const issues=['价格','包裹长度','包裹宽度','包裹高度','重量','库存'].map(label=>'母稿'+label+'需大于 0');
+      assert.deepEqual(error.message.split('；').sort(),issues.sort());
+      return true;
+    });
+  });
+  await t.test('单行中出现两个正数库存控件时提示数量异常',async()=>{
+    await assert.rejects(read([first],'<input name="stock" value="500">'),error=>{
+      assert.match(error.message,/库存/);
+      assert.doesNotMatch(error.message,/需大于 0/);
+      return true;
+    });
+  });
+  assert.equal(requests.filter(request=>request.url===editUrl).length,5);
+  assert.deepEqual(requests.filter(request=>request.method!=='GET'||![editUrl,image].includes(request.url)),[]);
 });
 
 test('exact link creates an unsaved copy; wrong shops, changed copied fields and original edit writes are rejected',async t=>{
