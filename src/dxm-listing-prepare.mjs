@@ -347,12 +347,10 @@ export function createDxmListingPreparer(configuration={},transport){
     if(store?.platform!=='temu')return {platform:store?.platform,ready:false,issues:['该平台尚未配置已校验的发布默认值']};
     if(!template?.draftId)fail('请为目标店铺选择已校验的商品母稿');
     return owned(args,async page=>{
-      const {readMotherExtras,checkMother}=await moduleFor('temu-mothers.mjs');
-      const {navigateAndWait}=await moduleFor('erp-page-state.mjs');
+      const {waitForMotherForm,readMotherExtras,checkMother}=await moduleFor('temu-mothers.mjs');
       const {readPage}=await import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||path.join(project,'scripts'),'inspect-draft.mjs')).href);
       const exact={...store,...template,expectedStore:store.expectedStore||store.name,expectedSite:store.expectedSite||store.site,erpConnection:args.erpConnection};
-      if(!/^\d{6,30}$/.test(exact.draftId))fail('母稿ID无效');
-      await navigateAndWait(page,'https://www.dianxiaomi.com/web/popTemu/edit?id='+exact.draftId,()=>document.getElementsByName('variationSku').length>0&&document.getElementsByName('stock').length>0&&!!document.querySelector('#wirelessDescContentBox'),undefined,{label:'母稿类目、SKU和库存完整加载',timeout:90000});
+      await waitForMotherForm(page,exact,{timeout:90000});
       const mother=await page.evaluate(readPage,exact),extra=await page.evaluate(readMotherExtras);
       if(!args.erpConnection?.expectedAccount||extra.account!==args.erpConnection.expectedAccount)fail('母稿账号与工作台绑定账号不一致');
       const issues=checkMother(mother,extra);if(issues.length)fail(issues.join('；'));

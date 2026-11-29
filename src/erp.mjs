@@ -10,7 +10,7 @@ import {erpProviderFor,requireListingProvider} from './erp-providers.mjs';
 import {marketLanguage,validateMarketTitle} from './market-language.mjs';
 import {prepareTemuUploadImage} from './temu.mjs';
 import {isDeepStrictEqual} from 'node:util';
-export const ERP_AUTOMATION_REVISION='temu-draft-recovery-20261129';
+export const ERP_AUTOMATION_REVISION='temu-mother-controls-20261130';
 
 const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const fail=(message,status=409)=>Object.assign(new Error(message),{status});

@@ -9,10 +9,13 @@ export async function navigating(read) {
   }
 }
 
-export async function navigateAndWait(page,url,ready,arg,{label,timeout=40000}={}) {
+export async function navigateAndWait(page,url,ready,arg,{label,timeout=40000,pendingReason}={}) {
   const navigation=await page.send('Page.navigate',{url});
   if(navigation.errorText)throw new Error(`${label}：页面打开失败（${navigation.errorText}）`);
-  return poll(()=>navigating(async()=>{
+  let detail='';
+  const check=()=>navigating(async()=>{
+    // 每次都重新确认目标文档，避免把已离开页面的控件状态报给用户。
+    detail='';
     if(navigation.loaderId){
       const tree=await page.send('Page.getFrameTree');
       if(tree.frameTree.frame.loaderId!==navigation.loaderId)return false;
@@ -23,8 +26,16 @@ export async function navigateAndWait(page,url,ready,arg,{label,timeout=40000}={
         &&location.pathname===u.pathname&&[...u.searchParams].every(([k,v])=>new URL(location.href).searchParams.get(k)===v)
         &&document.readyState!=='loading';
     },url);
-    return matches&&await page.evaluate(ready,arg);
-  }),{timeout,label});
+    if(!matches)return false;
+    const state=await page.evaluate(ready,arg);
+    if(state&&pendingReason)detail=pendingReason(state);
+    return !detail&&state;
+  });
+  try{return await poll(check,{timeout,label});}
+  catch(error){
+    if(error.code==='ERP_WAIT_TIMEOUT'&&detail)error.message+=' '+detail;
+    throw error;
+  }
 }
 
 // Restrict failure diagnostics to UI structure, never credentials or input values.

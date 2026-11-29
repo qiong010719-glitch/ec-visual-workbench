@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {chromium} from 'playwright';
 import sharp from 'sharp';
-import {readMother,copyMother,checkMother,readMotherExtras} from '../../scripts/lib/temu-mothers.mjs';
+import {readMother,copyMother,checkMother,readMotherExtras,waitForMotherForm} from '../../scripts/lib/temu-mothers.mjs';
 import {domAction,clearInheritedMainImages} from '../../scripts/lib/draft-ui.mjs';
 import {readPage} from '../../scripts/inspect-draft.mjs';
 
@@ -34,6 +37,87 @@ function motherForm({skuImages, mainImage, detailImage, shop = store.expectedSto
     <div class="mainImage"><div class="img-list"><div><img src="${mainImage}"><a class="icon_delete" onclick="this.parentElement.remove()">删除</a></div></div></div>
     <div id="wirelessDescContentBox"><img src="${detailImage}"></div>`;
 }
+
+test('M01：母稿控件缺失、数据无效及异步加载能分别判断', {concurrency:true}, async t=>{
+  const directory=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'erp-mother-m01-'));
+  let context;
+  t.after(async()=>{
+    try {await context?.close();}
+    finally {
+      assert.equal(path.dirname(fs.realpathSync(directory)),fs.realpathSync(os.tmpdir()));
+      fs.rmSync(directory,{recursive:true,force:true,maxRetries:3});
+      assert.equal(fs.existsSync(directory),false);
+    }
+  });
+  context=await chromium.launchPersistentContext(path.join(directory,'edge'),{channel:'msedge',headless:true,
+    serviceWorkers:'block',env:{...process.env,TEMP:directory,TMP:directory}});
+  const image='https://'+imageHost+'/mother.jpg';
+  const jpeg=await sharp({create:{width:800,height:800,channels:3,background:'#eee'}}).jpeg().toBuffer();
+  await context.route('**/*',async route=>{
+    assert.equal(route.request().method(),'GET');
+    assert.equal(route.request().url(),image);
+    await route.fulfill({contentType:'image/jpeg',headers:{'access-control-allow-origin':'*'},body:jpeg});
+  });
+  const read=async({controls='',stock,expectedSite=store.expectedSite,timeout,copy=false})=>{
+    const page=await context.newPage();
+    try {
+      const html=motherForm({skuImages:[image],mainImage:image,detailImage:image,stock});
+      const pathname=copy?'quoteEdit':'edit';
+      await page.route('https://www.dianxiaomi.com/web/popTemu/'+pathname+'?id='+store.draftId,route=>{
+        assert.equal(route.request().method(),'GET');
+        return route.fulfill({contentType:'text/html; charset=utf-8',body:html+'<script>'+controls+'</script>'});
+      });
+      const source=await cdp(page),expected={...store,expectedSite};
+      return timeout===undefined?await readMother(source,expected):await waitForMotherForm(source,expected,{timeout,copy});
+    } finally {await page.close();}
+  };
+  const withoutDescription="document.querySelector('#wirelessDescContentBox').remove();";
+  const withoutSkuAndStock="document.querySelector('[name=variationSku]').remove();document.querySelector('[name=stock]').remove();";
+  await Promise.all([
+    t.test('只有描述容器缺失',async()=>{
+      await assert.rejects(read({controls:withoutDescription}),error=>{
+        assert.match(error.message,/描述区域未出现/);
+        assert.doesNotMatch(error.message,/SKU 输入框|库存输入框|需大于 0/);
+        return true;
+      });
+    }),
+    t.test('同时缺少 SKU 和库存控件',async()=>{
+      await assert.rejects(read({controls:withoutSkuAndStock}),error=>{
+        assert.match(error.message,/SKU 输入框未出现/);
+        assert.match(error.message,/库存输入框未出现/);
+        assert.doesNotMatch(error.message,/描述区域未出现|需大于 0/);
+        return true;
+      });
+    }),
+    t.test('库存控件存在但值为空',async()=>{
+      await assert.rejects(read({stock:''}),/母稿库存需大于 0/);
+    }),
+    t.test('站点不匹配且 SKU 和库存未加载',async()=>{
+      await assert.rejects(read({controls:withoutSkuAndStock,expectedSite:'美国站'}),error=>{
+        assert.match(error.message,/加拿大站/);
+        assert.match(error.message,/美国站/);
+        return true;
+      });
+    }),
+    t.test('等待中切换到其他母稿，不沿用原页面的缺失控件',async()=>{
+      const controls=withoutDescription+"setTimeout(()=>history.replaceState(null,'','?id=9988776655'),1000);";
+      await assert.rejects(read({controls,timeout:2400}),error=>{
+        assert.equal(error.code,'ERP_WAIT_TIMEOUT');
+        assert.doesNotMatch(error.message,/描述区域未出现/);
+        return true;
+      });
+    }),
+    t.test('引用副本有两个库存控件时仍要求单行',async()=>{
+      const controls="const stock=document.querySelector('[name=stock]');stock.after(stock.cloneNode());";
+      await assert.rejects(read({controls,copy:true,timeout:1000}),/应有 1 个库存输入框，实际有 2 个/);
+    }),
+    t.test('描述控件晚于 SKU 和库存出现后能够通过',async()=>{
+      const controls="const box=document.querySelector('#wirelessDescContentBox');box.remove();setTimeout(()=>document.body.append(box),1100);";
+      const {mother}=await read({controls});
+      assert.deepEqual(mother.media.detailImages,[image]);
+    })
+  ]);
+});
 
 test('exact link creates an unsaved copy; wrong shops, changed copied fields and original edit writes are rejected',async t=>{
  const browser=await chromium.launch({channel:'msedge',headless:true});t.after(()=>browser.close());const context=await browser.newContext();const original=await context.newPage(),copy=await context.newPage();

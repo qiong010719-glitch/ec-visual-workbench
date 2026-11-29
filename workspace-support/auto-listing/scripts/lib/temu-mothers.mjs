@@ -36,9 +36,46 @@ export function checkMotherCopy(mother,copy,extra,copiedExtra){
   for(const key of ['variants','warehouses','description'])if(!equal(extra[key],copiedExtra[key]))issues.push(`引用副本的${{variants:'变种',warehouses:'仓库',description:'描述'}[key]}与母稿不一致`);
   return issues;
 }
-export async function readMother(page,store){
+function readMotherControls({pathname,draftId,copy,expectedStore,expectedSite,expectedAccount}){
+  if(!['www.dianxiaomi.com','dianxiaomi.com'].includes(location.hostname)||location.pathname!==pathname||new URL(location.href).searchParams.get('id')!==draftId)return false;
+  const visible=e=>e.getClientRects().length>0;
+  const issues=[];
+  for(const [name,label] of [['variationSku','SKU 输入框'],['stock','库存输入框']]){
+    const controls=[...document.getElementsByName(name)];
+    if(!controls.some(visible))issues.push(label+'未出现');
+    else if(copy&&controls.length!==1)issues.push(`引用副本应有 1 个${label}，实际有 ${controls.length} 个`);
+  }
+  if(!document.querySelector('#wirelessDescContentBox'))issues.push('商品描述区域未出现');
+
+  // 表单尚未齐全时，仅用已显示的选中值判断错配，给异步加载的空选项留出时间。
+  const account=document.querySelector('.btn-user .user-name')?.textContent.trim();
+  if(issues.length&&account&&(!expectedAccount||expectedAccount===account)&&
+     ![...document.querySelectorAll('.d-page-loading,.ant-spin-spinning,.vxe-loading.is--visible')].some(visible)){
+    const fields=[...document.querySelectorAll('.ant-form-item')].filter(visible);
+    for(const [label,expected] of [['店铺账号',expectedStore],['经营站点',expectedSite]]){
+      const selected=fields.filter(item=>item.querySelector('.ant-form-item-label')?.textContent.replace(/[：:*]/g,'').trim()===label)
+        .flatMap(item=>[...item.querySelectorAll('.ant-select-selection-item')].filter(el=>visible(el)&&el.closest('.ant-form-item')===item))
+        .map(el=>el.textContent.replace(/\s+/g,' ').trim()).filter(Boolean);
+      if(selected.length&&!selected.includes(expected))return {issues,bindingIssue:`母稿${label}为“${selected.join('、')}”，当前配置为“${expected}”。`};
+    }
+  }
+  return {issues};
+}
+export function waitForMotherForm(page,store,{copy=false,timeout=40000}={}){
   if(!/^\d{6,30}$/.test(store.draftId))throw new Error('母稿 ID 无效');
-  await navigateAndWait(page,'https://www.dianxiaomi.com/web/popTemu/edit?id='+store.draftId,id=>location.pathname==='/web/popTemu/edit'&&new URL(location.href).searchParams.get('id')===id&&document.getElementsByName('variationSku').length>0&&!!document.querySelector('#wirelessDescContentBox')&&document.querySelectorAll('[name="stock"]').length>0,store.draftId,{label:'母稿类目、SKU 和库存加载'});
+  const pathname=copy?'/web/popTemu/quoteEdit':'/web/popTemu/edit';
+  const expected={pathname,copy,draftId:store.draftId,expectedStore:store.expectedStore,expectedSite:store.expectedSite,expectedAccount:store.erpConnection?.expectedAccount};
+  return navigateAndWait(page,'https://www.dianxiaomi.com'+pathname+'?id='+store.draftId,readMotherControls,expected,{
+    label:copy?'引用副本表单加载':'母稿表单加载',timeout,
+    pendingReason:({issues,bindingIssue})=>{
+      const detail=issues.join('；');
+      if(bindingIssue)throw new Error(bindingIssue+detail);
+      return detail;
+    }
+  });
+}
+export async function readMother(page,store){
+  await waitForMotherForm(page,store);
   const extra=await page.evaluate(readMotherExtras);
   if(!extra.account)throw new Error('请先登录关联的店小秘账号');
   if(store.erpConnection?.expectedAccount&&store.erpConnection.expectedAccount!==extra.account)throw new Error('母稿所在店小秘登录账号与绑定账号不一致');
@@ -52,7 +89,7 @@ export async function readMother(page,store){
 // quoteEdit is the ERP's own "create with existing content" route. It loads the
 // exact product ID with an empty save ID; /edit is never authorized for mutation.
 export async function copyMother(page,store,mother,extra){
-  await navigateAndWait(page,'https://www.dianxiaomi.com/web/popTemu/quoteEdit?id='+store.draftId,id=>location.pathname==='/web/popTemu/quoteEdit'&&new URL(location.href).searchParams.get('id')===id&&document.getElementsByName('variationSku').length===1&&document.getElementsByName('stock').length===1&&!!document.querySelector('#wirelessDescContentBox'),store.draftId,{label:'引用副本的类目、SKU 和库存加载'});
+  await waitForMotherForm(page,store,{copy:true});
   const expected={...store,isNew:true,quoteSourceId:store.draftId};
   await page.evaluate(readPage,expected); // check actual shop/site before allowing any input
   const copiedExtra=await page.evaluate(readMotherExtras);
