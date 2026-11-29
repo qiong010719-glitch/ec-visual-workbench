@@ -6,6 +6,82 @@
   let defaultsQueue=[],defaultsTask=null,loadingStore=null,packageDependencyRetries=new Set(),pendingSubmission=null;
   const lockedButtons=new Set(),submissionStorageKey='sourcing-pending-submission';
   const serviceBusy=()=>!!(state?.busy||state?.otherBusy);
+  const destinationLocked=()=>serviceBusy()||storesLoading||defaultsLoading||!!pendingSubmission;
+  const collectionStores=()=>settings?.collectionStores||[];
+  const selectedBinding=()=>collectionStores().find(store=>store.key===$('sourceStore').value&&store.platform===$('sourcePlatform').value);
+  let bindingRequest=0,waitingSettings=null;
+  function updateDestinationLinks(remember=false){
+    const destination=selectedBinding(),platform=$('sourcePlatform').value;
+    for(const link of document.querySelectorAll('[data-collection-link]')){
+      const url=new URL(link.href);
+      if(destination)url.searchParams.set('collectionStore',destination.key);else url.searchParams.delete('collectionStore');
+      link.href=url.pathname+url.search+url.hash;
+    }
+    if(remember){
+      const url=new URL(location.href);
+      if(platform)url.searchParams.set('platform',platform);else url.searchParams.delete('platform');
+      if(destination)url.searchParams.set('collectionStore',destination.key);else url.searchParams.delete('collectionStore');
+      history.replaceState(history.state,'',url);
+    }
+    document.dispatchEvent(new Event('sourcing:destination-changed'));
+  }
+  function renderDestinations(platform,storeKey,remember=false){
+    const stores=collectionStores();
+    const platforms=(settings.collectionPlatforms||[]).filter(p=>stores.some(s=>s.platform===p.id));
+    const select=$('sourcePlatform');
+    select.replaceChildren(...platforms.map(p=>new Option(p.name,p.id)));
+    if(!platforms.length)select.add(new Option('尚无采集平台',''));
+    if(platforms.some(p=>p.id===platform))select.value=platform;
+    else if(platforms.some(p=>p.id==='temu'))select.value='temu';
+    else if(stores.length)select.value=stores[0].platform;
+    const shops=stores.filter(s=>s.platform===select.value);
+    const shop=shops.find(s=>s.key===storeKey);
+    $('sourceStore').replaceChildren(new Option(shops.length?'请选择采集箱店铺':'尚无采集箱店铺',''),
+      ...shops.map(s=>new Option([s.storeName,s.site].filter(Boolean).join(' · '),s.key)));
+    if(shop&&(!destinationLocked()||$('erp').value===shop.erpKey))$('sourceStore').value=shop.key;
+    $('collectionBindingNotice').hidden=!!stores.length;
+    updateDestinationLinks(remember||!!(storeKey&&!shop));
+    updateSelection();
+  }
+  function renderConnections(){
+    const previous=$('erp').value;
+    const accounts=settings.erpConnections.filter(e=>(e.provider||'dianxiaomi')==='dianxiaomi'&&settings.browsers.some(b=>b.key===e.browserKey&&b.type==='chrome'));
+    $('erp').replaceChildren(...accounts.map(e=>new Option(e.name+' · '+(e.expectedAccount||'待填写账号'),e.key)));
+    if(accounts.some(e=>e.key===previous))$('erp').value=previous;
+    const params=new URLSearchParams(location.search);
+    const requested=collectionStores().find(shop=>shop.key===params.get('collectionStore'));
+    renderDestinations(params.get('platform')||requested?.platform||window.WorkspacePageBoot?.platform,params.get('collectionStore'));
+    const shop=selectedBinding();
+    if(shop&&!destinationLocked())$('erp').value=shop.erpKey;
+    erpBinding();
+  }
+  function catalogAccount(config,erpKey){
+    const account=config.erpConnections.find(item=>item.key===erpKey);
+    return account&&JSON.stringify([account.key,account.provider||'dianxiaomi',account.expectedAccount,account.browserKey]);
+  }
+  async function applyWaitingSettings(){
+    if(!waitingSettings||destinationLocked())return;
+    const previousShop=selectedBinding(),previousAccount=catalogAccount(settings,$('erp').value);
+    settings=waitingSettings;waitingSettings=null;renderConnections();
+    if(previousAccount!==catalogAccount(settings,$('erp').value)||$('erp').value!==storeState.erpKey){
+      selectedStoreKeys.clear();
+      await loadStores(false,true);
+    }else if(JSON.stringify(previousShop)!==JSON.stringify(selectedBinding())){
+      selectedStoreKeys.clear();selectCatalogBinding();renderStoreChoices();renderStoreDefaults();
+    }
+  }
+  async function refreshBindings(){
+    if(!settings||!state)return;
+    const request=++bindingRequest;
+    const [next,availability]=await Promise.all([api('settings'),api('sourcing')]);
+    if(request!==bindingRequest)return;
+    state.busy=availability.busy;state.otherBusy=availability.otherBusy;
+    waitingSettings=next;updateSelection();
+  }
+  const refreshOnReturn=()=>refreshBindings().catch(e=>message(e.message,true));
+  window.addEventListener('focus',refreshOnReturn);
+  window.addEventListener('storage',e=>{if(e.key==='workbench-settings-changed')refreshOnReturn();});
+  document.addEventListener('workspace:refresh',refreshOnReturn);
   $('notice').insertAdjacentHTML('afterend','<p id="otherTaskStatus" class="muted small" role="status" aria-live="polite" hidden></p>');
   try{const saved=JSON.parse(sessionStorage.getItem(submissionStorageKey));if(saved&&['searches','batches'].includes(saved.kind)&&typeof saved.id==='string')pendingSubmission={...saved,status:'uncertain'};}catch{}
   function rememberSubmission(value){pendingSubmission=value;try{if(value)sessionStorage.setItem(submissionStorageKey,JSON.stringify({kind:value.kind,id:value.id}));else sessionStorage.removeItem(submissionStorageKey);}catch{}}
@@ -52,12 +128,15 @@
   const storeName=store=>`${platformName(store.platform)} · ${store.name}${store.site?' · '+store.site:''}`;
   const defaultText=value=>value&&typeof value==='object'?value.path?.length?value.path.join(' > '):value.label||value.name||'未提供':value||'未提供';
   function updateSelection(){
-    const dirty=hasDraftChanges(),reusable=new Set(state?.reusableImports?.[$('erp').value]||[]),reused=[...selected].filter(id=>reusable.has(id)).length,cached=[...selected].filter(id=>!reusable.has(id)&&state?.details?.[id]?.status==='ready').length,points=(selected.size-cached-reused)*(state?.prices?.rawDetail??50),submitting=!!pendingSubmission,busy=serviceBusy()||storesLoading||defaultsLoading||submitting,ready=storeReadiness();
+    const dirty=hasDraftChanges(),reusable=new Set(state?.reusableImports?.[$('erp').value]||[]),reused=[...selected].filter(id=>reusable.has(id)).length,cached=[...selected].filter(id=>!reusable.has(id)&&state?.details?.[id]?.status==='ready').length,points=(selected.size-cached-reused)*(state?.prices?.rawDetail??50),submitting=!!pendingSubmission,busy=destinationLocked(),ready=storeReadiness();
+    if(waitingSettings&&!busy)queueMicrotask(()=>applyWaitingSettings().catch(e=>message(e.message,true)));
     $('otherTaskStatus').hidden=!state?.otherBusy;$('otherTaskStatus').textContent=state?.otherBusy?'工作台有做图或其他上架任务正在运行。查询、采集和店铺操作暂不可用，任务结束后会自动恢复；已选商品和店铺会保留。':'';
     $('collect').textContent=`采集并认领（${selected.size}件 · ${ready.stores.length}家店铺）`;
     $('importCost').textContent=`极鲸云原始详情预计 ${points} 点 · 按商品计费，不按店铺数量翻倍 · ${reused} 件复用当前账号已入箱记录，${cached} 件复用已保存详情。实际扣点以接口回执为准；详情获取成功后，后续步骤失败也不代表详情费用退回。`;
     $('collect').disabled=dirty||!selected.size||!$('erp').value||!ready.ready||busy;$('searchButton').disabled=busy;$('searchHistory').disabled=submitting;
     $('syncStores').disabled=!$('erp').value||busy;$('loadStoreDefaults').disabled=!ready.stores.length||busy;$('openCollection').disabled=!$('erp').value||busy;
+    $('sourcePlatform').disabled=busy||!collectionStores().length;
+    $('sourceStore').disabled=busy||!collectionStores().some(store=>store.platform===$('sourcePlatform').value);
     document.querySelectorAll('#targetStores [data-store]').forEach(input=>{input.disabled=serviceBusy()||storesLoading||submitting||!!storeState.stores.find(s=>s.key===input.dataset.store)?.disabled;});$('erp').disabled=busy;
     $('selectAll').checked=!!current?.rows.length&&selected.size===Math.min(20,current.rows.length);$('selectAll').disabled=dirty||!current?.rows.length||submitting||serviceBusy();document.querySelectorAll('#goods [data-goods]').forEach(input=>{input.disabled=dirty||submitting||serviceBusy();});
     for(const id of ['parse','loadSites','rootCategories','childCategories'])$(id).disabled=busy;
@@ -80,10 +159,21 @@
     if(stores.length)$('storeDefaults').insertAdjacentHTML('beforeend','<p class="muted small">包裹数值取自已有模板，并非各商品实测值；所有所选店铺的长宽高和重量必须一致，才会统一预填至本批商品和SKU。实际发布前需与实际包裹配置一致。分类和属性会按每件商品的来源资料分别匹配。</p>');
     if(readiness.different.length)issues.push(`包裹预填值不一致：${readiness.different.map(storeName).join('、')}与${storeName(readiness.reference)}不同。请统一各店默认参数后重新读取。`);
     $('storeIssues').innerHTML=issues.map(issue=>`<p>${esc(issue)}</p>`).join('');$('storeIssues').hidden=!issues.length;
-    $('collectRequirement').textContent=!stores.length?'先同步并勾选至少一家目标店铺。':defaultsLoading?'正在逐店读取默认参数，请等待全部所选店铺就绪。':readiness.missing.length?`尚未就绪：${readiness.missing.map(storeName).join('、')}。请读取并补齐这些店铺的默认配置。`:readiness.different.length?'所选店铺的包裹默认值不一致，暂不能开始采集。':`${stores.length} 家店铺已就绪，包裹默认值一致；采集后将逐店认领并检查必填项。`;
+    const shop=selectedBinding();
+    const emptyHint=shop?.platform==='shein'?'SHEIN 店铺请通过上方的「免费选品」采集，再到「批量认领、补全与待发布」认领。':shop?'请同步店小秘店铺并核对目标店铺，或通过上方的「批量认领、补全与待发布」使用所选采集箱店铺。':'先同步并勾选至少一家目标店铺。';
+    $('collectRequirement').textContent=!stores.length?emptyHint:defaultsLoading?'正在逐店读取默认参数，请等待全部所选店铺就绪。':readiness.missing.length?`尚未就绪：${readiness.missing.map(storeName).join('、')}。请读取并补齐这些店铺的默认配置。`:readiness.different.length?'所选店铺的包裹默认值不一致，暂不能开始采集。':`${stores.length} 家店铺已就绪，包裹默认值一致；采集后将逐店认领并检查必填项。`;
     updateSelection();
   }
-  async function loadStores(refresh=false){
+  function selectCatalogBinding(){
+    const shop=selectedBinding();
+    if(!shop||shop.erpKey!==storeState.erpKey)return;
+    const siteKey=value=>String(value||'').trim().replace(/站$/,'');
+    const matches=storeState.stores.filter(row=>!row.disabled&&row.platform===shop.platform&&row.name===shop.storeName
+      &&(!shop.storeId||row.storeId===shop.storeId)
+      &&(!shop.site||siteKey(row.site||profileFor(row)?.defaults?.site||row.authorizationSite)===siteKey(shop.site)));
+    selectedStoreKeys=new Set(matches.length===1?[matches[0].key]:[]);
+  }
+  async function loadStores(refresh=false,useBinding=false){
     const erpKey=$('erp').value,request=++storeRequest,previous=storeState.erpKey===erpKey?new Set(selectedStoreKeys):new Set();
     selectedStoreKeys.clear();defaultsQueue=[];packageDependencyRetries.clear();storesLoading=true;storeState={erpKey,stores:[],profiles:{}};renderStoreChoices();renderStoreDefaults();
     try{
@@ -91,9 +181,10 @@
       let result=await api('sourcing/stores',{erpKey,refresh});if(refresh)result=await api('sourcing/stores',{erpKey});
       if(request!==storeRequest||erpKey!==$('erp').value)return;
       storeState={erpKey,...result};selectedStoreKeys=new Set(storeState.stores.filter(s=>previous.has(s.key)&&!s.disabled).map(s=>s.key));
+      if(useBinding)selectCatalogBinding();
       $('targetStoreStatus').textContent=storeState.stores.length?`已同步 ${storeState.stores.length} 家店铺 · ${date(storeState.observedAt)}`:'还没有已同步的店铺。点击“同步店小秘店铺”读取当前账号的真实店铺。';
     }catch(error){if(request===storeRequest)$('targetStoreStatus').textContent='店铺读取失败：'+error.message;throw error;}
-    finally{if(request===storeRequest){storesLoading=false;renderStoreChoices();renderStoreDefaults();queueStoreDefaults();}}
+    finally{if(request===storeRequest){storesLoading=false;renderStoreChoices();renderStoreDefaults();if(!useBinding)queueStoreDefaults();}}
   }
   function queuePackageDependents(){
     const hasPackageSource=activeStores().some(s=>s.platform==='temu'&&packageValues(profileFor(s))&&profileFor(s)?.defaults?.ready!==false&&!profileFor(s)?.issues?.length);
@@ -191,13 +282,28 @@
   $('searchHistory').onchange=e=>action(e.target,async()=>{if(e.target.value){current=await api('sourcing/searches/'+e.target.value);selected.clear();restoreFilters(current);renderSearch();}});
   $('goods').onchange=e=>{const id=e.target.dataset.goods;if(!id)return;if(e.target.checked&&selected.size>=20){e.target.checked=false;message('每批最多选择20件商品。',true);return;}if(e.target.checked)selected.add(id);else selected.delete(id);updateSelection();};
   $('selectAll').onchange=e=>{selected=new Set(e.target.checked?(current?.rows||[]).slice(0,20).map(r=>r.goodsId):[]);renderSearch();};
-  $('erp').onchange=e=>action(e.target,async()=>{erpBinding();await loadStores();});
-  $('syncStores').onclick=e=>action(e.target,async()=>{await loadStores(true);message('已读取店小秘当前账号绑定的店铺，请选择本批商品要认领到的店铺。');});
+  $('sourcePlatform').onchange=()=>{
+    renderDestinations($('sourcePlatform').value,'',true);
+    selectedStoreKeys.clear();renderStoreChoices();renderStoreDefaults();
+  };
+  $('sourceStore').onchange=async()=>{
+    const shop=selectedBinding();updateDestinationLinks(true);
+    selectedStoreKeys.clear();
+    if(shop&&$('erp').value!==shop.erpKey){
+      $('erp').value=shop.erpKey;erpBinding();
+      try{await loadStores(false,true);}catch(e){message(e.message,true);}
+    }else{selectCatalogBinding();renderStoreChoices();renderStoreDefaults();}
+  };
+  $('erp').onchange=e=>action(e.target,async()=>{
+    if(selectedBinding()?.erpKey!==$('erp').value){$('sourceStore').value='';updateDestinationLinks(true);}
+    erpBinding();await loadStores();
+  });
+  $('syncStores').onclick=e=>action(e.target,async()=>{await loadStores(true,!!selectedBinding()&&!selectedStoreKeys.size);message('已读取店小秘当前账号绑定的店铺，请选择本批商品要认领到的店铺。');});
   $('targetStores').onchange=e=>{const key=e.target.dataset.store,target=storeState.stores.find(s=>s.key===key);if(!key||!target)return;if(target.disabled||pendingSubmission||serviceBusy()){e.target.checked=selectedStoreKeys.has(key)&&!target.disabled;updateSelection();return;}if(e.target.checked)selectedStoreKeys.add(key);else selectedStoreKeys.delete(key);e.target.closest('.store-option')?.classList.toggle('selected',e.target.checked);renderStoreDefaults();queueStoreDefaults();};
   $('loadStoreDefaults').onclick=e=>action(e.target,()=>queueStoreDefaults(true));
   $('openCollection').onclick=e=>action(e.target,async()=>{const r=await api('sourcing/open',{erpKey:$('erp').value});message(r.message);});
   $('collect').onclick=e=>action(e.target,async()=>{const ready=storeReadiness();if(!ready.ready||defaultsLoading)throw new Error('请勾选店铺，读取完整默认配置，并确保各店包裹长宽高和重量一致');await submitRequest('batches',{requestId:crypto.randomUUID(),searchId:current.id,erpKey:$('erp').value,targetStoreKeys:ready.stores.map(s=>s.key),goodsIds:[...selected]});selected.clear();renderSearch();await refresh();message('批次已开始：每件商品获取一次详情、导入或复用记录，再逐店认领、填写并核对草稿。各店结果会分别展示。');});
   $('batches').onclick=e=>{if(e.target.dataset.stop)action(e.target,async()=>{await api('sourcing/batches/'+e.target.dataset.stop+'/stop',{});message('会在当前商品核对完成后停止，不会重复提交。');});if(e.target.dataset.reconcile)action(e.target,async()=>{await api('sourcing/batches/'+e.target.dataset.reconcile+'/reconcile',{});await refresh();message('核对完成，未重新提交采集。');});};
   $('refresh').onclick=e=>action(e.target,refresh);
-  (async()=>{token=(await api('session')).token;settings=await api('settings');await refresh();renderSites();$('credentials').open=!state.configured;$('erp').innerHTML=settings.erpConnections.filter(e=>(e.provider||'dianxiaomi')==='dianxiaomi'&&settings.browsers.some(b=>b.key===e.browserKey&&b.type==='chrome')).map(e=>`<option value="${esc(e.key)}">${esc(e.name)} · ${esc(e.expectedAccount||'待填写账号')}</option>`).join('');erpBinding();await loadStores().catch(e=>message(e.message,true));if(state.searches.length){current=await api('sourcing/searches/'+state.searches[0].id);$('searchHistory').value=current.id;restoreFilters(current);renderSearch();}setInterval(async()=>{if(polling||!serviceBusy()&&pendingSubmission?.status!=='uncertain')return;polling=true;try{await refresh();}catch(e){message(e.message,true);}finally{polling=false;}},2500);})().catch(e=>message(e.message,true));
+  (async()=>{token=(await api('session')).token;settings=await api('settings');await refresh();renderSites();$('credentials').open=!state.configured;renderConnections();await loadStores(false,!!selectedBinding()).catch(e=>message(e.message,true));if(state.searches.length){current=await api('sourcing/searches/'+state.searches[0].id);$('searchHistory').value=current.id;restoreFilters(current);renderSearch();}setInterval(async()=>{if(polling||!serviceBusy()&&pendingSubmission?.status!=='uncertain')return;polling=true;try{await refresh();}catch(e){message(e.message,true);}finally{polling=false;}},2500);})().catch(e=>message(e.message,true));
 })();

@@ -21,38 +21,155 @@ chromium.launch=async options=>{
   return browser;
 };
 async function sourceTargetSync(){
-  const checks=[];
-  for(const busy of [false,true]){
-    const directory=fs.mkdtempSync(path.join(os.tmpdir(),'workspace-source-target-'));
-    const app=createWorkbench({dataDirectory:directory,configuration:{WORKBENCH_FRESH:'true'},sourcingClient:()=>assert.fail('no external sourcing request is needed')});
-    app.preferences.update({revision:0,browsers:[{key:'chrome-test',type:'chrome',name:'隔离浏览器',debugPort:9444}],
-      erpConnections:['a','b'].map(key=>({key:'erp-'+key,name:'ERP '+key.toUpperCase(),provider:'dianxiaomi',browserKey:'chrome-test',expectedAccount:'fixture-'+key})),
-      stores:['a','b'].map((key,index)=>({key:'store-'+key,platform:'temu',name:'店铺'+key.toUpperCase(),expectedStore:'店铺'+key.toUpperCase(),expectedSite:'加拿大站',erpKey:'erp-'+key,templates:[{key:'mother-'+key,name:'模拟母稿',draftId:String(987654321+index)}]}))});
-    await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
-    const base='http://127.0.0.1:'+app.server.address().port,{token}=await(await fetch(base+'/api/session')).json();
-    await fetch(base+'/api/workspace/context',{method:'POST',headers:{'Content-Type':'application/json','X-Workbench-Token':token},body:JSON.stringify({platform:'temu',storeKey:'store-b',erpKey:'erp-b'})});
-    const browser=await chromium.launch({channel:'msedge',headless:true}),context=await browser.newContext({viewport:{width:1440,height:1050}}),errors=[];
-    if(busy)await context.route('**/api/sourcing',async route=>{const response=await route.fetch();await route.fulfill({response,json:{...await response.json(),busy:true}});});
-    const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));
-    try{
-      await page.goto(base+'/sourcing?platform=temu',{waitUntil:'domcontentloaded'});
-      await page.waitForFunction(()=>document.querySelector('#erp')?.options.length===2);
-      if(!busy){
-        await page.waitForFunction(()=>document.querySelector('#sourceStore')?.value==='store-b'&&document.querySelector('#erp').value==='erp-b');
-        checks.push('首次打开：公共店铺B与原采集ERP B一致');
-      }else{
-        await page.waitForFunction(()=>document.querySelector('#sourceStore')?.disabled&&document.querySelector('#sourceStore').value==='');
-        assert.equal(await page.locator('#erp').inputValue(),'erp-a');
-        const refreshed=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/sourcing');
-        await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await refreshed;
-        await page.waitForFunction(()=>document.querySelector('#sourceStore').disabled&&document.querySelector('#sourceStore').value==='');
-        assert.equal(await page.locator('#erp').inputValue(),'erp-a');
-        checks.push('采集busy：保留原ERP A，禁用不匹配店铺切换，focus刷新也不改ERP');
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'workspace-source-target-'));
+  const catalog=['Temu 甲','Temu 甲新名'].map((name,index)=>({key:'catalog-'+index,platform:'temu',name,authorizationSite:'加拿大站'}));
+  const app=createWorkbench({dataDirectory:directory,configuration:{WORKBENCH_FRESH:'true'},sourcingClient:()=>assert.fail('采集目的地选择无需外部选品请求'),
+    claimAdapter:{listStores:async bound=>{assert.equal(bound.erpConnection.expectedAccount,'fixture-a');return catalog;}}});
+  const stores=[
+    {key:'shein-a',platform:'shein',erpKey:'erp-a',storeName:'SHEIN 甲'},
+    {key:'temu-a',platform:'temu',erpKey:'erp-a',storeName:'Temu 甲',site:'加拿大站'},
+    {key:'temu-b',platform:'temu',erpKey:'erp-b',storeName:'Temu 乙',site:'美国站',storeId:'900002'},
+    {key:'tiktok-b',platform:'tiktok',erpKey:'erp-b',storeName:'TikTok 乙'}
+  ];
+  app.preferences.update({revision:0,browsers:[{key:'chrome-test',type:'chrome',name:'隔离浏览器',debugPort:9444}],
+    erpConnections:['a','b'].map(key=>({key:'erp-'+key,name:'ERP '+key.toUpperCase(),provider:'dianxiaomi',browserKey:'chrome-test',expectedAccount:'fixture-'+key})),
+    stores:[],collectionStores:stores});
+  await app.sourcing.syncStores('erp-a');
+  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+  const base='http://127.0.0.1:'+app.server.address().port;
+  const workspaceContext=async()=>(await fetch(base+'/api/workspace/context')).json();
+  const originalContext=await workspaceContext();
+  const browser=await chromium.launch({channel:'msedge',headless:true});
+  try{
+    const context=await browser.newContext({viewport:{width:1440,height:1050}});
+    context.setDefaultTimeout(6000);
+    const errors=[],writes=[];
+    let busy=false;
+    await context.route('**/api/sourcing',async route=>{
+      const response=await route.fetch();
+      await route.fulfill({response,json:{...await response.json(),busy}});
+    });
+    await context.route('**/api/**',async route=>{
+      const request=route.request(),pathname=new URL(request.url()).pathname;
+      if(request.method()!=='GET'&&!(pathname==='/api/sourcing/stores'&&!request.postDataJSON()?.refresh)&&pathname!=='/api/workspace/ui-state'){
+        writes.push(pathname);
+        return route.abort();
       }
-      assert.deepEqual(errors,[]);
-    }finally{await browser.close();await new Promise(resolve=>app.server.close(resolve));}
+      return route.fallback();
+    });
+    const page=await context.newPage();
+    page.on('pageerror',error=>errors.push(error.message));
+    const platform=page.locator('#sourcePlatform'),shop=page.locator('#sourceStore'),erp=page.locator('#erp');
+    const options=select=>select.locator('option').evaluateAll(items=>items.map(item=>item.value).filter(Boolean).sort());
+    const waitForStore=key=>page.waitForFunction(key=>Array.from(document.querySelector('#sourceStore')?.options||[]).some(item=>item.value===key),key);
+    const checkTarget=async key=>{
+      const expected=stores.find(store=>store.key===key);
+      await page.waitForFunction(({key,erpKey})=>document.querySelector('#sourceStore')?.value===key&&document.querySelector('#erp')?.value===erpKey,expected);
+      await page.waitForURL(url=>url.searchParams.get('platform')===expected.platform&&url.searchParams.get('collectionStore')===key,{timeout:6000});
+      assert.equal(await platform.inputValue(),expected.platform);
+      assert.doesNotMatch(await page.locator('main').innerText(),/当前平台尚未绑定店铺|已生成图片会保留/);
+    };
+    await page.goto(base+'/sourcing');
+    await waitForStore('temu-b');
+    assert.equal(await platform.inputValue(),'temu');
+    assert.deepEqual(await options(platform),['shein','temu','tiktok']);
+    assert.deepEqual(await options(shop),['temu-a','temu-b']);
+    await shop.selectOption('temu-b');
+    await checkTarget('temu-b');
+    const hrefs=await page.locator('main a[href]').evaluateAll(items=>items.map(item=>item.href));
+    for(const pathname of ['/sourcing/free','/sourcing/listing']){
+      assert.ok(hrefs.some(href=>{const url=new URL(href);return url.pathname===pathname&&url.searchParams.get('collectionStore')==='temu-b';}),pathname+' 应交接本地绑定编号');
+    }
+    await page.reload();
+    await checkTarget('temu-b');
+    await platform.selectOption('shein');
+    await waitForStore('shein-a');
+    assert.deepEqual(await options(shop),['shein-a']);
+    await shop.selectOption('shein-a');
+    await checkTarget('shein-a');
+
+    await page.goto(base+'/listings?mode=sourcing&platform=tiktok');
+    await waitForStore('tiktok-b');
+    assert.deepEqual(await options(shop),['tiktok-b']);
+    await shop.selectOption('tiktok-b');
+    await checkTarget('tiktok-b');
+    assert.equal(new URL(page.url()).searchParams.get('mode'),'sourcing');
+    assert.equal(new URL(page.url()).pathname,'/listings');
+
+    busy=true;
+    await page.goto(base+'/sourcing?platform=temu&collectionStore=temu-b');
+    const locked=()=>page.waitForFunction(()=>document.querySelector('#erp')?.options.length===2&&document.querySelector('#sourcePlatform')?.disabled&&document.querySelector('#sourceStore')?.disabled);
+    await locked();
+    assert.equal(await erp.inputValue(),'erp-a');
+    const refreshed=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/sourcing');
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await refreshed;
+    await locked();
+    assert.equal(await erp.inputValue(),'erp-a');
+
+    busy=false;
+    await page.evaluate(()=>sessionStorage.setItem('sourcing-pending-submission',JSON.stringify({kind:'batches',id:'unknown-collection-request'})));
+    await page.reload();
+    await locked();
+    assert.equal(await erp.inputValue(),'erp-a','提交结果待核对时，目的地书签不能切换收件账号');
+    await Promise.all([
+      page.waitForResponse(response=>new URL(response.url()).pathname==='/api/settings').then(response=>response.finished()),
+      page.waitForResponse(response=>new URL(response.url()).pathname==='/api/sourcing').then(response=>response.finished()),
+      page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+    ]);
+    await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('仍待核对'));
+    assert.equal(await erp.inputValue(),'erp-a');
+    await page.evaluate(()=>sessionStorage.removeItem('sourcing-pending-submission'));
+
+    const settingsTab=await context.newPage();
+    await settingsTab.goto(base+'/settings');
+    const changeSettings=async patch=>{
+      const {revision}=app.preferences.view();
+      const updated=app.preferences.update({revision,...patch});
+      await settingsTab.evaluate(value=>localStorage.setItem('workbench-settings-changed',String(value)),updated.revision);
+    };
+    const selectBinding=async key=>{
+      await waitForStore(key);
+      await shop.selectOption(key);
+      await checkTarget(key);
+    };
+    const checkedCatalog=key=>page.locator(`#targetStores input[data-store="${key}"]:checked`);
+    await page.goto(base+'/sourcing?platform=temu');
+    await selectBinding('temu-a');
+    await checkedCatalog('catalog-0').waitFor();
+    const renamed=stores.map(store=>store.key==='temu-a'?{...store,storeName:'Temu 甲新名'}:store);
+    await changeSettings({collectionStores:renamed});
+    await page.waitForFunction(()=>document.querySelector('#sourceStore option[value="temu-a"]')?.textContent.includes('Temu 甲新名'));
+    await checkedCatalog('catalog-0').waitFor({state:'detached',timeout:6000});
+
+    await selectBinding('temu-a');
+    await checkedCatalog('catalog-1').waitFor();
+    await changeSettings({collectionStores:renamed.filter(store=>store.key!=='temu-a')});
+    await page.locator('#sourceStore option[value="temu-a"]').waitFor({state:'detached'});
+    await checkedCatalog('catalog-1').waitFor({state:'detached',timeout:6000});
+    await changeSettings({collectionStores:stores});
+    await selectBinding('temu-a');
+    await checkedCatalog('catalog-0').waitFor();
+    const erpConnections=app.preferences.view().erpConnections.map(erp=>erp.key==='erp-a'?{...erp,expectedAccount:'fixture-a-new'}:erp);
+    await changeSettings({erpConnections});
+    await page.waitForFunction(()=>document.querySelector('#erp option[value="erp-a"]')?.textContent.includes('fixture-a-new'));
+    assert.equal(await erp.inputValue(),'erp-a');
+    await page.locator('#targetStores input[data-store="catalog-0"]').waitFor({state:'detached',timeout:6000});
+    await page.locator('#targetStores input[data-store="catalog-1"]').waitFor({state:'detached',timeout:6000});
+
+    await changeSettings({collectionStores:[]});
+    await page.getByRole('status').filter({hasText:/尚未绑定采集箱店铺/}).waitFor();
+    assert.ok(await platform.isDisabled());
+    assert.ok(await shop.isDisabled());
+    assert.deepEqual(await options(shop),[]);
+    assert.deepEqual(await workspaceContext(),originalContext);
+    assert.deepEqual(writes,[]);
+    assert.deepEqual(errors,[]);
+    console.log('采集箱目的地回归通过：四店三平台、双 ERP、刷新与交接、备用入口、任务忙碌、待核对提交、绑定改名与移除、账号切换和空绑定。');
+  }finally{
+    await browser.close();
+    await new Promise(resolve=>app.server.close(resolve));
   }
-  console.log(JSON.stringify({passed:true,checks,paidCalls:0,erpWrites:0}));
 }
 if(process.argv.includes('--source-sync-only')){
   try{await sourceTargetSync();}finally{chromium.launch=launch;}
@@ -103,7 +220,7 @@ try{
   assert.equal(await page.locator('#templateInputs').isVisible(),false);
   await page.locator('#saveStore').click();await page.waitForFunction(()=>document.querySelector('#storeList').textContent.includes('Amazon测试店'));
   const config=await api('/api/settings'),shop=config.stores.find(shop=>shop.expectedStore==='Amazon测试店');assert.ok(shop);assert.deepEqual(shop.templates,[]);
-  assert.match(await page.locator('#storeList').textContent(),/Amazon.*已绑定/);
+  assert.match(await page.locator('#storeList .config-row').filter({hasText:shop.expectedStore}).textContent(),/Amazon · 自动发布待接入/);
   const images=[];
   for(const slot of [0,7]){
     const result=await prepareDesignResult(sample,{platform:'amazon',design_scope:'main_6_premium_aplus',slot});

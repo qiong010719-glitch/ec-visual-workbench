@@ -188,3 +188,49 @@ test('legacy sourcing and settings bookmarks keep their query and enter the shar
   }
   noExternalCalls(f.calls);
 });
+
+test('两个采集入口使用采集箱绑定选择平台，并与作图上下文隔离',async t=>{
+  const f=await fixture(t);
+  const boot=async route=>{
+    const response=await f.request(route);
+    assert.equal(response.status,200,route);
+    return JSON.parse(response.body.match(/window\.WorkspacePageBoot=(.+?)<\/script>/s)[1]);
+  };
+  const sourcing=async(requested,expected)=>{
+    for(const route of ['/sourcing','/listings?mode=sourcing']){
+      const url=new URL(route,f.base);
+      if(requested)url.searchParams.set('platform',requested);
+      const state=await boot(url.pathname+url.search);
+      assert.equal(state.page,'sourcing');
+      assert.equal(state.platform,expected,url.pathname+url.search);
+    }
+  };
+  const selected=await f.post('/api/workspace/context',{storeKey:'amazon-one'});
+  assert.equal(selected.status,200);
+  await sourcing(null,'temu');
+  await sourcing('amazon','temu');
+
+  const shein={key:'shein-a',erpKey:'erp-one',platform:'shein',storeName:'希音店'};
+  const tiktok={key:'tiktok-a',erpKey:'erp-one',platform:'tiktok',storeName:'TikTok 店'};
+  const temu={key:'temu-ca',erpKey:'erp-one',platform:'temu',storeName:'Temu 加拿大',site:'加拿大站'};
+  const configure=async patch=>{
+    const {revision}=(await f.request('/api/settings')).body;
+    const result=await f.post('/api/settings',{revision,...patch});
+    assert.equal(result.status,200,JSON.stringify(result.body));
+  };
+  await configure({collectionStores:[shein,tiktok]});
+  await sourcing(null,'shein');
+  await sourcing('temu','shein');
+  await sourcing('tiktok','tiktok');
+  assert.deepEqual((await f.request('/api/workspace/context')).body,selected.body);
+  assert.equal((await boot('/listings?mode=images')).platform,'amazon');
+
+  await configure({stores:[],collectionStores:[shein,tiktok,temu,{...temu,key:'temu-us',storeName:'Temu 美国',site:'美国站'}]});
+  await sourcing(null,'temu');
+  await sourcing('amazon','temu');
+  await sourcing('shein','shein');
+  for(const route of ['/sourcing?platform=unknown','/listings?mode=sourcing&platform=unknown','/listings?mode=images&platform=shein','/temu/listings?platform=tiktok']){
+    assert.equal((await f.request(route)).status,400,route);
+  }
+  noExternalCalls(f.calls);
+});

@@ -35,7 +35,8 @@ async function open(env){
     if(await env.onApi?.(route,entry))return;
     let value;
     if(entry.path==='/api/session')value={token:'fixture'};
-    else if(entry.path==='/api/settings')value={revision:0,browsers:[{key:'chrome-a',type:'chrome',name:'隔离浏览器'}],erpConnections:[{key:'erp-a',name:'测试ERP',expectedAccount:'fixture',browserKey:'chrome-a',provider:'dianxiaomi'}]};
+    else if(entry.path==='/api/workspace'&&entry.method==='GET')value={context:{platform:'temu'},products:[],stores:[]};
+    else if(entry.path==='/api/settings')value={revision:0,collectionStores:[],collectionPlatforms:[],browsers:[{key:'chrome-a',type:'chrome',name:'隔离浏览器'}],erpConnections:[{key:'erp-a',name:'测试ERP',expectedAccount:'fixture',browserKey:'chrome-a',provider:'dianxiaomi'}]};
     else if(entry.path==='/api/sourcing')value=env.view();
     else if(entry.path==='/api/sourcing/stores')value={stores:env.stores,profiles:env.profiles,observedAt:'2026-11-19T00:00:00Z'};
     else if(entry.path.startsWith('/api/sourcing/searches/'))value=env.searches.find(s=>s.id===entry.path.split('/').at(-1));

@@ -65,7 +65,56 @@ await page.route('**/*',async route=>{
   }
   throw new Error('Unexpected fixture route: '+url.pathname);
 });
+async function checkCollectionHandoff(){
+  const settings=app.preferences.view();
+  const otherErp={...settings.erpConnections[0],key:'other-erp',name:'另一测试账号',expectedAccount:'other-fixture'};
+  settings.erpConnections.unshift(otherErp);
+  settings.collectionStores.push({key:'other-store',erpKey:otherErp.key,platform:'shein',storeName:'另一账号店铺',site:''});
+  const completed={...source,status:'completed',limit:goods.length};
+  const otherBatch={...completed,id:'other-batch',erpKey:otherErp.key,binding:{erpConnection:otherErp}};
+  const unexpectedWrites=[];
+  const pattern=base+'/api/**';
+  const intercept=route=>{
+    const request=route.request(),pathname=new URL(request.url()).pathname;
+    if(request.method()!=='GET'){
+      unexpectedWrites.push(pathname);
+      return route.fulfill({status:405,json:{error:'仅允许读取隔离数据'}});
+    }
+    if(pathname==='/api/settings')return route.fulfill({json:settings});
+    if(pathname==='/api/free-sourcing')return route.fulfill({json:{jobs:[otherBatch,completed],busy:false}});
+    return route.fallback();
+  };
+  await page.route(pattern,intercept);
+  const checked=()=>page.locator('[data-run-destination]:checked').evaluateAll(inputs=>inputs.map(input=>input.dataset.runDestination));
+  try{
+    await page.goto(base+'/sourcing/free?collectionStore=shein-b');
+    await page.waitForFunction(()=>document.getElementById('freeErp').value==='dxm');
+    const batchLink=id=>page.locator('#job-'+id+' a[href^="/sourcing/listing"]');
+    assert.equal(new URL(await batchLink(completed.id).getAttribute('href'),base).searchParams.get('collectionStore'),'shein-b');
+    assert.equal(new URL(await batchLink(otherBatch.id).getAttribute('href'),base).searchParams.has('collectionStore'),false);
+
+    await page.locator('main a[href="/sourcing/listing?collectionStore=shein-b"]').click();
+    await page.locator('#createListingJob:not([disabled])').waitFor();
+    assert.equal(await page.locator('#sourceBatch').inputValue(),completed.id);
+    assert.deepEqual(await checked(),['shein-b']);
+    await page.locator('[data-run-destination="shein-b"]').uncheck();
+    await page.locator('[data-run-destination="shein-a"]').check();
+    await page.locator('#refreshWorkflow').click();
+    await page.locator('#refreshWorkflow:not([disabled])').waitFor();
+    assert.deepEqual(await checked(),['shein-a']);
+
+    for(const [batchId,storeKey,hint] of [[otherBatch.id,'shein-b','不同账号'],[completed.id,'missing-store','已失效']]){
+      await page.goto(base+'/sourcing/listing?'+new URLSearchParams({freeJobId:batchId,collectionStore:storeKey}));
+      await page.locator('#destinationHint').filter({hasText:hint}).waitFor();
+      assert.equal(await page.locator('#sourceBatch').inputValue(),batchId);
+      assert.deepEqual(await checked(),[]);
+      assert.equal(await page.locator('#createListingJob').isDisabled(),true);
+    }
+    assert.deepEqual(unexpectedWrites,[]);
+  }finally{await page.unroute(pattern,intercept);}
+}
 try{
+  await checkCollectionHandoff();
   await page.goto(base+'/sourcing/listing');
   await page.locator('#createListingJob:not([disabled])').waitFor();
   assert.equal(await page.locator('#listingMode').inputValue(),'required-fields');

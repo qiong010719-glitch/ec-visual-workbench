@@ -22,9 +22,15 @@
     </div>
   </div>
 </header>
-<main><div class="heading"><div><p class="eyebrow">TEMU · 极鲸云选品</p><h1>自动选品上架</h1><p class="muted">按条件选品，选择店小秘目标店铺，自动导入、认领并准备店铺草稿。</p></div><span id="connectionState" class="badge">读取配置中</span></div>
+<main>
+<section class="platform-flow-bar"><strong id="sourceHeading">选品与采集</strong><div class="platform-selection">
+<label for="sourcePlatform">认领平台</label><select id="sourcePlatform" disabled></select>
+<label for="sourceStore">采集箱店铺</label><select id="sourceStore" disabled></select>
+</div></section>
+<p id="collectionBindingNotice" class="platform-capability-note" role="status" hidden>尚未绑定采集箱店铺。<a href="/settings#collectionStores">前往采集商品上架设置</a></p>
+<div class="heading"><div><p class="eyebrow">TEMU · 极鲸云选品</p><h1>自动选品上架</h1><p class="muted">按条件选品，选择店小秘目标店铺，自动导入、认领并准备店铺草稿。</p></div><span id="connectionState" class="badge">读取配置中</span></div>
 <ol class="steps"><li class="current"><b>01</b> 筛选商品 <small>极鲸云原始详情</small></li><li class="current"><b>02</b> 选择店铺并认领 <small>自动导入或复用记录</small></li><li class="current"><b>03</b> 填写并检查草稿 <small>结果会标明尚缺哪些必填项</small></li></ol>
-<section class="panel"><div class="section-title"><div><h2>免费选品 · Temu 前台</h2><p class="muted">输入关键词，在已绑定的浏览器搜索 Temu，通过店小秘插件采集到采集箱。遇到滑块暂停，手动验证后继续。</p><p class="muted small">不调用极鲸云付费搜索或详情接口；地区沿用浏览器当前 Temu 设置。</p></div><a class="primary" style="padding:10px 18px;border-radius:7px;white-space:nowrap" href="/sourcing/free">进入免费选品 →</a></div></section>
+<section class="panel"><div class="section-title"><div><h2>免费选品 · Temu 前台</h2><p class="muted">输入关键词，在已绑定的浏览器搜索 Temu，通过店小秘插件采集到采集箱。遇到滑块暂停，手动验证后继续。</p><p class="muted small">不调用极鲸云付费搜索或详情接口；地区沿用浏览器当前 Temu 设置。</p></div><div class="actions"><a class="primary" style="padding:10px 18px;border-radius:7px;white-space:nowrap" href="/sourcing/free" data-collection-link>进入免费选品 →</a><a href="/sourcing/listing" data-collection-link>批量认领、补全与待发布</a></div></div></section>
 <div id="notice" role="status" aria-live="polite" hidden></div>
 <details class="panel" id="credentials"><summary>极鲸云连接设置 <span id="keyStatus"></span></summary><p>在<a href="https://open.geekbi.com/" target="_blank" rel="noreferrer">极鲸云控制台</a>复制应用凭据到下方。保存在本机 Windows 账户加密存储，保存后不回显。</p><form id="credentialForm"><div class="fields"><label>调用标识（App Key）<input name="GB_APP_KEY" type="password" autocomplete="new-password" placeholder="已配置时留空保留"></label><label>应用密钥（App Secret）<input name="GB_APP_SECRET" type="password" autocomplete="new-password" placeholder="已配置时留空保留"></label></div><button class="primary">保存并检查连接</button><p class="muted">检查连接只读取免费的站点列表。商品搜索按极鲸云实际规则扣点。</p></form></details>
 <div class="workspace"><aside class="panel filters"><h2>筛选条件</h2><label>用一句话描述选品需求<textarea id="prompt" rows="3" placeholder="例如：美国站帆布装饰画，价格5—15美元，近30天销量至少50"></textarea></label><button id="parse" type="button">解析为筛选条件</button><p class="muted small">AI 只辅助整理条件；请核对后查询。站点和类目需在下方选择。</p><p id="parseNotes" class="muted"></p>

@@ -5,6 +5,17 @@
   const captchaLabels={pending:'等待识别',requesting:'正在识别',submitted:'已提交识别',solving:'正在处理',answered:'已取得识别结果',solved:'验证已通过',succeeded:'验证已通过',completed:'已完成','not-passed':'页面验证未通过',failed:'验证失败',unknown:'结果待核对',cancelled:'已停止',unsupported:'暂不支持此类型',exhausted:'调用额度已用完'};
   const pluginLabels={ready:'已启用',missing:'尚未安装',disabled:'需要启用','browser-closed':'采集窗口未打开',unknown:'需要检查'};
   let token,settings,state,captchaState,pending=null,polling=false,acting=false;
+  const destinationKey=new URLSearchParams(location.search).get('collectionStore');
+  const workflowLink=document.querySelector('main a[href="/sourcing/listing"]');
+  const destination=()=>settings?.collectionStores?.find(store=>store.key===destinationKey);
+  const unfinishedJob=()=>state?.jobs.some(job=>!['completed','stopped'].includes(job.status));
+  function workflowUrl(erpKey,jobId){
+    const query=new URLSearchParams();
+    if(jobId)query.set('freeJobId',jobId);
+    const store=destination();
+    if(store&&store.erpKey===erpKey)query.set('collectionStore',store.key);
+    return '/sourcing/listing'+(query.size?'?'+query:'');
+  }
   try{pending=JSON.parse(sessionStorage.getItem('free-sourcing-pending'));}catch{}
   const message=(value,error=false)=>{$('notice').hidden=false;$('notice').className=error?'error':'';$('notice').textContent=value;};
   const clearMessage=()=>{$('notice').hidden=true;$('notice').className='';$('notice').textContent='';};
@@ -15,7 +26,7 @@
   const remember=value=>{pending=value;try{if(value)sessionStorage.setItem('free-sourcing-pending',JSON.stringify(value));else sessionStorage.removeItem('free-sourcing-pending');}catch{}};
   const safeUrl=value=>{try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&['www.temu.com','temu.com'].includes(u.hostname)?u.href:'';}catch{return '';}};
   function controls(){
-    const busy=acting||state?.busy||state?.otherBusy,unfinished=state?.jobs.some(j=>!['completed','stopped'].includes(j.status));
+    const busy=acting||state?.busy||state?.otherBusy,unfinished=unfinishedJob();
     for(const input of $('freeForm').elements)input.disabled=!!(busy||pending||unfinished);
     for(const input of $('captchaForm').elements)input.disabled=!!busy;
     $('checkCaptcha').disabled=!!(busy||!captchaState?.configured||$('captchaKey').value.trim());
@@ -58,7 +69,7 @@
       const erpConnection=settings?.erpConnections.find(item=>item.key===job.erpKey),browserConfig=settings?.browsers.find(item=>item.key===erpConnection?.browserKey);
       const pluginReady=job.status==='waiting-plugin'&&JSON.stringify({erpConnection,browserConfig})===JSON.stringify(job.binding)&&state.pluginChecks?.some(check=>check.erpKey===job.erpKey&&check.browserKey===browserConfig?.key&&check.status==='ready');
       const jobMessage=pluginReady?'店小秘插件已启用，点击“已处理，继续”后继续本任务。':job.message;
-      return `<article class="batch" id="job-${esc(job.id)}" data-job="${esc(job.id)}"><div class="batch-head"><div><h3>${esc(job.keyword)}</h3><time>${esc(new Date(job.createdAt).toLocaleString('zh-CN'))} · ${esc(job.binding.erpConnection.name)}</time></div><span class="state ${esc(job.status)}">${esc(labels[job.status]||job.status)}</span></div><p class="free-summary"><span><strong>${verified}</strong> 件已确认</span><span>${job.rows.length} 件候选 / 目标 ${job.limit} 件</span>${skipped?`<span>${skipped} 件重复已跳过</span>`:""}</p><p class="${waiting?'free-handoff':'muted'}">${esc(jobMessage)}</p>${captchaProgress(job)}<div class="actions free-actions">${!done&&job.status!=='running'?`<button class="primary" data-action="resume">${waiting?'已处理，继续':'继续任务'}</button>`:''}${job.status==='waiting-plugin'?`<button data-action="plugin">${job.binding.browserConfig.connectionMode==='existing'?'查看本任务插件':'安装采集插件'}</button><button data-action="plugin-check">检查本任务插件</button>`:''}<button data-action="open">打开 Temu 任务页</button><button data-action="collection">打开采集箱</button>${job.rows.some(r=>r.submittedAt)?'<button data-action="reconcile">只核对结果</button>':''}${!done?`<button data-action="stop">${job.status==='running'?'暂停后续商品':'结束此任务'}</button>`:''}${verified?`<a href="/sourcing/listing?freeJobId=${encodeURIComponent(job.id)}">继续本批认领、补全与待发布 →</a>`:''}</div><ul>${job.rows.map(row=>{const url=safeUrl(row.sourceUrl);return `<li class="free-row"><span class="state ${esc(row.status)}">${esc(labels[row.status]||row.status)}</span><div>${url?`<a href="${esc(url)}" target="_blank" rel="noreferrer">${esc(row.title||row.goodsId)} ↗</a>`:esc(row.title)}<small class="muted">${esc(row.goodsId)}${row.reused||row.reusedSubmission?' · 复用并核对已有记录':''}</small>${row.error?`<small class="error">${esc(row.error)}</small>`:''}</div></li>`;}).join('')}</ul></article>`;
+      return `<article class="batch" id="job-${esc(job.id)}" data-job="${esc(job.id)}"><div class="batch-head"><div><h3>${esc(job.keyword)}</h3><time>${esc(new Date(job.createdAt).toLocaleString('zh-CN'))} · ${esc(job.binding.erpConnection.name)}</time></div><span class="state ${esc(job.status)}">${esc(labels[job.status]||job.status)}</span></div><p class="free-summary"><span><strong>${verified}</strong> 件已确认</span><span>${job.rows.length} 件候选 / 目标 ${job.limit} 件</span>${skipped?`<span>${skipped} 件重复已跳过</span>`:""}</p><p class="${waiting?'free-handoff':'muted'}">${esc(jobMessage)}</p>${captchaProgress(job)}<div class="actions free-actions">${!done&&job.status!=='running'?`<button class="primary" data-action="resume">${waiting?'已处理，继续':'继续任务'}</button>`:''}${job.status==='waiting-plugin'?`<button data-action="plugin">${job.binding.browserConfig.connectionMode==='existing'?'查看本任务插件':'安装采集插件'}</button><button data-action="plugin-check">检查本任务插件</button>`:''}<button data-action="open">打开 Temu 任务页</button><button data-action="collection">打开采集箱</button>${job.rows.some(r=>r.submittedAt)?'<button data-action="reconcile">只核对结果</button>':''}${!done?`<button data-action="stop">${job.status==='running'?'暂停后续商品':'结束此任务'}</button>`:''}${verified?`<a href="${esc(workflowUrl(job.binding.erpConnection.key,job.id))}">继续本批认领、补全与待发布 →</a>`:''}</div><ul>${job.rows.map(row=>{const url=safeUrl(row.sourceUrl);return `<li class="free-row"><span class="state ${esc(row.status)}">${esc(labels[row.status]||row.status)}</span><div>${url?`<a href="${esc(url)}" target="_blank" rel="noreferrer">${esc(row.title||row.goodsId)} ↗</a>`:esc(row.title)}<small class="muted">${esc(row.goodsId)}${row.reused||row.reusedSubmission?' · 复用并核对已有记录':''}</small>${row.error?`<small class="error">${esc(row.error)}</small>`:''}</div></li>`;}).join('')}</ul></article>`;
     }).join('')||'<p class="empty">输入关键词，开始第一批免费选品。</p>';
     document.querySelectorAll('#freeJobs .captcha-diagnostics').forEach(detail=>{detail.open=expandedDiagnostics.has(detail.closest('[data-job]')?.dataset.job);});
     renderPlugin();controls();
@@ -91,7 +102,21 @@
   $('freeErp').onchange=()=>{const erp=settings.erpConnections.find(e=>e.key===$('freeErp').value),browser=settings.browsers.find(b=>b.key===erp?.browserKey);$('binding').textContent=erp?`账号：${erp.expectedAccount||'未填写'} · 浏览器：${browser?.name||'未绑定'}`:'请先到连接设置绑定店小秘账号。';renderPlugin();controls();};
   void (async()=>{
     ({token}=await api('session'));settings=await api('settings');
-    $('freeErp').innerHTML=settings.erpConnections.filter(e=>(e.provider||'dianxiaomi')==='dianxiaomi').map(e=>`<option value="${esc(e.key)}">${esc(e.name)}</option>`).join('')||'<option value="">请先添加店小秘账号</option>';$('freeErp').onchange();await refresh();
+    const erp=$('freeErp');
+    erp.innerHTML=settings.erpConnections.filter(e=>(e.provider||'dianxiaomi')==='dianxiaomi').map(e=>`<option value="${esc(e.key)}">${esc(e.name)}</option>`).join('')||'<option value="">请先添加店小秘账号</option>';
+    if(destinationKey!==null){
+      erp.disabled=true;
+      await refresh();
+      const store=destination(),locked=state.busy||state.otherBusy||pending||unfinishedJob();
+      if(!store){
+        if(!locked)erp.selectedIndex=-1;
+        message('选品页指定的采集箱店铺已失效，请核对接收账号，并在认领时手动选择店铺。',true);
+      }else if(!locked)erp.value=store.erpKey;
+      else message('已有任务正在处理，接收账号保持原选择。请在认领时核对批次和目标店铺。');
+      const updateLink=()=>{workflowLink.href=workflowUrl(erp.value);};
+      erp.addEventListener('change',updateLink);
+      updateLink();erp.onchange();
+    }else{erp.onchange();await refresh();}
     setInterval(async()=>{if(polling||acting||document.hidden)return;polling=true;try{await refresh();}catch(e){message(e.message,true);}finally{polling=false;controls();}},2500);
   })().catch(e=>message(e.message,true));
 })();

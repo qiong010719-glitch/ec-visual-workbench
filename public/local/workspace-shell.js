@@ -77,6 +77,12 @@
     });
     const context = document.getElementById('workspaceShellContext'), sync = document.getElementById('workspaceShellSync');
     let inFlight = null, epoch = 0, lastWorkspace = null;
+    function showDestination(){
+      const platform=document.getElementById('sourcePlatform'),shop=document.getElementById('sourceStore');
+      if(!platform||!shop)return;
+      const details=[platform.value&&platform.selectedOptions[0].textContent,shop.value?shop.selectedOptions[0].textContent:'请选择采集箱店铺'];
+      context.textContent=details.filter(Boolean).join(' · ');context.title=context.textContent;
+    }
     function showState(state) {
       if (!state || !Array.isArray(state.products)) return;
       lastWorkspace = state;
@@ -87,6 +93,7 @@
       const details = [platform,product?.name || (store?.name || store?.expectedStore) || '请选择商品'].filter(Boolean);
       context.textContent = details.join(' · ');
       context.title = [platform,product?.name,store?.name || store?.expectedStore,store?.expectedSite].filter(Boolean).join(' · ');
+      showDestination();
       sync.dataset.state = 'ready'; sync.lastElementChild.textContent = '已同步';
       sync.title = '商品、平台和连接设置与整个工作台共用；点击刷新';
     }
@@ -101,6 +108,7 @@
       return inFlight;
     }
     document.addEventListener('workspace:changed', event => { if (event.detail?.workspace) { epoch++; showState(event.detail.workspace); } });
+    document.addEventListener('sourcing:destination-changed',showDestination);
     sync.addEventListener('click', () => { document.dispatchEvent(new CustomEvent('workspace:refresh')); refresh(); });
     // Old business pages have no shared-view controller, so the shell refreshes their context.
     const isWorkspacePage = document.body.classList.contains('workspace-page');

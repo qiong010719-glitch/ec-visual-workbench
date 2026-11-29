@@ -618,9 +618,19 @@ export function createWorkbench({dataDirectory = path.join(root, 'data'), config
       if(['/products','/content','/tasks'].includes(pathname))return page(fs.readFileSync(path.join(root,'public/workspace.html'),'utf8'));
       if(['/listings','/temu/listings','/temu/listings/','/sourcing','/settings'].includes(pathname)){
         const source=pathname==='/sourcing'||pathname==='/listings'&&url.searchParams.get('mode')==='sourcing';
-        const bound=workspace.view().stores,context=workspace.context(),requested=url.searchParams.get('platform');
-        if(requested&&!['amazon','temu'].includes(requested))throw fail(400,'请选择 Amazon 或 Temu');
-        const targetPlatform=pathname.startsWith('/temu/')?'temu':requested||(bound.some(s=>s.platform===context.platform)?context.platform:bound[0]?.platform)||'temu';
+        const settings=preferences.view(),context=workspace.context(),requested=url.searchParams.get('platform');
+        let targetPlatform;
+        if(source){
+          // 旧的 Amazon 选品书签仍可打开，由当前采集箱绑定决定显示的平台。
+          if(requested&&requested!=='amazon'&&!settings.collectionPlatforms.some(platform=>platform.id===requested))throw fail(400,'请选择已支持的采集目的平台');
+          const bound=settings.collectionStores.map(store=>store.platform);
+          const preferred=bound.includes('temu')?'temu':bound[0]||'temu';
+          targetPlatform=bound.includes(requested)?requested:preferred;
+        }else{
+          if(requested&&!['amazon','temu'].includes(requested))throw fail(400,'请选择 Amazon 或 Temu');
+          const bound=settings.stores;
+          targetPlatform=pathname.startsWith('/temu/')?'temu':requested||(bound.some(store=>store.platform===context.platform)?context.platform:bound[0]?.platform)||'temu';
+        }
         const file=pathname==='/settings'?'merchant.html':source?'sourcing.html':targetPlatform==='amazon'?'platform-listings.html':'temu-listings.html';
         const uiKeys=source?['sourcing:form']:pathname==='/settings'?[]:['listing:intake','listing:selection',...erp.previews().map(p=>'listing:review:'+p.id)];
         const uiStates=Object.fromEntries(uiKeys.map(key=>[key,workspace.uiState(key)]));

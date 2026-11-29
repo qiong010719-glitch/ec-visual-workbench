@@ -13,7 +13,8 @@
   const automaticJob=job=>job.workflowMode==='required-fields';
   const destinationGroup=store=>JSON.stringify([store.erpKey,store.platform,String(store.site||'').trim().replace(/站$/,'')]);
   const destinations=()=>(collectionFeaturesReady()?settings.collectionStores:[]).filter(store=>store.erpKey===erpKeyOf(source())&&destinationGroup(store)===$('destinationGroup').value);
-  const sourceParam=new URLSearchParams(location.search).get('freeJobId');
+  const params=new URLSearchParams(location.search),sourceParam=params.get('freeJobId'),destinationKey=params.get('collectionStore');
+  let destinationSource=null;
   try{pending=JSON.parse(sessionStorage.getItem('listing-workflow-pending'));}catch{}
   const show=(text,error=false)=>{$('workflowNotice').hidden=false;$('workflowNotice').className=error?'error':'';$('workflowNotice').textContent=text;};
   const template=()=>templates.find(item=>item.id===$('activeTemplate').value);
@@ -88,8 +89,20 @@
     for(const store of collectionFeaturesReady()?settings.collectionStores:[])if(store.erpKey===erpKeyOf(source())){const key=destinationGroup(store);if(!groups.has(key))groups.set(key,store);}
     $('destinationGroup').innerHTML=groups.size?[...groups].map(([key,store])=>`<option value="${esc(key)}">${esc(platformNames[store.platform]||store.platform)}${store.site?' · '+esc(store.site):' · 店铺默认站点'} · ${(settings.collectionStores||[]).filter(candidate=>destinationGroup(candidate)===key).length} 家店铺</option>`).join(''):'<option value="">'+(source()?'请先绑定本批账号的采集箱店铺':'先选择已采集批次')+'</option>';
     if(groups.has(previous))$('destinationGroup').value=previous;
-    if(previous!==$('destinationGroup').value)selectedDestinations=new Set(destinations().map(store=>store.key));
     $('destinationHint').textContent=collectionFeaturesReady()?'仅显示本批店小秘账号的已绑定店铺。不同平台或站点分别建任务，同一组可选择多家店铺。':collectionBackendMessage;
+    if(destinationKey!==null&&automatic()){
+      const job=source(),target=settings.collectionStores?.find(store=>store.key===destinationKey);
+      if(destinationSource!==job?.id){
+        destinationSource=job?.id;
+        selectedDestinations.clear();
+        if(job&&target&&target.erpKey===erpKeyOf(job)){
+          $('destinationGroup').value=destinationGroup(target);
+          selectedDestinations.add(target.key);
+        }
+      }
+      if(!target)$('destinationHint').textContent='选品页指定的采集箱店铺已失效，请手动选择本批的目的店铺。';
+      else if(job&&target.erpKey!==erpKeyOf(job))$('destinationHint').textContent='当前批次与所选采集箱店铺属于不同账号，请更换来源批次或手动选择本批的目的店铺。';
+    }else if(previous!==$('destinationGroup').value)selectedDestinations=new Set(destinations().map(store=>store.key));
     renderStoreChoices();
   }
   function renderMode(){
@@ -164,6 +177,12 @@
     const available=sourceJobs.filter(job=>job.rows?.some(row=>row.status==='verified'));
     $('sourceBatch').innerHTML=available.length?available.map(job=>`<option value="${esc(job.id)}">${esc(job.keyword)} · ${job.rows.filter(row=>row.status==='verified').length} 件已确认 · ${esc(date(job.createdAt))}</option>`).join(''):'<option value="">还没有已确认入箱的采集批次</option>';
     if(available.some(job=>job.id===chosen))$('sourceBatch').value=chosen;
+    else if(destinationKey!==null&&available.length){
+      const target=settings.collectionStores?.find(store=>store.key===destinationKey);
+      const match=!chosen&&target&&available.find(job=>erpKeyOf(job)===target.erpKey);
+      if(match)$('sourceBatch').value=match.id;
+      else if(chosen)$('sourceBatch').selectedIndex=-1;
+    }
   }
   function renderGoods(reset=false){
     const job=source(),rows=job?.rows||[],verified=rows.filter(row=>row.status==='verified');
