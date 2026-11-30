@@ -2,9 +2,9 @@
 (() => {
   const workbench=window.DesignWorkbench||window.TemuWorkbench;
   if(!workbench?.sharedUi)return;
-  const $=id=>document.getElementById(id),key=workbench.pendingKey||'temu-single-design::'+location.host;
+  const $=id=>document.getElementById(id),pendingKey=()=>workbench.pendingKey||'temu-single-design::'+location.host;
   let pending=null,submitting=false,timer,attachedId=null,planId=null,notice,retry;
-  try{pending=JSON.parse(localStorage.getItem(key)||'null');}catch{}
+  try{pending=JSON.parse(localStorage.getItem(pendingKey())||'null');}catch{}
   const acceptedMessage='任务已提交，可以切换页面。构思完成后会自动生图，进度可在「任务记录」查看。';
   const normal=()=>['fast','master'].includes($('generationMode').value);
   const busy=()=>!__idbRestored||submitting||!!pending||!!activeAgentTask||activeKieTasks.length>0;
@@ -33,7 +33,7 @@
     if(!response.ok)throw Object.assign(new Error(data.error||'提交失败'),{rejected:true});
     return data;
   }
-  function clear(){pending=null;localStorage.removeItem(key);retry.hidden=true;sync();}
+  function clear(){pending=null;localStorage.removeItem(pendingKey());retry.hidden=true;sync();}
   function capture(id){
     const scope=$('designScope').value,mode=$('generationMode').value,custom=window.__customLayout,market=JSON.parse($('targetMarket').value);
     if(!scope)throw new Error('请先选择图文输出范围。');
@@ -63,7 +63,7 @@
       await workbench.prepareSource?.();
       const payload=capture(id);
       // Persist before POST, including the exact ID for an uncertain response.
-      localStorage.setItem(key,JSON.stringify({id,payload}));pending={id,payload};saveAppState();
+      localStorage.setItem(pendingKey(),JSON.stringify({id,payload}));pending={id,payload};saveAppState();
       await submit(payload);message(acceptedMessage);
     }catch(error){
       if(error.rejected)clear();

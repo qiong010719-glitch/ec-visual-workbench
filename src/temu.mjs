@@ -75,12 +75,14 @@ export async function prepareTemuImage(bytes, ratio) {
   return {bytes:image,dimensions:{width:format.width,height:format.height,ratio},sourceDimensions:{width:sourceWidth,height:sourceHeight},fitted:sourceWidth*format.height!==sourceHeight*format.width};
 }
 
-export async function verifyTemuImages(files, ratio) {
-  const expected=temuFormats[ratio];
-  if (!expected) throw invalid('请选择有效的 Temu 图片比例');
+export async function verifyTemuImages(files, ratio, {inferRatio=false}={}) {
+  if (!temuFormats[ratio]&&(!inferRatio||ratio!==undefined)) throw invalid('请选择有效的 Temu 图片比例');
   for (const file of files) {
     const image=await sharp(file,{limitInputPixels:40000000}).metadata();
+    if(inferRatio&&!ratio)ratio=Object.keys(temuFormats).find(key=>temuFormats[key].width===image.width&&temuFormats[key].height===image.height);
+    const expected=temuFormats[ratio];
     if((await stat(file)).size>TEMU_MAX_IMAGE_BYTES)throw invalid('商品图片超过 2 MB，请重新处理后导出');
-    if (image.width!==expected.width || image.height!==expected.height) throw invalid('图片尺寸与所选 Temu 比例不一致，请使用本套生成结果');
+    if (!expected||image.width!==expected.width || image.height!==expected.height) throw invalid('图片尺寸与所选 Temu 比例不一致，请使用本套生成结果');
   }
+  return ratio;
 }

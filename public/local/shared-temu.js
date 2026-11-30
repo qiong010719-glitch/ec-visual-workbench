@@ -1,11 +1,16 @@
 /* Destination adapter: all design controls and generation actions stay in the shared UI. */
 (() => {
   if(window.WorkbenchPlatform!=='temu')return;
-  const $=id=>document.getElementById(id),key=window.WorkspaceDesignAdapterKey||'temu-shared-image-settings';
+  const $=id=>document.getElementById(id),adapterKey=()=>window.WorkspaceDesignAdapterKey||'temu-shared-image-settings';
   const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   let settings={ratio:'1:1',resultRatio:'1:1'},status;
-  try{settings={...settings,...JSON.parse(localStorage.getItem(key)||'{}')};}catch{}
-  const persist=()=>localStorage.setItem(key,JSON.stringify(settings));
+  const readAdapter=()=>{try{return JSON.parse(localStorage.getItem(adapterKey())||'{}');}catch{return {};}};
+  Object.assign(settings,readAdapter());
+  const persist=()=>{
+    const current=readAdapter();
+    // 单品与 Temu 共用快照，写草稿时保留单品模块最后保存的成品版本。
+    localStorage.setItem(adapterKey(),JSON.stringify({...settings,workspaceResult:current.workspaceResult,workspaceVersion:current.workspaceVersion}));
+  };
   const api=async(url,payload)=>{
     const response=await fetch(url,payload===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     const value=await response.json();if(!response.ok)throw new Error(value.error||'请求未完成');return value;
@@ -65,8 +70,14 @@
       if(task?.status!=='completed'||task.imageUrl!==imageSlots[slot].url)throw new Error('本套图片尚未全部完成或已发生变化，请核对任务结果后再保存');
     }
     const images=slots.map(slot=>imageSlots[slot].url),fingerprint=JSON.stringify(images);
-    const draft=await api('/api/drafts',{id:settings.draftFingerprint===fingerprint?settings.draftId:undefined,platform:'temu',title:settings.resultSource?.title||$('prodName').value,description:settings.resultSource?.description||$('prodDesc').value,image_ratio:settings.resultRatio,images,sop:settings.resultSource?.sop||$('sopText').value,skus:[],status:'draft'});
-    settings.draftId=draft.id;settings.draftFingerprint=fingerprint;persist();return draft;
+    const version=await window.DesignWorkbench?.versionForTemuDraft?.(slots,images,settings.resultTasks);
+    const productId=window.WorkspaceDesignBoot?.productId||undefined;
+    const sameDraft=settings.draftFingerprint===fingerprint&&settings.draftVersionId===version?.id&&settings.draftProductId===productId;
+    const draft=await api('/api/drafts',{...(version?{workspaceProductId:version.productId,workspaceVersionId:version.id}:{}),
+      id:sameDraft?settings.draftId:undefined,
+      platform:'temu',title:settings.resultSource?.title||$('prodName').value,description:settings.resultSource?.description||$('prodDesc').value,image_ratio:settings.resultRatio,images,sop:settings.resultSource?.sop||$('sopText').value,skus:[],status:'draft'});
+    settings.draftId=draft.id;settings.draftProductId=productId;settings.draftVersionId=version?.id;
+    settings.draftFingerprint=fingerprint;persist();window.saveAppState?.();return draft;
   }
   let listingScript,openingListing=false;
   async function openListing(draft){

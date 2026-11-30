@@ -825,8 +825,8 @@ window.addEventListener('DOMContentLoaded', function () {
         //   ① 按仓库路径隔离缓存键：YIMU/NEO/TT 同在 aexmo.github.io 一个域名下，原先共用 'hyrule_state_v13' 互相覆盖、共抢 5MB 配额
         //   ② 完整状态（含素材图预览/base64、结果图提示词）存 IndexedDB（容量百 MB 级），localStorage 只做轻量镜像
         //   ③ 刷新时先用 localStorage 同步恢复，再从 IndexedDB 补回素材图；localStorage 全丢时整份从 IndexedDB 恢复
-        const __APP_NS = window.WorkbenchNamespace || (location.pathname.match(/ec-image-hardcore-[^/]+/) || [location.host || 'app'])[0];
-        const __LS_KEY = 'hyrule_state_v13::' + __APP_NS;
+        const designNamespace = () => window.WorkbenchNamespace || (location.pathname.match(/ec-image-hardcore-[^/]+/) || [location.host || 'app'])[0];
+        const designStorageKey = () => 'hyrule_state_v13::' + designNamespace();
         let __idbRestored = false;      // IndexedDB 恢复完成前，不允许用内存里的空素材覆盖 IndexedDB
         let __idbTimer = null;
         function __idbOpen() {
@@ -841,25 +841,26 @@ window.addEventListener('DOMContentLoaded', function () {
         async function __idbGet() {
             const db = await __idbOpen();
             return await new Promise((resolve, reject) => {
-                const r = db.transaction('state', 'readonly').objectStore('state').get(__APP_NS);
+                const r = db.transaction('state', 'readonly').objectStore('state').get(designNamespace());
                 r.onsuccess = () => resolve(r.result || null); r.onerror = () => reject(r.error);
             });
         }
-        async function __idbPut(val) {
+        async function __idbPut(val,namespace) {
             const db = await __idbOpen();
             return await new Promise((resolve, reject) => {
-                const tx = db.transaction('state', 'readwrite'); tx.objectStore('state').put(val, __APP_NS);
+                const tx = db.transaction('state', 'readwrite'); tx.objectStore('state').put(val, namespace);
                 tx.oncomplete = () => resolve(true); tx.onerror = () => reject(tx.error);
             });
         }
         function __idbSaveDebounced(state) {
             if (!__idbRestored) return;
             const snap = { ...state };   // 调用当下就拍快照：saveAppState 写 localStorage 失败时会把 state 里的素材换成轻量版，不能让 IndexedDB 存到降级后的
+            const namespace=designNamespace();
             clearTimeout(__idbTimer);
-            __idbTimer = setTimeout(() => { try { __idbPut({ ...snap, __savedAt: Date.now() }).catch(e => console.warn('[persist] IndexedDB 保存失败', e)); } catch (e) { console.warn('[persist] IndexedDB 保存异常', e); } }, 400);
+            __idbTimer = setTimeout(() => { try { __idbPut({ ...snap, __savedAt: Date.now() },namespace).catch(e => console.warn('[persist] IndexedDB 保存失败', e)); } catch (e) { console.warn('[persist] IndexedDB 保存异常', e); } }, 400);
         }
         function __lsGetState() {
-            try { return localStorage.getItem(__LS_KEY) || (!window.WorkbenchNamespace && localStorage.getItem('hyrule_state_v13')); } catch (e) { return null; } // 旧键兜底迁移一次
+            try { return localStorage.getItem(designStorageKey()) || (!window.WorkbenchNamespace && localStorage.getItem('hyrule_state_v13')); } catch (e) { return null; } // 旧键兜底迁移一次
         }
         function __mergeHeavy(full) {
             try {
@@ -978,11 +979,11 @@ window.addEventListener('DOMContentLoaded', function () {
             //    降级顺序：完整存 → 丢图片 base64 只存 url 等轻量字段 → 彻底放弃本次存档但流程照常。
             try { __idbSaveDebounced(state); } catch (_e) {}
             try {
-                localStorage.setItem(__LS_KEY, JSON.stringify(state));
+                localStorage.setItem(designStorageKey(), JSON.stringify(state));
             } catch (quotaErr) {
                 try {
                     state.materialMeta = globalMaterials.map(m => ({ id: m.id, filename: m.filename, category: m.category, url: m.url }));
-                    localStorage.setItem(__LS_KEY, JSON.stringify(state));
+                    localStorage.setItem(designStorageKey(), JSON.stringify(state));
                     console.warn('存档超配额，已降级为不含图片数据的轻量存档', quotaErr);
                 } catch (quotaErr2) {
                     console.warn('存档失败（localStorage 配额），本次跳过存档', quotaErr2);

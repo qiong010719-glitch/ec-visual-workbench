@@ -156,7 +156,11 @@ export function createWorkspace({store,preferences,products,multisets,erp,sourci
       // Explicit saved exports retain their main/A+/mobile classifications and
       // original-image metadata when a live task projects the same version.
       const previous=existing.versions||[];
-      existing.versions=mergeVersions(previous,(record.versions||[]).filter(v=>!previous.some(old=>old.platform===v.platform&&old.id===v.id)));
+      existing.versions=mergeVersions(previous,(record.versions||[]).filter(v=>{
+        const prior=previous.find(old=>old.platform===v.platform&&old.id===v.id);
+        // 上架草稿可以先于单品任务被遍历，它不能把实际已完成的成品显示为草稿。
+        return !prior||prior.source?.kind==='draft'&&v.source?.kind==='single-design';
+      }));
       existing.sources=[...(existing.sources||[existing.source]),...(record.sources||[record.source])].filter(Boolean);
     };
     const add=(record,owner)=>{

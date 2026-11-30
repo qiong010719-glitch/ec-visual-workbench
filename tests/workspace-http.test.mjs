@@ -342,6 +342,63 @@ test('listing handoff reuses local Temu results idempotently without generating,
   noExternalCalls(f.calls);
 });
 
+test('Temu 两个入口并发复用同一套竖图草稿，不按相同图片串商品或版本',async t=>{
+  const f=await fixture(t);
+  const bytes=await sharp({create:{width:1152,height:1536,channels:3,background:'#decabb'}}).png().toBuffer();
+  const image=f.app.saveImage(bytes),productRoute='/api/workspace/products';
+  const a=(await f.post(productRoute,{name:'商品 A',images:[image]})).body;
+  const b=(await f.post(productRoute,{name:'商品 B',images:[image]})).body;
+  async function addVersion(product,versionId){
+    const version={id:versionId,platform:'temu',status:'completed',images:[{url:image,kind:'main',width:1152,height:1536,ratio:'3:4'}]};
+    assert.equal((await f.post(productRoute+'/'+product.id,{version})).status,200);
+  }
+  const catalog=(product,versionId)=>f.post('/api/workspace/listing-source',{productId:product.id,platform:'temu',versionId});
+  const design=(product,versionId,id)=>f.post('/api/drafts',{id,workspaceProductId:product.id,workspaceVersionId:versionId,platform:'temu',image_ratio:'3:4',title:product.name,images:[image],skus:[]});
+  await addVersion(a,'portrait-one');
+  await addVersion(a,'portrait-two');
+  await addVersion(b,'portrait-one');
+  const [edited,opened,reopened]=await Promise.all([design(a,'portrait-one'),catalog(a,'portrait-one'),design(a,'portrait-one')]);
+  for(const result of [edited,opened,reopened])assert.equal(result.status,200,JSON.stringify(result.body));
+  assert.equal(opened.body.draftId,edited.body.id);
+  assert.equal(reopened.body.id,edited.body.id);
+  assert.equal(f.app.store.state.drafts.length,1);
+  assert.equal(f.app.store.state.drafts[0].imageRatio,'3:4');
+
+  assert.equal((await f.post(productRoute+'/'+a.id,{name:'更正后的商品 A',description:'补充资料'})).status,200);
+  assert.equal((await catalog(a,'portrait-one')).body.draftId,edited.body.id);
+  const otherVersion=await catalog(a,'portrait-two'),otherProduct=await catalog(b,'portrait-one');
+  for(const result of [otherVersion,otherProduct])assert.equal(result.status,200,JSON.stringify(result.body));
+  assert.equal(new Set([edited.body.id,otherVersion.body.draftId,otherProduct.body.draftId]).size,3);
+  assert.equal((await design(b,'portrait-one',edited.body.id)).status,409);
+  assert.equal(f.app.store.state.drafts.length,3);
+  assert.equal((await design(b,'portrait-one')).body.id,otherProduct.body.draftId);
+  noExternalCalls(f.calls);
+});
+
+test('Temu 旧设计草稿的商品和成品版本都能确认时才恢复原编号',async t=>{
+  const f=await fixture(t);
+  const image=f.app.saveImage(await sharp({create:{width:1024,height:1024,channels:3,background:'#aabbaa'}}).png().toBuffer());
+  const product=(await f.post('/api/workspace/products',{name:'历史商品',images:[image]})).body;
+  const versionId='previous-version',draft={platform:'temu',image_ratio:'1:1',title:'旧图',images:[image],skus:[]};
+  await f.post('/api/workspace/products/'+product.id,{version:{id:versionId,platform:'temu',status:'completed',images:[image]}});
+  const older=(await f.post('/api/drafts',draft)).body;
+  const handoff=()=>f.post('/api/workspace/listing-source',{productId:product.id,platform:'temu',versionId});
+  const adapter={draftId:older.id,draftFingerprint:JSON.stringify([image]),workspaceVersion:{productId:product.id,id:versionId}};
+  assert.equal((await f.post('/api/workspace/design-state?key=blank:temu',{revision:0,data:{adapter}})).status,200);
+  const restored=await handoff();
+  assert.equal(restored.status,200);
+  assert.equal(restored.body.draftId,older.id);
+
+  const other=(await f.post('/api/workspace/products',{name:'另一商品',images:[image]})).body;
+  await f.post('/api/workspace/products/'+other.id,{version:{id:versionId,platform:'temu',status:'completed',images:[image]}});
+  const unresolved=(await f.post('/api/drafts',draft)).body;
+  assert.equal((await f.post('/api/workspace/design-state?key=blank:temu',{revision:1,data:{adapter:{draftId:unresolved.id,draftFingerprint:adapter.draftFingerprint}}})).status,200);
+  const independent=await f.post('/api/workspace/listing-source',{productId:other.id,platform:'temu',versionId});
+  assert.equal(independent.status,200);
+  assert.ok(![older.id,unresolved.id].includes(independent.body.draftId));
+  noExternalCalls(f.calls);
+});
+
 test('Amazon versions never become Temu drafts or enter the Temu executor through platform selection',async t=>{
   const f=await fixture(t),png=await sharp({create:{width:1464,height:600,channels:3,background:'#aaaaff'}}).png().toBuffer(),image=f.app.saveImage(png);
   const created=(await f.post('/api/workspace/products',{name:'Amazon A+',images:[image]})).body;
@@ -394,7 +451,9 @@ test('partial or failed single-design results cannot enter listing, while saved 
   await f.post('/api/workspace/products/'+created.id,{version:{id:'single:incomplete',platform:'temu',status:'completed',images:[first,second],source:{kind:'single-design',id:'incomplete'}}});
   assert.equal((await handoff()).status,200);
   f.app.store.state.drafts.push({id:'legacy-saved',title:'旧版图片草稿',platform:'temu',status:'draft',images:[first],createdAt:'2026-11-18T00:00:00Z'});
-  assert.equal((await f.post('/api/workspace/listing-source',{productId:'draft:legacy-saved',platform:'temu',versionId:'legacy-saved'})).status,200);
+  const recovered=await f.post('/api/workspace/listing-source',{productId:'draft:legacy-saved',platform:'temu',versionId:'legacy-saved'});
+  assert.equal(recovered.status,200);
+  assert.equal(recovered.body.draftId,'legacy-saved');
   assert.equal(f.app.store.state.charges.length,0);assert.equal(f.app.erp.list().length,0);noExternalCalls(f.calls);
 });
 

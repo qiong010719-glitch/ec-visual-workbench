@@ -170,7 +170,13 @@ export function createErpService({directory,mediaDirectory,store,multisets,adapt
       const code='GEN-'+d.id.slice(0,8);folders.push({name:code,files:d.images.map(mediaFile)});
       rows.push({rowId:d.id,productCode:code,title:d.title,englishTitle:d.englishTitle||'',metadata:{},folder:code});
     }
-    return makePreview({label,rows,folders,source:{kind:'generated',groupId,draftId}});
+    const preview=await makePreview({label,rows,folders,source:{kind:'generated',groupId,draftId}});
+    if(!draftId)return preview;
+    const draftExecutions=Object.values(state.batches).filter(batch=>state.previews[batch.previewId]?.source?.draftId===draftId).map(batch=>{
+      const row=batch.rows[0];
+      return {id:batch.id,selection:{erpKey:batch.store.erpKey,storeKey:batch.store.key,templateKey:row.templateKey,productCode:row.productCode,title:row.title,englishTitle:row.englishTitle,executionMode:batch.executionMode||'draft',storeName:batch.store.expectedStore,site:batch.store.expectedSite,motherId:row.mother?.draftId}};
+    });
+    return {...preview,draftExecutions};
   }
   function prepare(payload){
     const preview=state.previews[payload.previewId];if(!preview)throw fail('请先导入素材');

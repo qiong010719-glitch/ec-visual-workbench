@@ -7,8 +7,7 @@
     const response=await fetch(url,payload===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     const value=await response.json();if(!response.ok)throw new Error(value.error||'请求未完成');return value;
   };
-  const adapterKey=window.WorkspaceDesignAdapterKey;
-  const adapterState=()=>{try{return adapterKey?JSON.parse(localStorage.getItem(adapterKey)||'{}'):{};}catch{return {};}};
+  const adapterState=()=>{try{return JSON.parse(localStorage.getItem(window.WorkspaceDesignAdapterKey)||'{}');}catch{return {};}};
   const restored=adapterState();
   let productId=boot.productId||null,preparing=null,contextSelected=false,resultSnapshot=restored.workspaceResult||null,savedVersion=restored.workspaceVersion||null,observing=null;
   if(!savedVersion&&boot.productId){
@@ -16,8 +15,8 @@
     if(previous)savedVersion={productId:boot.productId,id:previous.id};
   }
   function persistAdapter(){
-    if(!adapterKey)return;
-    localStorage.setItem(adapterKey,JSON.stringify({...adapterState(),workspaceResult:resultSnapshot,workspaceVersion:savedVersion}));
+    if(!window.WorkspaceDesignAdapterKey)return;
+    localStorage.setItem(window.WorkspaceDesignAdapterKey,JSON.stringify({...adapterState(),workspaceResult:resultSnapshot,workspaceVersion:savedVersion}));
     window.saveAppState?.();
   }
   const notice=text=>{for(const el of document.querySelectorAll('[data-design-library-status]'))el.textContent=text;};
@@ -25,10 +24,16 @@
   function bindProduct(product){
     productId=product.id;
     const key=productId+':'+platform;
-    if(boot.key!==key){boot.key=key;boot.revision=0;}
+    if(boot.key!==key){
+      const previousAdapter=localStorage.getItem(window.WorkspaceDesignAdapterKey);
+      boot.key=key;boot.revision=0;
+      window.selectDesignStorage();
+      if(previousAdapter)localStorage.setItem(window.WorkspaceDesignAdapterKey,previousAdapter);
+    }
     boot.productId=productId;boot.product=product;
     const url=new URL(location.href);url.pathname='/design';url.searchParams.set('platform',platform);url.searchParams.set('product',productId);
     history.replaceState(history.state,'',url);
+    window.saveAppState();
     window.dispatchEvent(new CustomEvent('workspace-product-bound',{detail:{productId,platform,key}}));
   }
   async function prepareSource(){
@@ -96,6 +101,14 @@
     const images=await Promise.all(snapshot.tasks.map(async task=>({...await api('/api/tasks/hyrule_tasks/'+encodeURIComponent(task.taskId)),slot:task.slot})));
     return persistResult(snapshot,images);
   }
+  async function versionForTemuDraft(slots,images,taskIds){
+    if(!productId)return null;
+    const saved=savedVersion?.productId===productId?savedVersion:null;
+    if(saved&&boot.product?.versions?.some(v=>v.id===saved.id&&v.platform==='temu'&&v.images.length===images.length&&v.images.every((image,i)=>image.url===images[i])))return saved;
+    if(resultSnapshot?.payload.workspace_product_id===productId&&resultSnapshot.tasks.length===slots.length&&slots.every((slot,i)=>taskIds?.[slot]===resultSnapshot.tasks[i].taskId))
+      return saved||await saveCurrent();
+    return null;
+  }
   // Reviewed-plan generation keeps the original API and task IDs. Observe its
   // results to create the same product version as the one-click path.
   async function observeResults(snapshot){
@@ -123,8 +136,8 @@
     }
     return result;
   };
-  const workbench={...temu,sharedUi:true,platform,api,prepareSource,decorateSource,recordSingleResult,onSingleComplete,saveCurrent,
-    pendingKey:window.WorkspaceDesignPendingKey||(platform==='amazon'?'amazon-single-design::'+location.host:undefined)};
+  const workbench={...temu,sharedUi:true,platform,api,prepareSource,decorateSource,recordSingleResult,onSingleComplete,saveCurrent,versionForTemuDraft,
+    get pendingKey(){return window.WorkspaceDesignPendingKey||(platform==='amazon'?'amazon-single-design::'+location.host:undefined);}};
   window.DesignWorkbench=workbench;
   // These user actions may follow the optional plan-review route. Saving source
   // data first makes their generated assets part of the same shared product.

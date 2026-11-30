@@ -263,6 +263,51 @@ export function createWorkbench({dataDirectory = path.join(root, 'data'), config
   const listingAdapter=listingWorkflowAdapter||createListingWorkflowDispatcher({temu:{...listingBrowser,...listingPublisher,capabilities:{...listingBrowser.capabilities,...listingPublisher.capabilities}},requiredFields:createDxmRequiredPlatformBrowser(configuration)});
   listingWorkflow=createListingWorkflow({directory:path.join(dataDirectory,'listing-workflow'),configuration,preferences,templates:listingTemplates,freeSourcing,adapter:listingAdapter,allocationAdapter:allocationAdapter||(listingWorkflowAdapter?undefined:createDxmAllocationBrowser(configuration)),isOtherBusy:()=>active>0||queue.length>0||erp.isBusy()||products.isBusy()||sourcing.isBusy()||freeSourcing.isBusy()});
   const workspace=createWorkspace({store,preferences,products,multisets,erp,sourcing,freeSourcing,listingWorkflow});
+  function checkSingleVersion(version){
+    const single=version.source?.kind==='single-design'?store.state.tasks['agent_tasks/'+version.source.id]:null;
+    if(!single?.singleDesign)return;
+    const children=single.singleDesign.tasks||[];
+    if((isTemu(single.payload)?'temu':'amazon')!==version.platform)throw fail(400,'单品任务与目标平台不一致');
+    if(single.status!=='completed'||!children.length||children.length!==version.images.length||children.some(child=>store.state.tasks['hyrule_tasks/'+child.taskId]?.status!=='completed'))throw fail(409,'本套图片尚未全部完成，请等待生成结束并处理失败图片后再进入上架');
+  }
+  function versionDraft(productId,versionId,fields){
+    // 图片校验会异步读取文件；此处重新读取版本，并在同一次同步操作内查找和保存草稿。
+    const product=workspace.getProduct(productId);
+    const version=product.versions.find(v=>v.id===versionId&&v.platform==='temu');
+    const images=JSON.stringify(fields.images);
+    if(!version||version.status!=='completed'||JSON.stringify(version.images.map(i=>i.url))!==images)
+      throw fail(409,'成品版本或图片已变化，请重新打开这套成品。');
+    checkSingleVersion(version);
+    const sameImages=d=>isTemu(d)&&JSON.stringify(d.images)===images;
+    const bound=store.state.drafts.filter(d=>d.workspaceProductId===productId&&d.workspaceVersionId===versionId&&sameImages(d));
+    if(bound.length>1)throw fail(409,'此版本有多份历史草稿，请从草稿箱打开原草稿。');
+    if(bound.length){
+      if(!bound[0].sop&&fields.sop){bound[0].sop=fields.sop;store.save();}
+      return bound[0];
+    }
+    // 旧版本把草稿编号保存在设计快照中。只沿用能同时核实商品、版本和图片顺序的记录。
+    const legacyIds=new Set();
+    for(const key of [productId+':temu','blank:temu']){
+      const data=store.state.workspace?.designStates?.[key]?.data,adapter=data?.adapter;
+      if(!adapter?.draftId||adapter.draftFingerprint!==images)continue;
+      const saved=adapter.workspaceVersion,payload=adapter.workspaceResult?.payload;
+      if(saved){
+        if(saved.productId===productId&&saved.id===versionId)legacyIds.add(adapter.draftId);
+      }else if(payload?.workspace_product_id){
+        if(payload.workspace_product_id===productId&&'single:'+(payload.agent_task_id||payload.batch_id)===versionId)legacyIds.add(adapter.draftId);
+      }else if(key!=='blank:temu'&&version.source?.kind==='single-design'&&version.source.id===data.appState?.lastAgentTaskId){
+        legacyIds.add(adapter.draftId);
+      }
+    }
+    const legacy=store.state.drafts.filter(d=>legacyIds.has(d.id)&&!d.workspaceProductId&&!d.workspaceVersionId&&sameImages(d));
+    if(legacy.length>1)throw fail(409,'此版本关联多份旧草稿，请从草稿箱选择原草稿。');
+    const draft=legacy[0]||{...fields,id:uuid()};
+    draft.workspaceProductId=productId;
+    draft.workspaceVersionId=versionId;
+    if(!legacy.length)store.state.drafts.unshift(draft);
+    store.save();
+    return draft;
+  }
   const browserConnections=createBrowserConnections({preferences,inspector:chromeInspector,existingInspector:chromeExistingInspector,configuration,isBusy:()=>active>0||queue.length>0||products.isBusy()||erp.isBusy()||sourcing.isBusy()||freeSourcing.isBusy()||listingWorkflow.isBusy()});
 
   server.on('request', async (request, response) => {
@@ -368,12 +413,7 @@ export function createWorkbench({dataDirectory = path.join(root, 'data'), config
         const historicalDraft=version.source?.kind==='draft'?store.state.drafts.find(d=>d.id===(version.source.draftId||version.source.id)):null;
         if(version.source?.kind==='draft'&&(!historicalDraft||(isTemu(historicalDraft)?'temu':'amazon')!==payload.platform))throw fail(400,'保存的图片草稿不存在或与目标平台不一致');
         if(version.status!=='completed'&&!(historicalDraft&&version.status==='draft'))throw fail(409,'本套图片尚未全部完成，请等待生成结束并处理失败图片后再进入上架');
-        const single=version.source?.kind==='single-design'?store.state.tasks['agent_tasks/'+version.source.id]:null;
-        if(single?.singleDesign){
-          const children=single.singleDesign.tasks||[];
-          if((isTemu(single.payload)?'temu':'amazon')!==payload.platform)throw fail(400,'单品任务与目标平台不一致');
-          if(single.status!=='completed'||!children.length||children.length!==version.images.length||children.some(child=>store.state.tasks['hyrule_tasks/'+child.taskId]?.status!=='completed'))throw fail(409,'本套图片尚未全部完成，请等待生成结束并处理失败图片后再进入上架');
-        }
+        checkSingleVersion(version);
         let selectedGroup;
         if(version.source?.groupId||version.source?.kind==='multiset'){
           const groupId=version.source.groupId||version.source.id,group=multisets.get(groupId);
@@ -386,10 +426,13 @@ export function createWorkbench({dataDirectory = path.join(root, 'data'), config
         const images=version.images.map(i=>typeof i==='string'?i:i.url);
         if(images.length>10)throw fail(400,'直接上架每个商品支持 1—10 张图片，请先选择对应主图版本');
         if(images.some(x=>!/^\/media\/[a-f0-9-]+\.(png|jpg|webp)$/.test(x)))throw fail(400,'请先完成本地生成图片，再进入成品上架');
-        await verifyTemuImages(images.map(x=>path.join(mediaDirectory,path.basename(x))),'1:1');
-        const fingerprint=JSON.stringify([product.id,version.id,images,product.name,product.description]);
-        let draft=store.state.drafts.find(d=>d.workspaceFingerprint===fingerprint);
-        if(!draft){draft={id:uuid(),title:product.name,description:product.description,platform:'temu',skus:[],images,mainImages:[...images],detailImages:[...images],imageRatio:'1:1',skuPreviewPolicy:'preserve-source',imageRules:{detailImages:'same-as-main-images-in-order',skuPreview:'preserve-source'},sop:'',status:'draft',published:false,workspaceProductId:product.id,workspaceVersionId:version.id,workspaceFingerprint:fingerprint,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};store.state.drafts.unshift(draft);store.save();}
+        const imageRatio=await verifyTemuImages(images.map(x=>path.join(mediaDirectory,path.basename(x))),historicalDraft?.imageRatio,{inferRatio:true});
+        if(historicalDraft){
+          if(historicalDraft.workspaceProductId&&(historicalDraft.workspaceProductId!==product.id||historicalDraft.workspaceVersionId!==version.id))throw fail(409,'原草稿与当前商品或成品版本不一致');
+          if(JSON.stringify(historicalDraft.images)!==JSON.stringify(images))throw fail(409,'原草稿的图片已变化，请重新打开草稿。');
+          return json(response,200,{draftId:historicalDraft.id});
+        }
+        const draft=versionDraft(product.id,version.id,{title:product.name,description:product.description,platform:'temu',skus:[],images,mainImages:[...images],detailImages:[...images],imageRatio,skuPreviewPolicy:'preserve-source',imageRules:{detailImages:'same-as-main-images-in-order',skuPreview:'preserve-source'},sop:'',status:'draft',published:false,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()});
         return json(response,200,{draftId:draft.id});
       }
       const chromeSettings=/^\/api\/settings\/chrome\/(inspect|suggest|save)$/.exec(pathname);
@@ -586,12 +629,19 @@ export function createWorkbench({dataDirectory = path.join(root, 'data'), config
         if (new Set(payload.skus.map(s => s.code)).size !== payload.skus.length) throw fail(400,'SKU 编码不能重复');
         const media = (payload.images || []).filter(x => typeof x === 'string');
         if (media.some(x => !/^\/media\/[a-f0-9-]+\.(png|jpg|webp)$/.test(x) || !fs.existsSync(path.join(mediaDirectory,path.basename(x))))) throw fail(400,'草稿引用了不存在的本地图片');
+        if(isTemu(payload))await verifyTemuImages(media.map(x=>path.join(mediaDirectory,path.basename(x))),payload.image_ratio);
         const existing = payload.id ? store.state.drafts.find(d => d.id === payload.id) : null;
         if (payload.id && !existing) throw fail(404,'草稿不存在');
         if(existing && isTemu(existing)!==isTemu(payload))throw fail(400,'不能跨平台覆盖商品草稿');
-        if(isTemu(payload))await verifyTemuImages(media.map(x=>path.join(mediaDirectory,path.basename(x))),payload.image_ratio);
+        if(existing?.workspaceProductId&&JSON.stringify(existing.images)!==JSON.stringify(media))throw fail(409,'成品图片发生变化，请为新版本保存独立草稿。');
         const draft = {id:existing?.id || uuid(),title:payload.title.trim(),description:payload.description || '',platform:payload.platform || '通用',skus:payload.skus,images:media,sop:payload.sop || '',status:'draft',published:false,createdAt:existing?.createdAt || new Date().toISOString(),updatedAt:new Date().toISOString()};
         if(isTemu(payload))Object.assign(draft,{imageRatio:payload.image_ratio,mainImages:[...media],detailImages:[...media],skuPreviewPolicy:'preserve-source',imageRules:{detailImages:'same-as-main-images-in-order',skuPreview:'preserve-source'}});
+        if(payload.workspaceProductId!==undefined||payload.workspaceVersionId!==undefined){
+          if(!isTemu(payload)||!payload.workspaceProductId||!payload.workspaceVersionId||!media.length)throw fail(400,'请选择 Temu 商品和已完成的成品版本');
+          if(existing?.workspaceProductId&&(existing.workspaceProductId!==payload.workspaceProductId||existing.workspaceVersionId!==payload.workspaceVersionId))throw fail(409,'草稿与当前成品版本不一致');
+          // 仅在已验证的历史设计快照明确指向旧草稿时，才会沿用它的编号。
+          return json(response,200,versionDraft(payload.workspaceProductId,payload.workspaceVersionId,draft));
+        }
         if (existing) Object.assign(existing,draft); else store.state.drafts.unshift(draft);
         store.save(); return json(response,200,draft);
       }

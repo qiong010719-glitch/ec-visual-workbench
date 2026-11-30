@@ -3,7 +3,8 @@
   const $=id=>document.getElementById(id),escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const displayError=message=>/^Command failed:.*powershell\.exe[\s\S]*Get-NetTCPConnection/.test(message||'')?'旧版检查 Chrome 端口时失败，未能完成本次操作。请使用新版检查 ERP 环境，再按执行状态核对或继续。':message;
   let token,config,preview,rows=[],batch,previews=[],timer,mode='raw',stage='generation',pending=0,productTasks=[],executions=[];
-  let configReady=false,refreshingConfig=false,taskContext=null;
+  let configReady=false,refreshingConfig=false,taskContext=null,missingMotherPreview=null;
+  const needsDraftMother=()=>!!preview&&missingMotherPreview===preview.id;
   const intakeKey='listing-intake-v1';
   const intakeFields=['folderPath','workbookPath','outputParent','batchName','imageCount','ratio','mode','imageModel','generatedChoice','executionMode'];
   function saveIntake(){
@@ -60,18 +61,20 @@
   });
   $('productRows').addEventListener('change',e=>{const article=e.target.closest('[data-row]');if(!article)return;const row=rows[Number(article.dataset.row)];
     if(!e.target.dataset.field&&!e.target.dataset.image)return;
+    if(e.target.dataset.field==='templateKey'&&e.target.value)missingMotherPreview=null;
     collectRows();
     invalidate();if(['folder','templateKey'].includes(e.target.dataset.field)||e.target.dataset.image)renderRows();
   });
   $('productRows').addEventListener('click',e=>{const button=e.target.closest('[data-earlier]');if(!button)return;collectRows();const row=rows[Number(button.closest('[data-row]').dataset.row)],at=row.imageIds.indexOf(button.dataset.earlier);if(at>0){[row.imageIds[at-1],row.imageIds[at]]=[row.imageIds[at],row.imageIds[at-1]];invalidate();renderRows();}});
   function getMotherKey(){
-    const shop=getStore();if(!shop)return '';
+    const shop=getStore();if(!shop||needsDraftMother())return '';
     let saved;try{saved=localStorage.getItem('listing-mother:'+shop.key);}catch{}
     return shop.templates.find(t=>t.key===saved)?.key||shop.templates[0]?.key||'';
   }
   function motherOptions(key,withId=false){
     const templates=getStore()?.templates||[];
-    return (key&&!templates.some(t=>t.key===key)?`<option value="${escape(key)}" selected disabled>原母稿已移除，请重新选择</option>`:'')+templates.map(t=>`<option value="${escape(t.key)}" ${t.key===key?'selected':''}>${escape(t.name)}${withId?' · '+escape(t.draftId):''}</option>`).join('');
+    const placeholder=needsDraftMother()&&!key?'<option value="" selected>请重新选择母稿</option>':'';
+    return (key&&!templates.some(t=>t.key===key)?`<option value="${escape(key)}" selected disabled>原母稿已移除，请重新选择</option>`:placeholder)+templates.map(t=>`<option value="${escape(t.key)}" ${t.key===key?'selected':''}>${escape(t.name)}${withId?' · '+escape(t.draftId):''}</option>`).join('');
   }
   function updateChoices(select,options,value){
     const previous=select.selectedOptions[0]?.textContent||value;
@@ -144,12 +147,13 @@
   function mother(){collectRows();rows.forEach(r=>r.templateKey=getMotherKey());invalidate();renderRows();}
   $('batchMother').onchange=()=>{const key=$('batchMother').value;if(!key||isBusy()||motherLocked())return;action($('batchMother'),async()=>{
     if(!getStore()?.templates.some(t=>t.key===key))throw new Error('请选择当前店铺的母稿');
+    missingMotherPreview=null;
     if(stage==='review'){collectRows();rows.forEach(r=>r.templateKey=key);rememberMother(key);invalidate();renderRows();}
     else{await generation.applyMother(key);rememberMother(key);}
     paintMother();notice('本批商品已选择母稿：'+getStore().templates.find(t=>t.key===key).name);
   });};
   $('erpConnection').onchange=()=>{taskContext=null;resetConnectionState();renderConnections($('erpConnection').value,'');mother();generation.storeChanged();paintMother();syncControls();};
-  $('targetStore').onchange=()=>{taskContext=null;mother();generation.storeChanged();paintMother();syncControls();};
+  $('targetStore').onchange=()=>{missingMotherPreview=null;taskContext=null;mother();generation.storeChanged();paintMother();syncControls();};
   $('checkConnection').onclick=()=>action($('checkConnection'),async()=>{const erpKey=getErp()?.key;if(!erpKey)throw new Error('请先选择 ERP 连接');$('connectionState').textContent='正在检查所选 ERP 的登录环境…';try{const s=await api('connection',{erpKey});if($('erpConnection').value!==erpKey)return;$('connectionState').textContent=s.accountMatched===false?'店小秘账号不匹配，请检查连接设置。':s.loggedIn?'店小秘已登录'+(s.account?'：'+s.account:''):s.connected?'ERP 浏览器可连接，请在其中完成店小秘登录。':'ERP 环境无法连接';}catch(e){$('connectionState').textContent=e.message;throw e;}});
   function selectSource(next,sourceChoice){mode=next;showStage(next==='raw'?'generation':'input');$('folderSource').hidden=next==='generated';$('generatedSource').hidden=next!=='generated';$('workbookOptions').hidden=next!=='folder';
     $('outputOptions').hidden=next!=='raw';
@@ -167,7 +171,14 @@
   });
   async function loadSources(selected=$('generatedChoice').value){const s=await api('sources');$('generatedChoice').innerHTML='<option value="">请选择已完成素材</option>'+s.groups.map(g=>`<option value="group:${g.id}" ${g.completedImages!==g.totalImages||!g.totalImages?'disabled':''}>裂变：${escape(g.name)} · ${g.count} 套 · ${g.completedImages}/${g.totalImages} 张</option>`).join('')+s.drafts.map(d=>`<option value="draft:${d.id}">图片草稿：${escape(d.title)} · ${d.count} 张</option>`).join('');if([...$('generatedChoice').options].some(o=>o.value===selected&&!o.disabled))$('generatedChoice').value=selected;saveIntake();}
   $('refreshSources').onclick=()=>action($('refreshSources'),loadSources);
-  $('importGenerated').onclick=()=>action($('importGenerated'),async()=>{const [kind,id]=$('generatedChoice').value.split(':');if(!id)throw new Error('请选择已完成的素材');const p=await api('import-generated',kind==='group'?{groupId:id}:{draftId:id});await history();setPreview(p);notice('已载入生成图片，请核对每套货号并补全本站语言标题和英文版本。');});
+  $('importGenerated').onclick=()=>action($('importGenerated'),async()=>{
+    const [kind,id]=$('generatedChoice').value.split(':');
+    if(!id)throw new Error('请选择已完成的素材');
+    const p=await api('import-generated',kind==='group'?{groupId:id}:{draftId:id});
+    await history();
+    if(p.source?.draftId){await openGeneratedDraft(p,{erpKey:$('erpConnection').value,storeKey:$('targetStore').value});return;}
+    setPreview(p);notice('已载入生成图片，请核对每套货号并补全本站语言标题和英文版本。');
+  });
   function modeText(){const publish=$('executionMode').value==='publish';$('modeHint').textContent=publish?'保存并核验后提交发布；提交成功不代表平台已在售。':'保存到店小秘待发布。';document.querySelector('.destination-label').textContent=publish?'保存并发布':'仅保存草稿';}
   function executionModeKey(kind='none',id=''){
     // Generation and review belong to one batch and must share its selection.
@@ -234,7 +245,7 @@
     }
     for(const el of $('productRows').querySelectorAll('[data-field="templateKey"]'))el.disabled=busy||motherLocked();
     $('batchMother').disabled=busy||!getStore()?.templates.length||motherLocked();
-    $('targetStore').disabled=busy||fixedStore||!getErp();$('erpConnection').disabled=busy||fixedStore;$('prepareBatch').disabled=busy||!preview||!!batch||!getStore()||!!issue;
+    $('targetStore').disabled=busy||fixedStore||!getErp();$('erpConnection').disabled=busy||fixedStore;$('prepareBatch').disabled=busy||!preview||!!batch||!getStore()||needsDraftMother()||!!issue;
     $('checkConnection').disabled=busy||!getErp()||!!issue;
     if(issue)for(const id of ['planBatch','generateBatch','retryBatch','startBatch'])$(id).disabled=true;
     $('executionMode').disabled=busy||!!batch;
@@ -255,6 +266,30 @@
     else{taskContext=null;renderConnections(config.stores.find(s=>s.key===storeKey)?.erpKey||$('erpConnection').value,storeKey||'');}
     restoreExecutionMode('preview',p.id);setPreview(p);paintMother();
   }
+  async function openGeneratedDraft(p,defaults={}){
+    const {selection,execution,issue}=TemuDraftSelection.restore(p.source.draftId,config,p.draftExecutions);
+    if(execution){await restoreBatch(execution.id);if(issue)notice(issue,true);return;}
+    mode='generated';taskContext=null;
+    renderConnections(selection.erpKey??defaults.erpKey??(listingErps().length===1?listingErps()[0].key:''),selection.storeKey??defaults.storeKey??'');
+    if(selection.templateKey)rememberMother(selection.templateKey);
+    missingMotherPreview=getStore()&&selection.templateKey===''?p.id:null;
+    restoreExecutionMode('preview',p.id,selection.executionMode||'draft');
+    for(const key of ['productCode','title','englishTitle','templateKey']){
+      if(selection[key]!==undefined)p.rows[0][key]=selection[key];
+    }
+    setPreview(p);
+    if(issue)notice(issue,true);
+    else notice('已载入成品图片，请核对店铺、母稿和商品资料。');
+  }
+  function saveDraftSelection(event){
+    if(batch||!preview?.source?.draftId||!rows[0])return;
+    if(!['erpConnection','targetStore','batchMother','executionMode'].includes(event.target.id)&&!event.target.closest('#productRows [data-field]'))return;
+    const {productCode,title,englishTitle,templateKey}=rows[0];
+    try{TemuDraftSelection.save(preview.source.draftId,{erpKey:$('erpConnection').value,storeKey:$('targetStore').value,templateKey,executionMode:$('executionMode').value,productCode,title,englishTitle},getStore());}
+    catch{notice('无法在本机保存此次店铺选择。',true);}
+  }
+  document.querySelector('.listing-workspace').addEventListener('input',event=>{if(event.target.matches('#productRows input[data-field]'))saveDraftSelection(event);});
+  document.querySelector('.listing-workspace').addEventListener('change',saveDraftSelection);
   async function restoreProduct(id,resume=false){const p=previews.find(p=>p.source?.batchId===id),e=executions.find(b=>b.previewId===p?.id);
     if(resume&&e)return restoreBatch(e.id);if(resume&&p)return restorePreview(p);
     restoreExecutionMode('product',id);selectSource('raw');await generation.load(id);showStage('generation');
@@ -311,7 +346,7 @@
     if(params.get('batch'))active={kind:'execution',id:params.get('batch')};
     else if(params.get('preview'))active={kind:'preview',id:params.get('preview')};
     else if(params.get('product'))active={kind:'product',id:params.get('product')};
-    else if(params.get('group')||params.get('draft')){const p=await api('import-generated',params.get('group')?{groupId:params.get('group')}:{draftId:params.get('draft')});await history();await restorePreview(p);window.history.replaceState(null,'','/temu/listings');return;}
+    else if(params.get('group')||params.get('draft')){const p=await api('import-generated',params.get('group')?{groupId:params.get('group')}:{draftId:params.get('draft')});await history();if(p.source?.draftId)await openGeneratedDraft(p);else await restorePreview(p);window.history.replaceState(null,'','/temu/listings');return;}
     if(!active){const e=localStorage.getItem('temu-erp-active'),g=localStorage.getItem('merchant-active-batch'),p=localStorage.getItem('erp-review-current');active=e?{kind:'execution',id:e}:g?{kind:'product',id:g}:p?{kind:'preview',id:p}:null;}
     restoreExecutionMode(active?.kind,active?.id);
     if(active?.kind==='execution')await restoreBatch(active.id);else if(active?.kind==='product')await restoreProduct(active.id);else if(active?.kind==='preview')await restorePreview(previews.find(p=>p.id===active.id),params.get('store'));else if(!restoreIntake())selectSource('raw');

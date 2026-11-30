@@ -4,10 +4,13 @@
   if(!boot)return;
   window.WorkbenchPlatform=boot.platform;
   document.documentElement.classList.add('temu-theme');
-  window.WorkbenchNamespace='workspace::'+boot.key+'::'+boot.revision+'::'+location.host;
-  window.WorkspaceDesignStorageKey='hyrule_state_v13::'+window.WorkbenchNamespace;
-  window.WorkspaceDesignAdapterKey='workspace-design-adapter::'+boot.key;
-  window.WorkspaceDesignPendingKey='workspace-design-pending::'+boot.key;
+  window.selectDesignStorage=()=>{
+    window.WorkbenchNamespace='workspace::'+boot.key+'::'+boot.revision+'::'+location.host;
+    window.WorkspaceDesignStorageKey='hyrule_state_v13::'+window.WorkbenchNamespace;
+    window.WorkspaceDesignAdapterKey='workspace-design-adapter::'+boot.key;
+    window.WorkspaceDesignPendingKey='workspace-design-pending::'+boot.key;
+  };
+  window.selectDesignStorage();
   // Unsynchronized copies live outside the cache restored from the server.
   window.WorkspaceDesignRecoveryOwner=crypto.randomUUID();
   window.WorkspaceDesignRecoveryRecords=[];
