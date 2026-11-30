@@ -1,14 +1,6 @@
 /* Commerce glass shell. Business containers, handlers and shared state stay intact. */
 (() => {
   'use strict';
-  const appearanceKey = 'commerce-cockpit-appearance';
-  function applyAppearance(value) {
-    const root = document.documentElement;
-    root.dataset.cockpitTheme = value?.theme === 'light' ? 'light' : 'dark';
-    root.dataset.cockpitAccent = ['ocean','emerald','violet'].includes(value?.accent) ? value.accent : 'ocean';
-  }
-  try { applyAppearance(JSON.parse(localStorage.getItem(appearanceKey) || '{}')); } catch (_) { applyAppearance({}); }
-  window.addEventListener('storage', event => { if (event.key === appearanceKey) { try { applyAppearance(JSON.parse(event.newValue || '{}')); } catch (_) {} } });
   const icons = {
     overview:'<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M14 17.5h7m-3.5-3.5v7"/>',
     products:'<path d="m12 3 9 5-9 5-9-5Zm-9 5v9l9 5 9-5V8M12 13v9M7.5 5.5l9 5"/>',
@@ -71,9 +63,10 @@
     document.addEventListener('keydown', event => { if (event.key === 'Escape') closeMenu(); });
     document.addEventListener('click', event => { if (!header.contains(event.target)) closeMenu(); });
     document.getElementById('workspaceShellAppearance').addEventListener('click', () => {
+      const fromMenu = header.classList.contains('is-menu-open');
       closeMenu();
-      if (document.body.classList.contains('cockpit-page')) document.dispatchEvent(new Event('cockpit:appearance'));
-      else location.assign('/cockpit.html#appearance');
+      if (fromMenu) menuToggle.focus({preventScroll:true});
+      document.dispatchEvent(new Event('cockpit:appearance'));
     });
     const context = document.getElementById('workspaceShellContext'), sync = document.getElementById('workspaceShellSync');
     let inFlight = null, epoch = 0, lastWorkspace = null;

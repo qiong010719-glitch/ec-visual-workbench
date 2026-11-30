@@ -35,38 +35,25 @@
   const readableDate = value => {
     const date = new Date(value); return !value || Number.isNaN(date.getTime()) ? '工作台记录' : new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit'}).format(date);
   };
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-  const storageKey = 'commerce-cockpit-appearance';
-  let appearance = {theme:'dark',accent:'ocean',motion:true,material:true,view:'orbit'};
-  try { const saved = JSON.parse(localStorage.getItem(storageKey) || '{}'); appearance = {...appearance,theme:saved.theme === 'light' ? 'light':'dark',accent:['ocean','emerald','violet'].includes(saved.accent)?saved.accent:'ocean',motion:saved.motion!==false,material:saved.material!==false,view:saved.view==='flat'?'flat':'orbit'}; } catch {}
+  let appearance = window.WorkspaceAppearance.current;
   let workspace = null, inFlight = null, selected = 0, queueTab = 'recent', playTimer = null, refreshTimer = null, drag = null, suppressClick = false, resizeObserver;
   const normalizeSnapshot = value => {
     if (!value || !Array.isArray(value.products) || !Array.isArray(value.tasks) || !Array.isArray(value.stores)) throw new Error('工作台返回的资料不完整');
     return value;
   };
-  function applyAppearance(persist = false) {
-    document.documentElement.dataset.cockpitTheme = appearance.theme;
-    document.documentElement.dataset.cockpitAccent = appearance.accent;
-    document.body.dataset.motion = appearance.motion && !reduce.matches ? 'on':'off';
-    document.body.dataset.material = appearance.material ? 'on':'off';
-    document.querySelectorAll('[data-theme]').forEach(button => button.setAttribute('aria-pressed',String(button.dataset.theme === appearance.theme)));
-    document.querySelectorAll('[data-accent]').forEach(button => button.setAttribute('aria-pressed',String(button.dataset.accent === appearance.accent)));
-    $('motionToggle').checked = appearance.motion;
-    $('materialToggle').checked = appearance.material;
-    $('motionNote').textContent = reduce.matches ? '已遵循系统的“减少动态效果”设置，当前以静态方式展示。' : '偏好自动保存在当前浏览器。';
-    $('orbitPlay').disabled = !appearance.motion || reduce.matches || appearance.view === 'flat';
+  function applyOrbitAppearance() {
+    appearance = window.WorkspaceAppearance.current;
+    $('orbitPlay').disabled = !appearance.motion || appearance.view === 'flat';
     if ($('orbitPlay').disabled) setPlaying(false);
     $('orbitStage').classList.toggle('is-flat',appearance.view === 'flat');
     $('orbitView').setAttribute('aria-pressed',String(appearance.view === 'flat'));
     $('orbitView').textContent = appearance.view === 'flat' ? '3D 环绕':'平面视图';
     $('orbitView').title = appearance.view === 'flat' ? '切换为 3D 环绕':'切换为平面卡片';
-    if (persist) { try { localStorage.setItem(storageKey,JSON.stringify(appearance)); } catch { $('motionNote').textContent = '外观已应用；当前浏览器无法保存偏好。'; } }
-    document.dispatchEvent(new CustomEvent('cockpit:appearance-changed',{detail:{...appearance,motion:appearance.motion && !reduce.matches}}));
     positionCards();
   }
   function setPlaying(value) {
     clearInterval(playTimer); playTimer = null;
-    if (value && appearance.motion && !reduce.matches && appearance.view !== 'flat' && !document.hidden) playTimer = setInterval(() => selectModule(selected + 1,false),4200);
+    if (value && appearance.motion && appearance.view !== 'flat' && !document.hidden) playTimer = setInterval(() => selectModule(selected + 1,false),4200);
     $('orbitPlay').setAttribute('aria-pressed',String(Boolean(playTimer)));
     $('orbitPlay').setAttribute('aria-label',playTimer ? '暂停自动浏览':'自动浏览功能卡片');
     $('orbitPlay').title = playTimer ? '暂停自动浏览':'自动浏览';
@@ -86,7 +73,7 @@
     $('orbitPrev').addEventListener('click',() => selectModule(selected-1));
     $('orbitNext').addEventListener('click',() => selectModule(selected+1));
     $('orbitPlay').addEventListener('click',() => setPlaying(!playTimer));
-    $('orbitView').addEventListener('click',() => { appearance.view = appearance.view === 'flat'?'orbit':'flat';setPlaying(false);applyAppearance(true); });
+    $('orbitView').addEventListener('click',() => { setPlaying(false);window.WorkspaceAppearance.update({view:appearance.view === 'flat'?'orbit':'flat'}); });
     const stage = $('orbitStage');
     stage.addEventListener('pointerdown',event => {
       if (event.button !== 0 || appearance.view === 'flat' || event.target.closest('.orbit-navigation')) return;
@@ -222,9 +209,9 @@
     results.innerHTML=matched.length?matched.map(item=>`<a href="${escape(item.url)}">${icon(item.icon)}<span class="search-result-copy"><strong>${escape(item.title)}</strong><small>${item.type}</small></span></a>`).join(''):'<p>没有匹配的商品、任务或功能。换一个关键词试试。</p>';
     results.hidden=false;$('globalSearch').setAttribute('aria-expanded','true');
   }
-  function openAppearance() {setPlaying(false);if (!$('appearanceDialog').open) $('appearanceDialog').showModal();}
+  function openAppearance() {document.dispatchEvent(new Event('cockpit:appearance'));}
   function startRefreshTimer() {clearInterval(refreshTimer);refreshTimer=setInterval(()=>{if(!document.hidden)refresh();},30000);}
-  mountOrbit();applyAppearance();renderDetails();refresh();startRefreshTimer();
+  mountOrbit();applyOrbitAppearance();renderDetails();refresh();startRefreshTimer();
   $('workspaceDate').textContent=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'long',day:'numeric',weekday:'short'}).format(new Date());
   $('refreshOverview').addEventListener('click',refresh);$('retryLoad').addEventListener('click',refresh);
   document.addEventListener('workspace:refresh',refresh);
@@ -234,17 +221,12 @@
   $('globalSearch').addEventListener('keydown',event=>{if(event.key==='ArrowDown'){$('searchResults').querySelector('a')?.focus();event.preventDefault();}});
   document.addEventListener('click',event=>{if(!event.target.closest('.global-search-wrap')){$('searchResults').hidden=true;$('globalSearch').setAttribute('aria-expanded','false');}});
   document.addEventListener('keydown',event=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){event.preventDefault();$('globalSearch').focus();}if(event.key==='Escape'){$('searchResults').hidden=true;$('globalSearch').setAttribute('aria-expanded','false');}});
-  $('appearanceOpen').addEventListener('click',openAppearance);document.addEventListener('cockpit:appearance',openAppearance);
-  ['appearanceClose','appearanceDone'].forEach(id=>$(id).addEventListener('click',()=>$('appearanceDialog').close()));
-  $('appearanceDialog').addEventListener('click',event=>{if(event.target===$('appearanceDialog')){const box=event.target.getBoundingClientRect();if(event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom)event.target.close();}});
-  document.querySelectorAll('[data-theme]').forEach(button=>button.addEventListener('click',()=>{appearance.theme=button.dataset.theme;applyAppearance(true);}));
-  document.querySelectorAll('[data-accent]').forEach(button=>button.addEventListener('click',()=>{appearance.accent=button.dataset.accent;applyAppearance(true);}));
-  $('motionToggle').addEventListener('change',()=>{appearance.motion=$('motionToggle').checked;applyAppearance(true);});
-  $('materialToggle').addEventListener('change',()=>{appearance.material=$('materialToggle').checked;applyAppearance(true);});
-  reduce.addEventListener('change',()=>applyAppearance());
+  $('appearanceOpen').addEventListener('click',openAppearance);
+  document.addEventListener('cockpit:appearance',()=>setPlaying(false));
+  document.addEventListener('cockpit:appearance-changed',applyOrbitAppearance);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)setPlaying(false);else refresh();});
   window.addEventListener('focus',()=>{if(!document.hidden)refresh();});
   window.addEventListener('pagehide',()=>{setPlaying(false);clearInterval(refreshTimer);resizeObserver?.disconnect();});
-  window.addEventListener('pageshow',event=>{if(event.persisted){resizeObserver.observe($('orbitStage'));applyAppearance();refresh();startRefreshTimer();}});
+  window.addEventListener('pageshow',event=>{if(event.persisted){resizeObserver.observe($('orbitStage'));refresh();startRefreshTimer();}});
   if(location.hash==='#appearance')openAppearance();
 })();

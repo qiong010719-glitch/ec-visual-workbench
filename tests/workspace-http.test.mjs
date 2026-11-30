@@ -478,3 +478,62 @@ test('两个采集入口使用采集箱绑定选择平台，并与作图上下�
   }
   noExternalCalls(f.calls);
 });
+
+test('业务页原地切换全局外观并保留输入，其他窗口与总览同步',async t=>{
+  const f=await fixture(t);
+  t.after(()=>assert.equal(fs.existsSync(f.directory),false));
+  const context=await chromium.launchPersistentContext(path.join(f.directory,'edge'),{
+    channel:'msedge',headless:true,viewport:{width:1440,height:900},serviceWorkers:'block',
+    env:{...process.env,TEMP:f.directory,TMP:f.directory}
+  });
+  try{
+    await context.route('**/*',route=>new URL(route.request().url()).origin===f.base?route.continue():route.abort());
+    const overview=await context.newPage(),page=await context.newPage();
+    await overview.goto(f.base+'/tasks');
+    await overview.goto(f.base+'/cockpit.html');
+    await overview.locator('#orbitView').click();
+    const url=f.base+'/products?from=appearance#current';
+    await page.goto(url);
+    const search=page.locator('#productSearch');
+    await search.fill('尚未提交的筛选词');
+    const originalField=await search.elementHandle();
+    const originalColor=await search.evaluate(el=>getComputedStyle(el).backgroundColor);
+    await page.locator('#workspaceShellAppearance').click();
+    const dialog=page.getByRole('dialog',{name:'外观与动效'});
+    await dialog.waitFor();
+    assert.equal(page.url(),url);
+    await dialog.locator('[data-theme="light"]').click();
+    await dialog.locator('[data-accent="violet"]').click();
+    await dialog.locator('#motionToggle').uncheck();
+    await dialog.locator('#materialToggle').uncheck();
+    await dialog.locator('#appearanceDone').click();
+    await dialog.waitFor({state:'hidden'});
+    assert.equal(page.url(),url);
+    assert.ok(await originalField.evaluate(el=>el===document.querySelector('#productSearch')));
+    assert.equal(await search.inputValue(),'尚未提交的筛选词');
+    assert.notEqual(await search.evaluate(el=>getComputedStyle(el).backgroundColor),originalColor);
+    assert.equal(await page.locator('html').getAttribute('data-cockpit-theme'),'light');
+    assert.equal(await page.locator('html').getAttribute('data-cockpit-accent'),'violet');
+
+    await overview.waitForFunction(()=>document.documentElement.dataset.cockpitAccent==='violet'&&document.body.dataset.motion==='off'&&document.body.dataset.material==='off');
+    assert.equal(await overview.locator('#orbitView').getAttribute('aria-pressed'),'true');
+    await overview.locator('#appearanceOpen').click();
+    await overview.getByRole('dialog',{name:'外观与动效'}).locator('[data-theme="dark"]').click();
+    await overview.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.documentElement.dataset.cockpitTheme==='dark');
+    assert.equal(await page.locator('html').getAttribute('data-cockpit-accent'),'violet');
+    await page.setViewportSize({width:390,height:844});
+    await page.goto(f.base+'/tasks');
+    await page.locator('#workspaceMenuToggle').click();
+    await page.locator('#workspaceShellAppearance').click();
+    await dialog.waitFor();
+    assert.equal(page.url(),f.base+'/tasks');
+    assert.equal(await dialog.locator('[data-theme="dark"]').getAttribute('aria-pressed'),'true');
+    assert.equal(await dialog.locator('[data-accent="violet"]').getAttribute('aria-pressed'),'true');
+    assert.equal(await dialog.locator('#motionToggle').isChecked(),false);
+    assert.equal(await dialog.locator('#materialToggle').isChecked(),false);
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({state:'hidden'});
+    noExternalCalls(f.calls);
+  }finally{await context.close();}
+});
