@@ -1,5 +1,5 @@
 import sharp from 'sharp';
-import {mainImageCount,isAplusSlot} from './image-scope.mjs';
+import {mainImageCount,isAplusSlot,isAmazonDesignScope} from './image-scope.mjs';
 import {validateTemu,temuPlanSignature} from './temu.mjs';
 
 const fail=message=>Object.assign(new Error(message),{status:400});
@@ -14,7 +14,6 @@ export const designPlatformSpecs=Object.freeze({
   amazon:Object.freeze({id:'amazon',label:'Amazon 亚马逊',formats:amazonFormats,fit:'contain',preserveOriginal:true}),
   temu:Object.freeze({id:'temu',label:'Temu',formats:Object.freeze({main:format('main',1024,1024,'1:1','1:1')}),fit:'contain'})
 });
-const amazonScopes=new Set(['main_count','main_only','main_and_6','main_6_old_aplus','main_6_premium_aplus','old_aplus_only','premium_aplus_only','thd_only','custom']);
 
 // This validator is for the new one-click endpoint only. Legacy endpoints retain
 // their historical behavior; an unknown platform must never become Amazon.
@@ -27,7 +26,7 @@ export function validateSingleDesignPlatform(payload) {
   if(payload.platform!=='amazon')throw fail('单品设计请选择 Amazon 或 Temu');
   if(payload.image_workflow!==undefined&&payload.image_workflow!=='platform')throw fail('Amazon 单品设计须按主图和 A+ 各自尺寸生成');
   if(payload.image_ratio!==undefined&&payload.image_ratio!==null&&payload.image_ratio!=='')throw fail('Amazon 图片比例由主图和 A+ 输出范围决定');
-  if(!amazonScopes.has(payload.design_scope))throw fail('请选择有效的 Amazon 图文输出范围');
+  if(!isAmazonDesignScope(payload.design_scope))throw fail('请选择有效的 Amazon 图文输出范围');
   if(payload.design_scope==='main_count')mainImageCount(payload);
   // The original editor maps custom scopes to a legacy scope name while
   // retaining the exact custom_layout. Preserve that established contract.
@@ -48,7 +47,7 @@ export function designResultFormat(task) {
   if(task.mobile_reformat)return amazonFormats.mobile;
   if(/^ultra/.test(task.design_scope||'')||/^ultra/.test(task.generation_mode||''))return null;
   const slot=task.slot??task.slot_idx;
-  if(!Number.isInteger(slot)||slot<0||slot>13||!amazonScopes.has(task.design_scope))return null;
+  if(!Number.isInteger(slot)||slot<0||slot>13||!isAmazonDesignScope(task.design_scope))return null;
   if(!isAplusSlot(task,slot))return amazonFormats.main;
   return task.custom_layout?.aplus_type==='old'||/old_aplus/.test(task.design_scope)?amazonFormats.old_aplus:amazonFormats.premium_aplus;
 }

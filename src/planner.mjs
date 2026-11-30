@@ -116,7 +116,7 @@ export function buildPlan(payload, designReferences = []) {
   const directives = payload.slot_directives || [];
   const requirements=requirementsForSet(payload.strict_requirements,sections);
   const heading = [
-    payload.design_scope==='main_count'?`本套只生成 ${payload.image_count} 张商品主图组图片，不生成 A+ 模块；详情页复用同组同序图片。每张安排不同的内容重点与镜头。`:'',
+    payload.design_scope==='main_count'?`本套只生成 ${payload.image_count} 张商品主图组图片，不生成 A+ 模块。${isTemu(payload)?'详情页复用同组同序图片。':''}每张安排不同的内容重点与镜头。`:'',
     isLegacyTemu(payload)?`平台：Temu。只生成一组 ${payload.image_count} 张商品图，统一 ${payload.image_ratio}；详情页使用同一组图片、相同顺序，不另做详情模块。首图突出完整商品，其余图补充卖点、场景和细节。`:'',
     isTemu(payload)?`Temu 设计方案（${designReferences.length?'参考库辅助':'本地规则'}，可编辑）`:`本地设计方案（${designReferences.length?'参考库辅助规则':'规则生成'}，可编辑；未读取原站私有提示词）`,
     `产品：${payload.product_name || '未提供名称'}`,

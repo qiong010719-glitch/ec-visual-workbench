@@ -1,3 +1,6 @@
+const amazonDesignScopes=new Set(['main_count','main_only','main_and_6','main_6_old_aplus','main_6_premium_aplus','old_aplus_only','premium_aplus_only','thd_only','custom']);
+export const isAmazonDesignScope = scope => amazonDesignScopes.has(scope);
+
 // Main-image-only sets may extend beyond the legacy seven gallery slots.
 export const isAplusSlot = (payload, slot) => slot >= 7 && payload.design_scope !== 'main_count';
 export const isSharedTemuDesign = payload => payload.platform === 'temu' && payload.image_workflow === 'shared';

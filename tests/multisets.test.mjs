@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import sharp from 'sharp';
 import {createWorkbench} from '../src/server.mjs';
 import {buildPlan,promptForSlot,splitPlan} from '../src/planner.mjs';
 import {readCreativeCopy} from '../src/creative-direction.mjs';
@@ -46,6 +47,67 @@ test('three independent sets keep full slots, original references, selected mode
   assert.equal(app.captured.length,calls);assert.equal(app.store.state.charges.length,charges);
   const restored=JSON.parse(fs.readFileSync(path.join(app.directory,'workbench.json')));
   assert.equal(restored.multisets[group.id].sets.length,3);
+});
+
+test('Amazon 批量裂变按每套 2 张主图构思并生成 4 个可下载的方图成品',async t=>{
+  const sample=await sharp({create:{width:32,height:24,channels:3,background:'#d3bc95'}}).png().toBuffer();
+  const calls=[];
+  const app=await fixture(t,{provider:async request=>{calls.push(request);return sample;}});
+  const source={...app.source,platform:'amazon',image_workflow:'platform',design_scope:'main_count',image_count:2,custom_layout:null};
+  let group=await app.create({count:2,source});
+  const endpoint='/api/multisets/'+group.id;
+  assert.equal(group.totalImages,4);
+  assert.equal(group.source.image_count,2);
+  assert.equal((await app.call(endpoint+'/plan',{})).status,202);
+  group=await app.wait(group.id,g=>['ready','attention'].includes(g.phase));
+  assert.equal(group.phase,'ready');
+  for(const set of group.sets){
+    assert.deepEqual(set.plan.sections.map(s=>s.title),['【主图】','【卖点图1】']);
+    assert.doesNotMatch(set.plan.text,/Temu 只制作一组商品图|详情页复用同组同序图片/);
+  }
+  assert.equal(calls.length,0);
+
+  assert.equal((await app.call(endpoint+'/generate',{})).status,202);
+  group=await app.wait(group.id,g=>['completed','attention'].includes(g.phase));
+  assert.equal(group.completedImages,4);
+  assert.deepEqual(calls.map(c=>c.ratio),['1:1','1:1','1:1','1:1']);
+  const outputs=group.sets.flatMap(set=>set.images.map(image=>image.task));
+  assert.equal(new Set(outputs.map(task=>task.imageUrl)).size,4);
+  for(const task of outputs){
+    assert.equal(task.formatId,'main');
+    const response=await fetch(app.base+task.imageUrl);
+    assert.equal(response.status,200);
+    const {width,height}=await sharp(Buffer.from(await response.arrayBuffer())).metadata();
+    assert.deepEqual([width,height],[1024,1024]);
+  }
+  const chargedIds=app.store.state.charges.filter(charge=>charge.amount>0).flatMap(charge=>charge.task_ids);
+  assert.deepEqual(chargedIds.sort(),outputs.map(task=>task.taskId).sort());
+});
+
+test('Amazon 裂变接受页面上的各输出规格，非法主图数量在创建批次前被拒绝',async t=>{
+  const app=await fixture(t);
+  const source={...app.source,platform:'amazon',image_workflow:'platform',custom_layout:null};
+  for(const image_count of [undefined,0,11,1.5,'2']){
+    const response=await app.call('/api/multisets',{request_id:'invalid_main_count',count:2,variation:'both',source:{...source,design_scope:'main_count',image_count}});
+    assert.equal(response.status,400);
+    assert.match(response.data.error,/1 至 10 的整数/);
+  }
+  const mixed=await app.call('/api/multisets',{request_id:'mixed_main_count',count:2,variation:'both',source:{...source,design_scope:'main_count',image_count:2,custom_layout:app.source.custom_layout}});
+  assert.equal(mixed.status,400);
+  assert.deepEqual((await app.call('/api/multisets')).data,[]);
+
+  for(const [design_scope,overrides,expected] of [
+    ['main_count',{image_count:1},1],['main_count',{image_count:10},10],
+    ['main_and_6',{},7],['main_6_old_aplus',{},12],['main_6_premium_aplus',{},12],
+    ['old_aplus_only',{},5],['premium_aplus_only',{},5],['thd_only',{},7],
+    ['main_and_6',{custom_layout:{main:1,sub:1,aplus:0,aplus_type:'premium'}},2]
+  ]){
+    const group=await app.create({request_id:'range_'+design_scope+'_'+expected,count:2,source:{...source,design_scope,...overrides}});
+    assert.equal(group.totalImages,2*expected);
+    if(design_scope==='main_count')assert.ok(group.slots.every(slot=>slot.ratio==='1:1'&&!slot.title.includes('A+')));
+  }
+  assert.equal(app.captured.length,0);
+  assert.equal(app.store.state.charges.length,0);
 });
 
 test('directions can be edited before planning and cannot change an accepted set while it runs',async t=>{

@@ -8,6 +8,7 @@ import {slotPlan,splitPlan} from './planner.mjs';
 import {stylesForPlatform,normalizeDirection,CREATIVE_DIRECTION_VERSION,readCreativeCopy} from './creative-direction.mjs';
 import {isTemu,validateTemu,TEMU_MAX_SETS,requireCurrentTemuHeroPlan} from './temu.mjs';
 import {resolveImageModel} from './image-models.mjs';
+import {isAmazonDesignScope} from './image-scope.mjs';
 import {reviewCopy,copyRepairTargets,rewriteCopy,applyCopyRepairs} from './copy-review.mjs';
 
 export const MAX_SETS=10;
@@ -27,7 +28,7 @@ function sourceSnapshot(value,mediaDirectory){
   if(!['master','fast'].includes(source.generation_mode))throw fail(400,'多套裂变使用大师或快速模式，逐张生成完整图片');
   if(!['original','scene_advertising'].includes(source.visual_style))source.visual_style='scene_advertising';
   if(isTemu(source))validateTemu(source);
-  else if(!['main_only','main_and_6','main_6_old_aplus','main_6_premium_aplus','old_aplus_only','premium_aplus_only','thd_only','custom'].includes(source.design_scope))throw fail(400,'请选择有效的每套输出范围');
+  else if(!isAmazonDesignScope(source.design_scope))throw fail(400,'请选择有效的每套输出范围');
   if(source.custom_layout){
     const c=source.custom_layout;
     if(c&&c.aplus_type===undefined)c.aplus_type='premium';

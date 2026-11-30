@@ -33,7 +33,11 @@
     const titles=copiedSlots|| (standaloneTemu?Array(Number($('imageCount').value)).fill('商品图'):typeof getCurrentSlotTitles==='function'?getCurrentSlotTitles().filter(Boolean):[]);
     $('msEstimate').textContent=titles.length?`每套 ${titles.length} 张 × ${count()} 套 = ${titles.length*count()} 张`:'请先在工作台选择每套的输出范围';
     const mode=copiedSource?.generation_mode||$('generationMode')?.value;
-    $('msSettings').textContent=`沿用${copiedSource?'原批次':'工作台'}设置：${mode==='master'?'大师模式':mode==='fast'?'快速模式':'请切换为大师或快速模式'} · ${copiedModel||$('modelChoice')?.selectedOptions[0]?.textContent||'请选择图片模型'}。白底主图遵循平台规则，人群与风格差异主要呈现在副图和 A+。`;
+    const scope=copiedSource?.design_scope||$('designScope')?.value;
+    const imageGuide=scope==='main_count'
+      ?`每套生成 1 张白底主图${titles.length>1?`、${titles.length-1} 张卖点图`:''}。`
+      :'白底主图遵循平台规则，人群与风格差异主要呈现在副图和 A+。';
+    $('msSettings').textContent=`沿用${copiedSource?'原批次':'工作台'}设置：${mode==='master'?'大师模式':mode==='fast'?'快速模式':'请切换为大师或快速模式'} · ${copiedModel||$('modelChoice')?.selectedOptions[0]?.textContent||'请选择图片模型'}。${imageGuide}`;
     if(temu)$('msSettings').textContent=`沿用${copiedSource?'原批次':'工作台'}设置：${mode==='master'?'大师模式':'快速模式'} · ${copiedModel||temu.model()} · ${copiedSource?.image_ratio||temu.source().image_ratio}。轮播首图采用突出商品的非白底场景，按所选图文范围独立构思每套，详情页可复用同图同序。`;
     const first=copiedSource?.categorized_images[0]||(standaloneTemu?temu.source().categorized_images[0]:typeof globalMaterials!=='undefined'?globalMaterials[0]:null);
     $('msSource').innerHTML=`${first?.url?.startsWith('/media/')?`<img src="${escape(first.url)}" alt="产品参考图">`:''}<div><strong>${escape(copiedSource?.product_name||(standaloneTemu?temu.source().product_name:$('prodName')?.value)||'尚未填写产品名称')}</strong><div class="ms-muted">${copiedSource?'沿用所选批次的原始产品资料与图片':'使用工作台中上传的产品图片和资料'}</div></div>`;
@@ -48,11 +52,14 @@
     const material=await ensureMaterialUrls(globalMaterials);
     if(material.lost.length)throw new Error('参考图已失效，请重新上传：'+material.lost.join('、'));
     const market=JSON.parse($('targetMarket').value),custom=window.__customLayout;
+    const categorizedImages=globalMaterials.map(({filename,category,url})=>({
+      filename:filename||url.split('/').pop(),category,url
+    }));
     const source={product_name:$('prodName').value,product_desc:$('prodDesc').value,generation_mode:mode,visual_style:window.getLocalVisualStyle?.(mode)||'scene_advertising',design_scope:getEffectiveScope(),
       custom_layout:scope==='custom'?{main:custom.main|0,sub:custom.sub|0,aplus:custom.aplus|0,aplus_type:custom.aplusType||'premium'}:null,
       target_market:market.market,target_lang:market.lang,model_ethnicity:getModelEthnicity(market.market),strict_requirements:$('strictReq').value,text_depth:isTextDepthOn(),info_density:$('infoDensity')?.value||'high',scene_intensity:$('sceneIntensity')?.value||'original',
       category:window.__categoryState?.category||'general',category_confirmed:!!window.__categoryState?.confirmed,image_allocation:window.__categoryState?.allocation||null,
-      structure_notes:window.__categoryState?.structure_notes||null,slot_directives:buildSlotDirectives(),reference_ids:window.__designReferenceIds||[],categorized_images:globalMaterials.map(m=>({filename:m.filename,category:m.category,url:m.url}))};
+      structure_notes:window.__categoryState?.structure_notes||null,slot_directives:buildSlotDirectives(),reference_ids:window.__designReferenceIds||[],categorized_images:categorizedImages};
     const destination=window.DesignWorkbench||temu;
     return destination?.decorateSource?destination.decorateSource(source):source;
   }
