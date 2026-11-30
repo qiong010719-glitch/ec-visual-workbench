@@ -3,6 +3,7 @@ import path from 'node:path';
 import https from 'node:https';
 import dns from 'node:dns/promises';
 import net from 'node:net';
+import {HttpsProxyAgent} from 'https-proxy-agent';
 import {resolveImageModel} from './image-models.mjs';
 import {temuFormats} from './temu.mjs';
 
@@ -27,14 +28,12 @@ function publicAddress(address) {
 const networkError = (message, code = 'ETIMEDOUT') => Object.assign(new Error(message), {code});
 const retryable = error => ['ECONNRESET','ECONNREFUSED','ETIMEDOUT','EPIPE','EAI_AGAIN','ENETUNREACH','EHOSTUNREACH'].includes(error.code) || error.status === 408 || error.status === 429 || error.status >= 500;
 
-function imageProxyAgent(proxyUrl) {
+function parseImageProxy(proxyUrl) {
   if (!proxyUrl) return undefined;
   let proxy;
   try {proxy = new URL(proxyUrl);} catch {throw new Error('IMAGE_DOWNLOAD_PROXY 不是有效的代理地址');}
   if (!['http:','https:'].includes(proxy.protocol) || proxy.pathname !== '/' || proxy.search || proxy.hash) throw new Error('图片下载代理必须是 HTTP 或 HTTPS 代理地址');
-  const [major, minor] = process.versions.node.split('.').map(Number);
-  if (major < 24 || major === 24 && minor < 5) throw new Error('图片代理下载需要 Node.js 24.5 或更新版本');
-  return new https.Agent({keepAlive:false,proxyEnv:{HTTPS_PROXY:proxy.href}});
+  return proxy;
 }
 
 async function downloadOnce(address, {agent, deadline, idleTimeoutMs}, redirects = 0) {
@@ -83,24 +82,29 @@ async function downloadOnce(address, {agent, deadline, idleTimeoutMs}, redirects
 }
 
 export async function downloadImage(address, {proxyUrl='',attempts=1,timeoutMs=90000,idleTimeoutMs=60000,retryDelayMs=1000,onAttempt} = {}) {
-  const agent=imageProxyAgent(proxyUrl);
-  try {
-    for(let attempt=1;attempt<=attempts;attempt++) {
-      await onAttempt?.(attempt);
-      try {return await downloadOnce(address,{agent,deadline:Date.now()+timeoutMs,idleTimeoutMs});}
-      catch(error) {
-        if(attempt===attempts || !retryable(error))throw error;
-        await new Promise(resolve=>setTimeout(resolve,retryDelayMs*attempt));
-      }
+  const proxy=parseImageProxy(proxyUrl);
+  for(let attempt=1;attempt<=attempts;attempt++) {
+    await onAttempt?.(attempt);
+    const connection=proxy && new AbortController();
+    const agent=proxy && new HttpsProxyAgent(proxy,{signal:connection.signal});
+    try {
+      return await downloadOnce(address,{agent,deadline:Date.now()+timeoutMs,idleTimeoutMs});
+    } catch(error) {
+      if(attempt===attempts || !retryable(error))throw error;
+    } finally {
+      // 代理尚未响应 CONNECT 时，隧道套接字还没有交给请求，需单独在超时后关闭。
+      connection?.abort();
+      agent?.destroy();
     }
-    throw new Error('图片下载尝试次数无效');
-  } finally {agent?.destroy();}
+    await new Promise(resolve=>setTimeout(resolve,retryDelayMs*attempt));
+  }
+  throw new Error('图片下载尝试次数无效');
 }
 
 export function createImageDownloader(configuration) {
   const proxyUrl=configuration.IMAGE_DOWNLOAD_PROXY || '';
   // Validate configuration before submitting any paid generation request.
-  imageProxyAgent(proxyUrl)?.destroy();
+  parseImageProxy(proxyUrl);
   return (address,options={})=>downloadImage(address,{proxyUrl,attempts:3,...options});
 }
 

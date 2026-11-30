@@ -68,8 +68,27 @@ test('configured proxy receives a CONNECT to the validated public IP',async t=>{
     const request=new EventEmitter();request.setTimeout=()=>request;request.destroy=()=>request;
     queueMicrotask(()=>request.emit('error',Object.assign(new Error('direct route unavailable'),{code:'ECONNREFUSED'})));return request;
   });
-  await assert.rejects(downloadImage(address,{proxyUrl:'http://127.0.0.1:'+proxy.address().port,attempts:1,timeoutMs:1000}));
+  await assert.rejects(downloadImage(address,{proxyUrl:'http://127.0.0.1:'+proxy.address().port,attempts:1,timeoutMs:1000}),{status:502});
   assert.deepEqual(connections,['203.0.113.11:443']);
+});
+
+test('代理未响应 CONNECT 时，下载超时会回收未建立的隧道',{timeout:4000},async t=>{
+  t.mock.method(dns,'lookup',async()=>[{address:'203.0.113.11',family:4}]);
+  const proxy=http.createServer(), sockets=new Set();
+  const accepted=Promise.withResolvers(), closed=Promise.withResolvers();
+  proxy.on('connect',(_req,socket)=>{
+    sockets.add(socket);
+    socket.on('end',()=>socket.end());
+    socket.on('close',()=>{sockets.delete(socket);closed.resolve();});
+    accepted.resolve();
+  });
+  await new Promise(resolve=>proxy.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{
+    for(const socket of sockets)socket.destroy();
+    return new Promise(resolve=>proxy.close(resolve));
+  });
+  const result=assert.rejects(downloadImage(address,{proxyUrl:'http://127.0.0.1:'+proxy.address().port,timeoutMs:500}),{code:'ETIMEDOUT'});
+  await Promise.all([accepted.promise,result,closed.promise]);
 });
 
 test('provider preserves result URL before downloading and never repeats generation after a download failure',async t=>{
