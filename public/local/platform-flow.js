@@ -16,7 +16,7 @@
   bar.innerHTML=modes+'<span class="platform-flow-status">平台与店铺来自连接设置</span>';
   main.prepend(bar);
   const notice=document.createElement('div');notice.className='platform-capability-note';notice.hidden=true;bar.after(notice);
-  const report=(message,error=false)=>{notice.hidden=!message;notice.textContent=message;notice.setAttribute('role',error?'alert':'status');};
+  const report=(message,error=false)=>{if(error){WorkspaceNotice.show(message,true);return;}notice.hidden=!message;notice.textContent=message;notice.setAttribute('role','status');};
   const selector=$('platform'),storeSelector=$('platformStore');
   function choices(){
     const supported=[...new Set(snapshot.stores.map(s=>s.platform))];

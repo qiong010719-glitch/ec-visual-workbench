@@ -5,9 +5,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 
-const root=path.resolve('public'),out=path.resolve('tests/results/sourcing-edgecases');fs.mkdirSync(out,{recursive:true});
+const root=path.resolve(fileURLToPath(new URL('../public/',import.meta.url)));
 const server=http.createServer((request,response)=>{
   const pathname=new URL(request.url,'http://localhost').pathname,file=path.resolve(root,pathname==='/sourcing'?'sourcing.html':'.'+pathname);
   if(!file.startsWith(root+path.sep)||!fs.existsSync(file)){response.writeHead(404);response.end();return;}
@@ -50,7 +51,7 @@ async function open(env){
 const checkbox=(page,store)=>page.locator(`[data-store="${store.key}"]`);
 async function choose(page,stores=[shopA]){await page.locator('[data-goods]').check();for(const store of stores)await checkbox(page,store).check();}
 const reports=[];
-async function check(name,fn){const env=environment();let page;try{page=await open(env);await fn(page,env);assert.deepEqual(env.errors,[]);reports.push({name,passed:true});console.log('PASS '+name);}catch(error){reports.push({name,passed:false,error:error.message,requests:env.requests.map(r=>({path:r.path,method:r.method}))});console.log('FAIL '+name+': '+error.message);if(page)await page.screenshot({path:path.join(out,name+'.png'),fullPage:true}).catch(()=>{});}finally{await page?.close();}}
+async function check(name,fn){const env=environment();let page;try{page=await open(env);await fn(page,env);assert.deepEqual(env.errors,[]);reports.push({name,passed:true});console.log('PASS '+name);}catch(error){reports.push({name,passed:false,error:error.message,requests:env.requests.map(r=>({path:r.path,method:r.method}))});console.log('FAIL '+name+': '+error.message);}finally{await page?.close();}}
 try{
   await check('legacy-match-mode',async(page,env)=>{
     delete env.searches[0].filters.matchMode;await page.reload();await page.locator('[data-goods]').waitFor();
@@ -155,6 +156,6 @@ try{
     await page.click('#refresh');await page.getByText('部分店铺未完成',{exact:true}).waitFor();assert.match(await page.locator('[data-store-result="temu:shop-a"]').textContent(),/草稿准备完成.*尚未实际发布/);assert.match(await page.locator('[data-store-result="tiktok:shop-b"]').textContent(),/材质缺少映射/);
     env.batches[0].rows[0].storeResults[0].status='verifying-reuse';await page.click('#refresh');await page.getByText('核对该店已有草稿',{exact:true}).waitFor();
   });
-}finally{await browser.close();await new Promise(resolve=>server.close(resolve));fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(reports,null,2));}
+}finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 console.log(JSON.stringify({checks:reports.length,passed:reports.filter(r=>r.passed).length,failed:reports.filter(r=>!r.passed).map(r=>r.name)}));
 if(reports.some(r=>!r.passed))process.exitCode=1;

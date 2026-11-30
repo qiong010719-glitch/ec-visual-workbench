@@ -16,21 +16,7 @@
 
 /* ── 通知横幅 ── */
 window.aquaNotify = function (title, body, icon) {
-    const stack = document.getElementById('aquaNotifyStack'); if (!stack) return;
-    while (stack.children.length >= 4) stack.firstChild.remove();
-    const n = document.createElement('div');
-    n.className = 'aqua-notif';
-    const ic = document.createElement('div'); ic.className = 'an-icon'; ic.textContent = icon || '✅';
-    const tx = document.createElement('div');
-    const t = document.createElement('div'); t.className = 'an-title'; t.textContent = title;
-    const b = document.createElement('div'); b.className = 'an-body'; b.textContent = body || '';
-    tx.appendChild(t); if (body) tx.appendChild(b);
-    n.appendChild(ic); n.appendChild(tx);
-    stack.appendChild(n);
-    requestAnimationFrame(() => n.classList.add('show'));
-    const kill = () => { n.classList.add('hide'); setTimeout(() => n.remove(), 500); };
-    n.onclick = kill;
-    setTimeout(kill, 6000);
+    WorkspaceNotice.show([title,body].filter(Boolean).join('\n'),icon==='!' || icon==='⚠️');
 };
 
 /* ── Quick Look 图片预览 ── */

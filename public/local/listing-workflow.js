@@ -16,7 +16,8 @@
   const params=new URLSearchParams(location.search),sourceParam=params.get('freeJobId'),destinationKey=params.get('collectionStore');
   let destinationSource=null;
   try{pending=JSON.parse(sessionStorage.getItem('listing-workflow-pending'));}catch{}
-  const show=(text,error=false)=>{$('workflowNotice').hidden=false;$('workflowNotice').className=error?'error':'';$('workflowNotice').textContent=text;};
+  const show=(text,error=false)=>WorkspaceNotice.show(text,error,$('workflowNotice'));
+  const pollError=WorkspaceNotice.pollingErrors(show);
   const template=()=>templates.find(item=>item.id===$('activeTemplate').value);
   const source=()=>sourceJobs.find(item=>item.id===$('sourceBatch').value);
   const erpKeyOf=job=>job?.binding?.erpConnection?.key||job?.binding?.erpKey||job?.erpKey||'';
@@ -457,6 +458,6 @@
     controls();({token}=await api('session'));settings=await api('settings');
     $('templateErp').innerHTML=settings.erpConnections.filter(item=>(item.provider||'dianxiaomi')==='dianxiaomi').map(item=>`<option value="${esc(item.key)}">${esc(item.name)}</option>`).join('')||'<option value="">请先在连接设置添加账号</option>';
     await refreshAll();if(!templates.length)loadEditor(null);renderMode();
-    setInterval(async()=>{if(polling||acting||document.hidden)return;polling=true;try{await refreshJobs();}catch(error){show(error.message,true);}finally{polling=false;controls();}},4000);
+    setInterval(async()=>{if(polling||acting||document.hidden)return;polling=true;try{await refreshJobs();pollError();}catch(error){pollError(error.message);}finally{polling=false;controls();}},4000);
   })().catch(error=>{show(error.message,true);controls();});
 })();

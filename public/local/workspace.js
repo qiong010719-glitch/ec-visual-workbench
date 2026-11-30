@@ -43,7 +43,7 @@
     if (!response.ok) { const error = new Error(result.error || result.message || `读取工作台失败（${response.status}）`); error.status = response.status; throw error; }
     return result;
   }
-  function notice(message, error = false) { $('workspaceNotice').textContent = message; $('workspaceNotice').classList.toggle('is-error', error); $('workspaceNotice').hidden = !message; }
+  function notice(message, error = false) { WorkspaceNotice.show(message,error,$('workspaceNotice')); }
   function announceSnapshot(state) { document.dispatchEvent(new CustomEvent('workspace:changed', {detail:{workspace:state}})); }
   function applySnapshot(state) {
     if (!state || !Array.isArray(state.products) || !Array.isArray(state.tasks)) return;
@@ -164,6 +164,24 @@
       return `<article class="ws-version-card"><div class="ws-panel-heading"><h3>${platformName(platform)}</h3><span class="ws-badge ${statusClass(version?.status)}">${version ? escape(status(version.status)) : '尚未制作'}</span></div>${versions.length > 1 ? `<label class="ws-version-select">成品版本<select data-action="version-select" data-platform="${platform}">${versions.map((item,index) => `<option value="${escape(item.id || index)}" ${item === version ? 'selected' : ''}>${escape(date(item.createdAt || item.updatedAt))} · ${item.images?.length || 0} 张图片</option>`).join('')}</select></label>` : ''}${images.length ? `<div class="ws-version-thumbs">${images.slice(0,5).map(item => image(item)).join('')}</div><p>${images.length} 张图片${versions.length > 1 ? ` · 共 ${versions.length} 个版本` : ''}</p><div class="ws-card-actions"><button type="button" class="ws-button ws-compact" data-action="preview-version" data-platform="${platform}">查看图片</button><button type="button" class="ws-button ws-primary ws-compact" data-action="list-version" data-platform="${platform}" ${canList ? '' : 'disabled'}>${platform === 'amazon' ? '核对并导出' : '使用成品去上架'}</button></div>${hint ? `<p class="ws-unavailable">${hint}</p>` : `<p class="ws-unavailable">目标：${escape(store.name || store.expectedStore)}${store.expectedSite ? ' · ' + escape(store.expectedSite) : ''}</p>`}` : `<p>${version ? '当前版本还没有已完成的图片，可在任务记录中查看制作进度。' : '开始单品设计后，对应平台的成品会保存在这里。'}</p><div class="ws-version-count">${version ? '状态与原任务同步更新' : '商品原图与资料可直接共用'}</div><button type="button" class="ws-button ws-compact" data-action="design-platform" data-platform="${platform}">前往${platform === 'amazon' ? ' Amazon' : ' Temu'} 单品设计</button>`}</article>`;
     }).join('');
   }
+  function taskStatusCell(task) {
+    const progress = task.designProgress;
+    let label = status(task.status), detail = '';
+    if (progress) {
+      if (progress.planStatus === 'pending') label = '等待构思';
+      else if (progress.planStatus === 'running') label = '正在构思';
+      else if (progress.planStatus === 'failed') label = '构思失败';
+      else if (progress.planStatus === 'completed' && progress.total === undefined) label = '方案已就绪';
+      else if (task.status === 'generating') label = `生图中 ${progress.completed}/${progress.total}`;
+      else if (task.status === 'completed') label = `已完成 ${progress.completed}/${progress.total}`;
+      else if (task.status === 'failed') label = progress.failedImages.length ? '生图失败' : '生图提交失败';
+      if (progress.failedImages?.length) {
+        detail = `第 ${progress.failedImages.join('、')} 张失败`;
+        if (task.status === 'failed') detail += `，已完成 ${progress.completed}/${progress.total}`;
+      }
+    }
+    return `<span class="ws-badge ${statusClass(task.status)}">${escape(label)}</span>${detail ? '<small>' + escape(detail) + '</small>' : ''}`;
+  }
   function renderTasks() {
     const term = $('taskSearch').value.trim().toLowerCase(), group = $('taskStatusFilter').value, platform = $('taskPlatformFilter').value;
     const records = workspace.tasks.filter(task => {
@@ -173,7 +191,7 @@
     $('taskCount').textContent = records.length === workspace.tasks.length ? `${records.length} 条记录` : `${records.length} / ${workspace.tasks.length} 条记录`;
     $('taskRows').innerHTML = records.map(task => {
       const product = workspace.products.find(product => product.id === task.productId), link = safeLink(task.url);
-      return `<tr><td><strong>${escape(task.title || '工作台任务')}</strong><small>${escape(task.type || '工作台任务')}${product ? ' · ' + escape(product.name) : ''}</small></td><td>${platformName(task.platform)}</td><td><span class="ws-badge ${statusClass(task.status)}">${escape(status(task.status))}</span></td><td class="ws-task-time">${escape(date(task.createdAt))}</td><td>${link ? `<a class="ws-text-link" href="${escape(link)}">查看任务 →</a>` : '<span class="ws-muted">暂无详情入口</span>'}</td></tr>`;
+      return `<tr><td><strong>${escape(task.title || '工作台任务')}</strong><small>${escape(task.type || '工作台任务')}${product ? ' · ' + escape(product.name) : ''}</small></td><td>${platformName(task.platform)}</td><td>${taskStatusCell(task)}</td><td class="ws-task-time">${escape(date(task.createdAt))}</td><td>${link ? `<a class="ws-text-link" href="${escape(link)}">查看任务 →</a>` : '<span class="ws-muted">暂无详情入口</span>'}</td></tr>`;
     }).join('');
     $('taskEmpty').hidden = records.length > 0;
     $('taskEmpty').innerHTML = workspace.tasks.length ? '<h3>没有符合条件的任务</h3><p>调整搜索或筛选条件，查看其他记录。</p>' : '<h3>还没有任务记录</h3><p>开始制作、选品或上架后，进度和结果会集中显示在这里。</p><a class="ws-button" href="/content">前往内容制作</a>';

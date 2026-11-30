@@ -22,7 +22,7 @@ await context.addInitScript(source=>{
   if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({generationMode:'fast',designScope:'main_and_6',prodName:'蓝色帆布装饰画',prodDesc:'单幅无框帆布画。',materialMeta:[{id:'subject',filename:'产品主体图.png',category:'产品主体图',url:source}],modelChoice:'gpt-image-2',imageSlots:Array(14).fill(null),activeKieTasks:[]}));
 },source);
 const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
-const output=path.resolve('tests/results/single-listing');fs.mkdirSync(output,{recursive:true});
+const output=path.join(f.dir,'screenshots');fs.mkdirSync(output);
 const entry=()=>page.locator('#view-adventure-log [data-single-listing]');
 async function open(){await entry().click();await page.locator('#singleListingForm').waitFor();}
 async function choose(erp=firstErp,store='merchant-ca',mother='canvas-b'){
@@ -97,7 +97,6 @@ try{
   await page.click('#singleListingRefresh');await page.waitForFunction(()=>document.querySelector('#singleListingBinding').textContent.includes('尚未绑定可上架的 ERP'));
   assert.equal(await page.locator('#singleListingSubmit').isDisabled(),true);assert.ok(await page.getByRole('link',{name:'管理 ERP、店铺与母稿'}).isVisible());
   assert.deepEqual(errors,[]);
-  fs.writeFileSync(path.join(output,'report.json'),JSON.stringify({passed:true,realErpWrites:0,paidImageCalls:0,fixtureWrites:f.writes,fixturePublications:publications,errors},null,2));
   console.log('Single-design direct listing passed: generated images, linked selectors, draft/publish, history recovery, duplicate protection, changed bindings, network failure, saved drafts and mobile. Fixtures only.');
 }catch(error){await page.screenshot({path:path.join(output,'failure.png')});throw error;}
 finally{await browser.close();await f.close();}

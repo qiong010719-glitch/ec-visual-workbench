@@ -191,7 +191,7 @@ export function createWorkspace({store,preferences,products,multisets,erp,sourci
         const image=store.state.tasks['hyrule_tasks/'+ref.taskId];
         return image?.status==='completed'&&image.imageUrl?imagesFor([{url:image.imageUrl,originalImageUrl:image.originalImageUrl,slot:ref.slot,kind:'generated'}],{strict:false}):[];
       });
-      add({id,name:payload.product_name,description:payload.product_desc||'',images:imagesFor(payload.categorized_images||[],{strict:false}),source,sources:[source],versions:[{id:'single:'+taskId,platform:target,status:singleStatus(task),source,images:outputs}],url:contentUrl(id,target),createdAt:task.createdAt,updatedAt:task.updatedAt||task.createdAt},payload.workspace_product_id||payload.workspaceProductId);
+      add({id,name:payload.product_name,description:payload.product_desc||'',images:imagesFor(payload.categorized_images||[],{strict:false}),source,sources:[source],versions:[{id:'single:'+taskId,platform:target,status:singleTaskSummary(task).status,source,images:outputs}],url:contentUrl(id,target),createdAt:task.createdAt,updatedAt:task.updatedAt||task.createdAt},payload.workspace_product_id||payload.workspaceProductId);
     }
     // Only selected collection rows enter the library; viewing never requests a
     // paid product detail or changes the independent sourcing implementation.
@@ -212,12 +212,22 @@ export function createWorkspace({store,preferences,products,multisets,erp,sourci
     }
     return [...result.values()].sort((a,b)=>String(b.updatedAt||b.createdAt||'').localeCompare(String(a.updatedAt||a.createdAt||'')));
   }
-  function singleStatus(task){
-    if(task.status==='failed')return 'failed';
-    const flow=task.singleDesign;if(!flow)return task.status;
-    const children=(flow.tasks||[]).map(t=>store.state.tasks['hyrule_tasks/'+t.taskId]?.status||'not_started');
-    if(flow.phase==='generating'&&children.length&&children.every(s=>['completed','failed'].includes(s)))return children.every(s=>s==='completed')?'completed':'failed';
-    return flow.phase||task.status;
+  function singleTaskSummary(task){
+    const flow=task.singleDesign;
+    if(!flow)return {status:task.status,designProgress:{planStatus:task.status}};
+    const children=flow.tasks||[],failedImages=[];
+    let completed=0;
+    for(const [index,child] of children.entries()){
+      const status=store.state.tasks['hyrule_tasks/'+child.taskId]?.status;
+      if(status==='completed')completed++;
+      if(status==='failed')failedImages.push(index+1);
+    }
+    let status=flow.phase||task.status;
+    if(task.status==='failed')status='failed';
+    else if(status==='generating'&&children.length&&completed+failedImages.length===children.length){
+      status=failedImages.length?'failed':'completed';
+    }
+    return {status,designProgress:{planStatus:task.status,total:children.length,completed,failedImages}};
   }
   function taskViews(){
     const result=[],groupOwners=new Map(catalog().flatMap(p=>(p.sources||[p.source]).filter(s=>s?.groupId).map(s=>[s.groupId,p.id])));
@@ -233,7 +243,7 @@ export function createWorkspace({store,preferences,products,multisets,erp,sourci
     for(const [key,task] of Object.entries(store.state.tasks||{})){
       if(!key.startsWith('agent_tasks/')||task.payload?.group_id)continue;
       const taskId=task.payload?.agent_task_id||key.slice('agent_tasks/'.length),target=platform(task.payload?.platform||task.platform);
-      result.push({id:'design:'+taskId,title:task.payload?.product_name||'单品设计',type:'单品设计',platform:target,status:singleStatus(task),url:contentUrl(task.payload?.workspace_product_id||task.payload?.workspaceProductId||'single-design:'+taskId,target),createdAt:task.createdAt});
+      result.push({id:'design:'+taskId,title:task.payload?.product_name||'单品设计',type:'单品设计',platform:target,...singleTaskSummary(task),url:contentUrl(task.payload?.workspace_product_id||task.payload?.workspaceProductId||'single-design:'+taskId,target),createdAt:task.createdAt});
     }
     // Only public summaries are copied: browser/account bindings never enter this index.
     for(const batch of erp?.list?.()||[])result.push({id:'erp:'+batch.id,title:batch.label||'店铺上架',type:'店铺上架',platform:platform(batch.store?.platform),status:batch.status,url:'/temu/listings?batch='+encodeURIComponent(batch.id),createdAt:batch.createdAt});

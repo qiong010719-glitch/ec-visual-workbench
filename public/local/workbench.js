@@ -2,10 +2,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const escape = value => String(value ?? '').replace(/[&<>"']/g,c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const notify = (text, error = false) => {
-    if (window.aquaNotify) aquaNotify(error ? '操作未完成' : '本地工作台',text,error ? '⚠️' : '✓');
-    else _showSimpleToast(text,error ? '#ff6b6b' : '#00ffc5');
-  };
+  const notify = (text, error = false) => WorkspaceNotice.show(text,error);
   const api = async (url, data) => {
     const response = await fetch(url,data === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
     const value = await response.json();

@@ -169,6 +169,7 @@ async function sourceTargetSync(){
   }finally{
     await browser.close();
     await new Promise(resolve=>app.server.close(resolve));
+    fs.rmSync(directory,{recursive:true,force:true});
   }
 }
 if(process.argv.includes('--source-sync-only')){
@@ -250,7 +251,7 @@ try{
   assert.ok(queries.includes('sites')&&queries.includes('search'));assert.deepEqual(errors,[]);
   checks.push('选品页面初始及动态连接、结果、扣点说明、空结果无供应商品牌文案');
   console.log(JSON.stringify({passed:true,checks,imageCalls,paidCalls:0,erpWrites:0,errors}));
-}finally{await browser.close();await new Promise(resolve=>app.server.close(resolve));}
+}finally{await browser.close();await new Promise(resolve=>app.server.close(resolve));fs.rmSync(dir,{recursive:true,force:true});}
 
 // Execute the original end-to-end fixture test unchanged, with network blocked
 // by the Chromium wrapper above. It exercises draft/publish and recovery mocks.

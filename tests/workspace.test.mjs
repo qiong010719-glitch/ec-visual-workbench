@@ -71,6 +71,32 @@ test('legacy products and task statuses are referenced without copying or replay
   assert.equal(workspace.view().stores.find(s=>s.platform==='temu').executionSupported,true);
 });
 
+test('任务记录区分仅构思、构思排队、逐图进度与失败位置',t=>{
+  const f=fixture(t),workspace=createWorkspace(f),tasks=f.store.state.tasks;
+  const payload={product_name:'隔离测试',platform:'amazon'};
+  const plan=tasks['agent_tasks/design']={status:'pending',payload,singleDesign:{phase:'planning',tasks:[{taskId:'main',slot:0},{taskId:'aplus',slot:7}]}};
+  const current=()=>workspace.view().tasks.find(row=>row.id==='design:design');
+  assert.deepEqual(current().designProgress,{planStatus:'pending',total:2,completed:0,failedImages:[]});
+  plan.status='running';
+  assert.equal(current().designProgress.planStatus,'running');
+  plan.status='failed';
+  assert.equal(current().status,'failed');
+  assert.equal(current().designProgress.planStatus,'failed');
+  plan.status='completed';
+  plan.singleDesign.phase='generating';
+  tasks['hyrule_tasks/aplus']={status:'failed'};
+  assert.equal(current().status,'generating');
+  assert.deepEqual(current().designProgress.failedImages,[2]);
+  tasks['hyrule_tasks/main']={status:'completed'};
+  assert.equal(current().status,'failed');
+  assert.deepEqual(current().designProgress,{planStatus:'completed',total:2,completed:1,failedImages:[2]});
+  tasks['hyrule_tasks/aplus'].status='completed';
+  assert.equal(current().status,'completed');
+  assert.equal(current().designProgress.completed,2);
+  tasks['agent_tasks/review']={status:'completed',payload};
+  assert.deepEqual(workspace.view().tasks.find(row=>row.id==='design:review').designProgress,{planStatus:'completed'});
+});
+
 test('all pages share durable context, separate design forms, and append-only platform versions',t=>{
   const f=fixture(t),workspace=createWorkspace(f);
   const product=workspace.createProduct({requestId:'manual-product-001',name:'统一商品',description:'同一份商品事实',images:['/media/input.png']});

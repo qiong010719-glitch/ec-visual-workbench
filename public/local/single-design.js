@@ -5,14 +5,15 @@
   const $=id=>document.getElementById(id),key=workbench.pendingKey||'temu-single-design::'+location.host;
   let pending=null,submitting=false,timer,attachedId=null,planId=null,notice,retry;
   try{pending=JSON.parse(localStorage.getItem(key)||'null');}catch{}
+  const acceptedMessage='任务已提交，可以切换页面。构思完成后会自动生图，进度可在「任务记录」查看。';
   const normal=()=>['fast','master'].includes($('generationMode').value);
   const busy=()=>!__idbRestored||submitting||!!pending||!!activeAgentTask||activeKieTasks.length>0;
-  const message=text=>{if(notice)notice.textContent=text;};
+  const message=text=>{if(notice&&notice.textContent!==text)notice.textContent=text;};
   function sync(){
     if(!notice)return;
     const locked=busy();
     if(normal()||pending){
-      const button=$('mainBtn'),label=pending?'正在构思并生成…':submitting?'正在提交…':locked?'任务处理中…':'开始生成';
+      const button=$('mainBtn'),label=submitting?'正在提交…':pending?'正在跟踪任务进度…':locked?'任务处理中…':'开始生成';
       if(button.disabled!==locked)button.disabled=locked;
       if(button.textContent!==label)button.textContent=label;
       button.classList.toggle('ready-to-fuse',!locked);
@@ -55,13 +56,15 @@
     submitting=true;sync();message('正在检查商品资料与参考图…');
     try{
       const id='single_'+crypto.randomUUID();capture(id);
+      message('正在准备并上传参考图，请稍候…');
       const materials=await ensureMaterialUrls(globalMaterials);
       if(materials.lost.length)throw new Error('参考图已失效，请重新上传：'+materials.lost.join('、'));
+      message('正在保存商品资料并提交任务，请稍候…');
       await workbench.prepareSource?.();
       const payload=capture(id);
       // Persist before POST, including the exact ID for an uncertain response.
       localStorage.setItem(key,JSON.stringify({id,payload}));pending={id,payload};saveAppState();
-      await submit(payload);message('正在构思，完成后自动生成图片…');
+      await submit(payload);message(acceptedMessage);
     }catch(error){
       if(error.rejected)clear();
       message(pending?'提交结果尚未确认，正在查询同一任务，请勿重复开始。':error.message);
@@ -88,9 +91,9 @@
         activeKieTasks.forEach(t=>resumeKieListener(t.slot,t.taskId));saveAppState();
       }
       const complete=flow.images.filter(i=>i.status==='completed').length;
-      const text=flow.phase==='planning'?'正在构思，完成后自动生成图片…':flow.phase==='completed'?`本套 ${complete} 张图片已完成。`:flow.phase==='failed'?
+      const text=flow.phase==='planning'?(task.status==='pending'?'等待构思。':'正在构思。')+acceptedMessage:flow.phase==='completed'?`本套 ${complete} 张图片已完成。`:flow.phase==='failed'?
         (task.status==='failed'?'构思未完成，已停止生图。':'图片未全部完成，已有结果已保留。')+(flow.error||''):
-        `构思已完成，正在生成图片（${complete}/${flow.tasks.length}）…`;
+        `正在生图（${complete}/${flow.tasks.length}）。可以切换页面，在「任务记录」查看进度。`;
       message(text);if(attachedId===current.id)$('logContent').textContent=text;
       if(['completed','failed'].includes(flow.phase)){
         $('localPlanLabel').textContent=flow.phase==='completed'?'本套图片已完成':'本次生成已停止';
@@ -107,7 +110,15 @@
     const box=document.createElement('div');box.className='single-generation-status';
     notice=document.createElement('p');notice.id='singleGenerationStatus';notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');
     retry=document.createElement('button');retry.type='button';retry.hidden=true;retry.textContent='重新提交同一任务';
-    retry.onclick=async()=>{if(submitting||!pending)return;submitting=true;retry.disabled=true;try{await submit(pending.payload);}catch(e){if(e.rejected){message(e.message);clear();}}finally{submitting=false;retry.disabled=false;sync();poll();}};
+    retry.onclick=async()=>{
+      if(submitting||!pending)return;
+      submitting=true;retry.disabled=true;sync();message('正在核对并重新提交同一任务，请稍候…');
+      try{await submit(pending.payload);message(acceptedMessage);}
+      catch(error){
+        if(error.rejected){message(error.message);clear();}
+        else message('提交结果尚未确认，正在查询同一任务，请勿重复开始。');
+      }finally{submitting=false;retry.disabled=false;sync();poll();}
+    };
     box.append(notice,retry);$('mainBtn').after(box);$('mainBtn').onclick=start;
     message('点击“开始生成”自动构思并生图，将使用文本与图片服务额度。');
     $('agentBtn').lastChild.textContent='仅构思方案（可选）';

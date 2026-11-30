@@ -33,7 +33,7 @@
   Object.assign(labels,{publishing:'正在提交发布',submitted:'已提交 · 等待平台结果',listed:'店小秘在线 · 生命周期待同步',online:'平台显示在售',reviewing:'平台审核中','pending-launch':'平台待上架','publication-failed':'发布失败','publication-unknown':'发布结果待核对','titles-updated':'未执行条目标题已更新'});
   const request=async(route,data)=>{const r=await fetch(route,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Workbench-Token':token},body:JSON.stringify(data)});const v=await r.json();if(!r.ok)throw new Error(v.error||'请求失败');return v;};
   const api=(route,data)=>request('/api/temu/erp/'+route,data);
-  const notice=(text,error=false)=>{$('listingNotice').hidden=!text;$('listingNotice').textContent=text;$('listingNotice').classList.toggle('error',error);};
+  const notice=(text,error=false)=>WorkspaceNotice.show(text,error,$('listingNotice'));
   function collectRows(){
     for(const article of $('productRows').querySelectorAll('[data-row]')){
       const row=rows[Number(article.dataset.row)];if(!row)continue;

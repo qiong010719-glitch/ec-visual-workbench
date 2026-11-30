@@ -6,7 +6,8 @@
   const fields=['productName','productDesc','imageCount','generationMode','targetMarket','targetLang','visualStyle','infoDensity','sceneIntensity','requirements'];
   let state={materials:[],results:[]},status,token,pollTimer,polling=false,uploading=false,submitting=false,exporting=false;
   try {const saved=JSON.parse(localStorage.getItem(key));if(saved && typeof saved==='object')state={...state,...saved};} catch {}
-  const notice=(message,error=false)=>{ $('notice').hidden=false;$('notice').textContent=message;$('notice').classList.toggle('error',error); };
+  const notice=(message,error=false)=>WorkspaceNotice.show(message,error,$('notice'));
+  const pollError=WorkspaceNotice.pollingErrors(notice);
   const api=async(url,data)=>{
     const response=await fetch(url,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Workbench-Token':token},body:JSON.stringify(data)});
     const value=await response.json();
@@ -83,16 +84,17 @@
         }
       }
       const pending=state.results.filter(r=>['pending','running'].includes(r.status));
-      let changed=false;
+      let changed=false,readFailed=false;
       for(const result of await Promise.allSettled(pending.map(async r=>({id:r.taskId,task:await api('/api/tasks/hyrule_tasks/'+r.taskId)})))) {
-        if(result.status==='rejected'){notice('状态读取中断，正在重新连接；不会重复提交生图。',true);continue;}
+        if(result.status==='rejected'){readFailed=true;continue;}
         const {id,task}=result.value;
         const slot=state.results.find(r=>r.taskId===id);
         if(task && slot){const next={...slot,...task};if(JSON.stringify(next)!==JSON.stringify(slot)){Object.assign(slot,next);changed=true;}}
       }
+      pollError(readFailed?'状态读取中断，正在重新连接；不会重复提交生图。':'');
       persist();if(changed)renderResults();else controls();
       if(changed && complete())notice('本套图片已完成，可以下载或导出上架资料包。'+(state.results.some(r=>r.fitted)?' 服务返回的尺寸与目标不一致，已完整保留画面并补边到指定尺寸；请检查边缘。':''));
-    } catch(error){notice('状态连接中断：'+error.message+'。将继续查询，不重复提交任务。',true);}
+    } catch(error){pollError('状态连接中断：'+error.message+'。将继续查询，不重复提交任务。');}
     finally {polling=false;if(active())schedulePoll();}
   }
   $('productForm').addEventListener('input',()=>{persist();controls();});

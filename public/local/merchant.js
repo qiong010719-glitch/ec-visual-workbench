@@ -11,7 +11,7 @@
   const templateChecks=new Map();
   const templateSteps=new Map();
   const api=async(route,p)=>{const response=await fetch(route,p===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json','X-Workbench-Token':token},body:JSON.stringify(p)});const value=await response.json().catch(()=>{throw Object.assign(new Error('后台返回异常，请检查工作台服务是否可用。'),{status:response.status});});if(!response.ok)throw Object.assign(new Error(value.error||'请求失败'),{status:response.status});return value;};
-  function notice(message,error=false){$('notice').hidden=false;$('notice').className=error?'error':'';$('notice').textContent=message;}
+  function notice(message,error=false){WorkspaceNotice.show(message,error,$('notice'));}
   async function action(button,fn){
     if(working||chromeBusy||!settings)return;
     working=true;const wasDisabled=button?.disabled;
@@ -229,15 +229,15 @@
   $('resetBrowser').onclick=()=>chromeAction(async()=>{const key=chromeValue().key,next=await api('/api/settings');acceptChromeSettings(next);const saved=chromeBrowsers().find(browser=>browser.key===key);if(!saved)throw new Error('该窗口已在其他页面移除，请选择其他窗口或新增。');editBrowser(saved);chromeStatus('已从后台重新读取并恢复该窗口配置。');},{freeze:true});
   $('refreshChromeRevision').onclick=()=>chromeAction(async()=>{acceptChromeSettings(await api('/api/settings'));chromeInspection=null;$('refreshChromeRevision').hidden=true;chromeStatus('已读取最新后台配置；当前窗口输入已保留，请核对后再次保存。');},{freeze:true});
   $('browserList').onclick=e=>{const b=e.target.closest('button');if(!b)return;action(b,async()=>{
-    if(b.dataset.browserEdit){editBrowser(chromeBrowsers().find(v=>v.key===b.dataset.browserEdit));reveal('browserEditor');rememberConnections();$('notice').hidden=true;}
+    if(b.dataset.browserEdit){editBrowser(chromeBrowsers().find(v=>v.key===b.dataset.browserEdit));reveal('browserEditor');rememberConnections();notice('');}
     if(b.dataset.browserReuse){
       const saved=chromeBrowsers().find(v=>v.key===b.dataset.browserReuse);if(!saved)return;
       editBrowser(saved);$('chromeConnectionMode').value='existing';chromeInspection=null;updateChromeControls();
       chromeStatus('已选择复用当前 Chrome。点击“保存并应用”，关联账号的登录与采集将一起切换；随后按上方说明开启 Chrome 连接。');
-      reveal('browserEditor');rememberConnections();$('notice').hidden=true;
+      reveal('browserEditor');rememberConnections();notice('');
     }
     if(b.dataset.browserCheck){const result=await api('/api/temu/erp/connection',{browserKey:b.dataset.browserCheck});notice(result.connected?'Chrome 已连接；账号登录请在下方检查。':'尚未连接 Chrome，请检查该连接方式的授权或窗口状态。',!result.connected);}
-    if(b.dataset.browserRemove){if(!confirm('删除这个浏览器配置？关联的 ERP 账号需先改用其他浏览器。')){$('notice').hidden=true;return;}await saveSettings({browsers:settings.browsers.filter(v=>v.key!==b.dataset.browserRemove)});editBrowser();rememberConnections();}
+    if(b.dataset.browserRemove){if(!confirm('删除这个浏览器配置？关联的 ERP 账号需先改用其他浏览器。')){notice('');return;}await saveSettings({browsers:settings.browsers.filter(v=>v.key!==b.dataset.browserRemove)});editBrowser();rememberConnections();}
   });};
   function forgetBrowserChecks(erp){for(const other of settings.erpConnections)if(other.browserKey===erp.browserKey)connectionChecks.delete(other.key);}
   async function openErp(key){
@@ -280,10 +280,10 @@
     if(isNew)await openErp(value.key);else notice('账号修改已保存，请重新检查登录。');
   });};
   $('erpList').onclick=e=>{const b=e.target.closest('button');if(!b)return;action(b,async()=>{
-    if(b.dataset.erpEdit){editErp(settings.erpConnections.find(v=>v.key===b.dataset.erpEdit));$('notice').hidden=true;}
+    if(b.dataset.erpEdit){editErp(settings.erpConnections.find(v=>v.key===b.dataset.erpEdit));notice('');}
     if(b.dataset.erpOpen)await openErp(b.dataset.erpOpen);
     if(b.dataset.erpCheck)await checkErp(b.dataset.erpCheck);
-    if(b.dataset.erpRemove){if(!confirm('删除这个 ERP 连接？关联店铺需先调整到其他连接，历史任务保留。')){$('notice').hidden=true;return;}await saveSettings({erpConnections:settings.erpConnections.filter(v=>v.key!==b.dataset.erpRemove)});if($('erpForm').elements.key.value===b.dataset.erpRemove)editErp(undefined,{open:false});}
+    if(b.dataset.erpRemove){if(!confirm('删除这个 ERP 连接？关联店铺需先调整到其他连接，历史任务保留。')){notice('');return;}await saveSettings({erpConnections:settings.erpConnections.filter(v=>v.key!==b.dataset.erpRemove)});if($('erpForm').elements.key.value===b.dataset.erpRemove)editErp(undefined,{open:false});}
   });};
   for(const id of ['browserForm','erpForm'])$(id).addEventListener('input',rememberConnections);
   for(const id of ['browserEditor','erpEditor','erpAdvanced'])$(id).addEventListener('toggle',()=>{if(settings)rememberConnections();});
@@ -315,7 +315,7 @@
         field.focus();field.reportValidity();return;
       }
     }
-    storeStep='mothers';updateStoreEditor();$('notice').hidden=true;rememberEditor();
+    storeStep='mothers';updateStoreEditor();notice('');rememberEditor();
     $('storeMothers').scrollIntoView({block:'start',behavior:'instant'});
     $('templateInputs').querySelector('[data-field="draftId"]')?.focus({preventScroll:true});
   }
@@ -395,7 +395,7 @@
     const accounts=settings.erpConnections.filter(e=>erpProvider(e)?.listingPlatforms.includes('temu'));
     $('storeForm').elements.erpKey.value=accounts.length===1?accounts[0].key:'';
     templates=[{key:uid(),name:'',draftId:''}];templateSteps.clear();templateSteps.set(templates[0].key,'source');clearCatalog();paintTemplates();
-    $('notice').hidden=true;$('storeSaveStatus').hidden=true;storeBaseline=storeEditorValue();
+    notice('');$('storeSaveStatus').hidden=true;storeBaseline=storeEditorValue();
     try{localStorage.removeItem(editorStorage);sessionStorage.removeItem(editorStorage);}catch{}
   }
   function canReplaceStoreEditor(){collectTemplates();return storeEditorValue()===storeBaseline||confirm('切换店铺会清空当前未保存的修改，是否继续？');}
@@ -414,7 +414,7 @@
     await saveSettings({stores:[...settings.stores.filter(s=>s.key!==value.key),value],verifyMothers});editStore(settings.stores.find(s=>s.key===value.key));status.hidden=false;status.textContent=amazon?`“${value.expectedStore}”店铺绑定已保存；自动发布尚未接入。`:`“${value.expectedStore}”已校验并保存，可前往店铺上架。`;notice(status.textContent);$('storeEditor').hidden=true;rememberEditor();}
     catch(error){status.className='error';status.textContent='店铺尚未保存：'+error.message;throw error;}
   });};
-  $('storeList').onclick=e=>{const b=e.target.closest('button');if(!b||$('storeForm').inert)return;action(b,async()=>{if(b.dataset.storeEdit){if(!canReplaceStoreEditor()){$('notice').hidden=true;return;}editStore(settings.stores.find(s=>s.key===b.dataset.storeEdit));$('notice').hidden=true;focusStoreDetails();}if(b.dataset.storeRemove){if(!confirm('删除店铺配置？历史任务记录仍保留。')){$('notice').hidden=true;return;}await saveSettings({stores:settings.stores.filter(s=>s.key!==b.dataset.storeRemove)});if($('storeForm').elements.key.value===b.dataset.storeRemove){resetStore();$('storeEditor').hidden=true;}}});};
+  $('storeList').onclick=e=>{const b=e.target.closest('button');if(!b||$('storeForm').inert)return;action(b,async()=>{if(b.dataset.storeEdit){if(!canReplaceStoreEditor()){notice('');return;}editStore(settings.stores.find(s=>s.key===b.dataset.storeEdit));notice('');focusStoreDetails();}if(b.dataset.storeRemove){if(!confirm('删除店铺配置？历史任务记录仍保留。')){notice('');return;}await saveSettings({stores:settings.stores.filter(s=>s.key!==b.dataset.storeRemove)});if($('storeForm').elements.key.value===b.dataset.storeRemove){resetStore();$('storeEditor').hidden=true;}}});};
   (async()=>{try{
     token=(await api('/api/session')).token;settings=await api('/api/settings');renderSettings();
     try{const saved=JSON.parse(localStorage.getItem(collectionEditorStorage)||'null');if(collectionFeaturesReady()&&saved?.revision===settings.revision){for(const field of $('collectionStoreForm').elements)if(field.name&&Object.hasOwn(saved.fields||{},field.name))field.value=saved.fields[field.name];$('collectionStoreForm').hidden=!saved.open;collectionSiteHint();}}catch{}

@@ -324,27 +324,13 @@ async function uploadImageToFirebase(dataUrl, filename) {
             'NO TASK ID': '还没有构思记录', 'NO SOP DATA': '还没有设计指令', 'PARSE ERROR': '指令解析失败'
         };
         function triggerError(title, desc) {
-            // 每次都复位成标准报错样式，避免被 onChannelChange 之类临时改过图标/颜色后残留
-            const box = document.getElementById('errorOverlay');
-            const icon = box ? box.querySelector('.text-6xl') : null;
-            if (icon) { icon.textContent = '⚠️'; icon.classList.add('animate-bounce'); }
             playZeldaSound('error');
-            const t = document.getElementById('errorTitle');
-            t.innerText = ERROR_TITLE_ZH[String(title || '').toUpperCase()] || title; t.style.color = '';
-            document.getElementById('errorDesc').innerHTML = desc;
-            box.style.display = 'flex';
+            WorkspaceNotice.show([ERROR_TITLE_ZH[String(title || '').toUpperCase()] || title,desc].filter(Boolean).join('\n'),true);
         }
 
-        // ✅ 成功提示（复用报错弹层，换成绿色🎉 + 胜利音效 + 弹跳动画）
         function triggerSuccess(title, desc) {
-            const box = document.getElementById('errorOverlay');
-            const icon = box ? box.querySelector('.text-6xl') : null;
-            if (icon) { icon.textContent = '🎉'; icon.classList.remove('animate-bounce'); void icon.offsetWidth; icon.classList.add('animate-bounce'); }
             playZeldaSound('victory');
-            const t = document.getElementById('errorTitle');
-            t.innerText = title; t.style.color = '#4ade80';
-            document.getElementById('errorDesc').innerHTML = desc;
-            box.style.display = 'flex';
+            WorkspaceNotice.show([title,desc].filter(Boolean).join('\n'));
         }
 
         // 切换生图渠道：选备用通道时弹一次说明，讲清「整套一起出、慢但一次全给」
@@ -352,18 +338,8 @@ async function uploadImageToFirebase(dataUrl, filename) {
             saveAppState();
             const ch = (document.getElementById('genChannel') || {}).value;
             if (ch !== 'flyfus') return;
-            const box = document.getElementById('errorOverlay');
-            const icon = box ? box.querySelector('.text-6xl') : null;
-            const title = document.getElementById('errorTitle');
-            if (icon) { icon.textContent = '🛰️'; icon.classList.remove('animate-bounce'); }
-            if (title) { title.textContent = '已切换到备用通道'; title.style.color = '#FFD60A'; }
-            document.getElementById('errorDesc').innerHTML =
-                '备用通道是<b style="color:#fff;">全部图片完成后一次性出现</b>，中途看不到进度是正常的。<br><br>' +
-                '请<b style="color:#fff;">耐心等待，只要不报错就放着等</b>。它比默认通道慢很多，' +
-                '但胜在<b style="color:#FFD60A;">一次性成功、一次性全给</b>。';
-            box.style.display = 'flex';
+            WorkspaceNotice.show('已切换到备用通道。全部图片完成后会一起显示，中途看不到逐张进度。');
             playZeldaSound('click');
-            // 图标/颜色的复位交给下一次 triggerError 自动处理，这里不用管
         }
 
         /* ══════════════════════════════════════════════════════════════
@@ -678,14 +654,14 @@ const ADMIN_CONTACT = { wechat: '', email: '', note: '' };
 
 function showContactAdmin() {
     const lines = [];
-    if (ADMIN_CONTACT.wechat) lines.push(`微信：<b style="color:#fff;">${ADMIN_CONTACT.wechat}</b>`);
-    if (ADMIN_CONTACT.email)  lines.push(`邮箱：<b style="color:#fff;">${ADMIN_CONTACT.email}</b>`);
+    if (ADMIN_CONTACT.wechat) lines.push(`微信：${ADMIN_CONTACT.wechat}`);
+    if (ADMIN_CONTACT.email)  lines.push(`邮箱：${ADMIN_CONTACT.email}`);
     if (ADMIN_CONTACT.note)   lines.push(ADMIN_CONTACT.note);
     triggerError('账号需站长开通',
-        '本工具目前为邀请制，不开放自助注册。<br><br>' +
+        '本工具目前为邀请制，不开放自助注册。\n\n' +
         (lines.length
-            ? lines.join('<br>') + '<br><br>拿到账号后，用邮箱 + 密码直接登录即可。'
-            : '<span style="color:#FFD60A;font-size:1.05em;">联系都联系不上我，你是怎么知道这个网站的？</span>'));
+            ? lines.join('\n') + '\n\n拿到账号后，用邮箱 + 密码直接登录即可。'
+            : '联系都联系不上我，你是怎么知道这个网站的？'));
 }
 
 /* ══════════════════════════════════════════════════════════════
@@ -726,7 +702,7 @@ function guardGuest() {
     if (localStorage.getItem('hyrule_terminal_auth') === 'GRANTED') return false;
     // 未登录（含游客）：唤回登录框
     exitGuestMode();
-    triggerError('需要登录', '预览模式可以自由查看功能和案例，但<b style="color:#FFD60A;">生成图片需要先登录</b>。<br><br>已为你打开登录框；还没有账号请点登录框里的「联系站长开通」。');
+    triggerError('需要登录', '预览模式可以自由查看功能和案例，但生成图片需要先登录。\n\n已为你打开登录框；还没有账号请点登录框里的「联系站长开通」。');
     return true;
 }
 
@@ -828,17 +804,8 @@ window.addEventListener('DOMContentLoaded', function () {
             document.querySelectorAll('.newbie-ui').forEach(el => el.style.display = 'none');
             document.querySelectorAll('.tooltip-icon').forEach(el => el.classList.remove('newbie-breathe'));
             
-            const toast = document.createElement('div');
-            toast.className = 'fixed top-10 left-1/2 transform -translate-x-1/2 px-8 py-3.5 rounded-full z-[9999] font-bold text-base transition-all duration-500 flex items-center gap-3';
-            toast.style.cssText = 'background:rgba(32,34,44,0.85);backdrop-filter:blur(30px) saturate(170%);-webkit-backdrop-filter:blur(30px) saturate(170%);border:1px solid rgba(255,255,255,0.16);color:#fff;box-shadow:0 20px 60px rgba(0,0,0,0.5);';
-            toast.innerHTML = `🎉 新手引导完成，开始创作吧！`;
-            document.body.appendChild(toast);
+            WorkspaceNotice.show('新手引导完成，开始创作吧！');
             playZeldaSound('victory');
-            setTimeout(() => {
-                toast.style.opacity = '0';
-                toast.style.transform = 'translate(-50%, -20px)';
-                setTimeout(() => toast.remove(), 500);
-            }, 3000);
         }
 
         let imageSlots = new Array(14).fill(null);   // 0-6 主副图，7-13 A+（自定义方案 A+ 最多 7 张；legacy scope 下 12/13 恒 null）
@@ -1421,8 +1388,16 @@ window.addEventListener('DOMContentLoaded', function () {
             playZeldaSound('error');
         }
 
+        function showAcceptedPlan(taskId) {
+            if (activeAgentTask !== taskId) return;
+            document.getElementById('shrineStatusText').textContent = '构思任务已提交，可以切换页面。方案完成后可回来查看和编辑。';
+            document.getElementById('agentTaskProgressLink').hidden = false;
+        }
+
         function resumeAgentListener(taskId) {
             const overlay = document.getElementById('championsOverlay'); const progressBar = document.getElementById('shrineProgressBar'); const statusText = document.getElementById('shrineStatusText'); const kieBtn = document.getElementById('mainBtn');
+            const progressLink = document.getElementById('agentTaskProgressLink');
+            progressLink.hidden = true;
             overlay.classList.add('show'); overlay.classList.remove('finished'); progressBar.style.width = '0%'; statusText.innerText = "正在恢复任务进度…"; 
             let progress = 0; clearInterval(progressInterval);
             progressInterval = setInterval(() => { if(progress < 99) { progress++; progressBar.style.width = progress + '%'; } }, 6000); 
@@ -1443,24 +1418,25 @@ window.addEventListener('DOMContentLoaded', function () {
                 activeAgentTask = null; saveAppState();
                 playZeldaSound('error');
                 triggerError('构思超时',
-                    '等待云端返回超过 25 分钟，判定为链路故障（多半是通道抽风或节点报错）。<br><br>' +
-                    '商品资料仍保留。请先查看任务状态，避免重复提交。<br>' +
+                    '等待云端返回超过 25 分钟，判定为链路故障（多半是通道抽风或节点报错）。\n\n' +
+                    '商品资料仍保留。请先查看任务状态，避免重复提交。\n' +
                     '页面测试点数不代表实际费用，模型费用以服务商记录为准。');
             };
             armWatchdog(wdKey, 'agent',
                 () => {   // 第一段 10 分钟到点：不判死，安抚并续命继续等写回
-                    statusText.innerText = "☁️ 云端仍在构思中…复杂产品全链路可达 20 分钟，结果一到会自动展示，请勿关闭页面";
+                    if (!progressLink.hidden) statusText.textContent = '后台仍在构思，可以切换页面并在「任务记录」查看进度。';
                     _watchdogs[wdKey] = {
                         slow: null,
                         hard: setTimeout(() => { delete _watchdogs[wdKey]; failAgentTimeout(); }, AGENT_GRACE_MS),
                         startedAt: Date.now()
                     };
                 },
-                () => { statusText.innerText = "仍在生成中…（已等待 4 分钟，复杂产品属正常）"; }
+                () => { if (!progressLink.hidden) statusText.textContent = '后台仍在构思，可以切换页面并在「任务记录」查看进度。'; }
             );
 
             ref.on('value', (snapshot) => {
                 const data = snapshot.val(); if (!data) return;
+                if (data.status === 'pending' || data.status === 'running') showAcceptedPlan(taskId);
                 if (data.status === 'completed' && data.result) {
                     clearWatchdog('agent:' + taskId);
                     clearInterval(progressInterval); progressBar.style.width = '100%'; window._lastAgentTaskId = taskId;
@@ -1479,8 +1455,8 @@ window.addEventListener('DOMContentLoaded', function () {
                     activeAgentTask = null; saveAppState();
                     playZeldaSound('error');
                     triggerError('构思失败',
-                        (data.error ? ('构思未完成：' + String(data.error).slice(0, 500).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])) + '<br><br>') : '构思服务在生成设计方案时中断了。<br><br>') +
-                        '商品资料仍保留，没有自动重复提交。请根据上面的原因处理后再重试。<br>' +
+                        (data.error ? ('构思未完成：' + String(data.error).slice(0, 500) + '\n\n') : '构思服务在生成设计方案时中断了。\n\n') +
+                        '商品资料仍保留，没有自动重复提交。请根据上面的原因处理后再重试。\n' +
                         '页面测试点数不代表实际费用，模型费用以服务商记录为准。');
                 }
             });
@@ -1505,7 +1481,7 @@ window.addEventListener('DOMContentLoaded', function () {
                 const _cs = window.__categoryState;
                 if (_cs && _cs.category !== 'general' && _cs.allocation && _t > 0) {
                     const _sum = (_cs.allocation.A|0) + (_cs.allocation.B|0) + (_cs.allocation.C|0) + (_cs.allocation.D|0);
-                    if (_sum !== _t) { triggerError('配额不一致', `品类配额合计 ${_sum} 张 ≠ 自定义主副图 ${_t} 张。<br><br>已为你拉起品类弹窗，请重新确认配额。`); onCategoryChange(); return; }
+                    if (_sum !== _t) { triggerError('配额不一致', `品类配额合计 ${_sum} 张 ≠ 自定义主副图 ${_t} 张。\n\n已为你拉起品类弹窗，请重新确认配额。`); onCategoryChange(); return; }
                 }
             }
 
@@ -1524,8 +1500,8 @@ window.addEventListener('DOMContentLoaded', function () {
                     // 🩺 探活 + 自动重传：存档里的旧 URL 可能已失效，死链接会让整批生图报废
                     const _mat = await ensureMaterialUrls(globalMaterials);
                     if (_mat.lost.length) {
-                        triggerError('素材已失效', '以下素材的云端文件已不存在，且本地没有副本可重传：<br><b style="color:#FFD60A;">' +
-                            _mat.lost.join('、') + '</b><br><br>请重新上传这几张图后再发车。<br>（本次未提交，不扣点数）');
+                        triggerError('素材已失效', '以下素材的云端文件已不存在，且本地没有副本可重传：\n' +
+                            _mat.lost.join('、') + '\n\n请重新上传这几张图后再发车。\n（本次未提交，不扣点数）');
                         return;
                     }
                     if (_mat.revived) document.getElementById('ultraLogContent').innerHTML =
@@ -1609,7 +1585,7 @@ window.addEventListener('DOMContentLoaded', function () {
                 const _cs = window.__categoryState;
                 if (_cs && _cs.category !== 'general' && _cs.allocation && _t > 0) {
                     const _sum = (_cs.allocation.A|0) + (_cs.allocation.B|0) + (_cs.allocation.C|0) + (_cs.allocation.D|0);
-                    if (_sum !== _t) { triggerError('配额不一致', `品类配额合计 ${_sum} 张 ≠ 自定义主副图 ${_t} 张。<br><br>已为你拉起品类弹窗，请重新确认配额。`); onCategoryChange(); return; }
+                    if (_sum !== _t) { triggerError('配额不一致', `品类配额合计 ${_sum} 张 ≠ 自定义主副图 ${_t} 张。\n\n已为你拉起品类弹窗，请重新确认配额。`); onCategoryChange(); return; }
                 }
             }
 
@@ -1636,7 +1612,7 @@ window.addEventListener('DOMContentLoaded', function () {
 
             try {
                 // === 改造开始：先上传图片，再组装 Payload ===
-document.getElementById('shrineStatusText').innerText = "正在将视觉素材上载至云端... ☁️"; // 更新UI提示
+document.getElementById('shrineStatusText').textContent = '正在准备并上传参考图，请稍候…';
 
 let uploadedMaterials = [];
 try {
@@ -1644,8 +1620,8 @@ try {
     // 🩺 先探活：存档里的旧 URL 可能已失效，死链接会让整批生成报废
     const _mat = await ensureMaterialUrls(globalMaterials);
     if (_mat.lost.length) {
-        triggerError('素材已失效', '以下素材的云端文件已不存在，且本地没有副本可重传：<br><b style="color:#FFD60A;">' +
-            _mat.lost.join('、') + '</b><br><br>请在左侧素材区把这几张图重新上传一次，再点「一键构思」。');
+        triggerError('素材已失效', '以下素材的云端文件已不存在，且本地没有副本可重传：\n' +
+            _mat.lost.join('、') + '\n\n请在左侧素材区把这几张图重新上传一次，再点「一键构思」。');
         clearInterval(progressInterval); document.getElementById('championsOverlay').classList.remove('show');
         activeAgentTask = null; saveAppState(); db.ref('agent_tasks/' + agentTaskId).off();
         return;
@@ -1658,7 +1634,7 @@ try {
     clearInterval(progressInterval); document.getElementById('championsOverlay').classList.remove('show'); activeAgentTask = null; saveAppState(); db.ref('agent_tasks/' + agentTaskId).off();
     return;
 }
-document.getElementById('shrineStatusText').innerText = "素材上载完毕，正在唤醒云端智脑...";
+document.getElementById('shrineStatusText').textContent = '参考图已就绪，正在提交构思任务，请稍候…';
 
 // 现在 payload 里装的都是纯文本 URL，体积只有几百字节！
 const payloadImages = uploadedMaterials.map(m => m.url); 
@@ -1695,6 +1671,7 @@ const response = await fetch('/api/agent', { method: 'POST', headers: headers, b
 rememberChargeId(agentTaskId, response.headers.get('X-Request-Id'));   // 构思失败时凭它退款
 if (response.status === 402) { clearInterval(progressInterval); document.getElementById('championsOverlay').classList.remove('show'); activeAgentTask = null; saveAppState(); triggerError('点数不足', '剩余点数不够用了，请充值后继续。'); return; }
 if (!response.ok) throw new Error(`HTTP 错误: ${response.status}`);
+                showAcceptedPlan(agentTaskId);
             } catch (err) { clearInterval(progressInterval); document.getElementById('championsOverlay').classList.remove('show'); activeAgentTask = null; saveAppState(); db.ref('agent_tasks/' + agentTaskId).off(); triggerError('NETWORK ERROR', '无法连接到远端智脑节点。'); }
         }
 
@@ -2738,8 +2715,8 @@ function billNote(t) { return `<div class="bill-sub">${t}</div>`; }
                 // 死链接会让通道下载参考图 404，整批生图报废，所以这里探活 + 自动重传
                 const _mat = await ensureMaterialUrls(globalMaterials);
                 if (_mat.lost.length) {
-                    triggerError('素材已失效', '以下素材的云端文件已不存在，且本地没有副本可重传：<br><b style="color:#FFD60A;">' +
-                        _mat.lost.join('、') + '</b><br><br>请在左侧素材区重新上传这几张图后再生成。<br>（本次未提交，不扣点数）');
+                    triggerError('素材已失效', '以下素材的云端文件已不存在，且本地没有副本可重传：\n' +
+                        _mat.lost.join('、') + '\n\n请在左侧素材区重新上传这几张图后再生成。\n（本次未提交，不扣点数）');
                     return;
                 }
                 if (_mat.revived) document.getElementById('logContent').innerHTML =
@@ -2797,15 +2774,7 @@ function billNote(t) { return `<div class="bill-sub">${t}</div>`; }
             }
         }
         // ===== 单图归档与图片操作 =====
-function _showSimpleToast(msg, color) {
-            color = color || '#30D158';
-            const t = document.createElement('div');
-            t.className = 'workbench-toast';
-            t.style.cssText = 'position:fixed;bottom:30px;left:50%;transform:translateX(-50%);background:rgba(32,34,44,0.85);backdrop-filter:blur(30px) saturate(170%);-webkit-backdrop-filter:blur(30px) saturate(170%);border:1px solid color-mix(in srgb, '+color+' 55%, transparent);border-radius:14px;padding:14px 28px;color:#fff;font-family:inherit;font-size:13px;font-weight:700;z-index:99999;box-shadow:0 20px 60px rgba(0,0,0,0.5);transition:opacity 0.3s;';
-            t.textContent = msg;
-            document.body.appendChild(t);
-            setTimeout(() => { t.style.opacity = '0'; setTimeout(() => t.remove(), 400); }, 2800);
-        }
+function _showSimpleToast(msg) { WorkspaceNotice.show(msg); }
 
         function archiveImage(slotIdx, imageUrl, prompt) {
             if (!lastAgentTaskId || !imageUrl) return;
@@ -2932,10 +2901,10 @@ function _showSimpleToast(msg, color) {
                 document.body.appendChild(a); a.click();
                 setTimeout(() => { URL.revokeObjectURL(zipUrl); document.body.removeChild(a); }, 500);
                 if (failed.length === 0) {
-                    triggerSuccess('打包完成 🎉', '<b style="color:#fff;">全部 ' + okN + ' 张</b>成品已打包，已开始下载，请查看浏览器下载文件夹。');
+                    triggerSuccess('打包完成 🎉', '全部 ' + okN + ' 张成品已打包，已开始下载，请查看浏览器下载文件夹。');
                 } else {
                     const names = failed.map(f => f.name.replace(/\.jpg$/, '')).join('、');
-                    triggerSuccess('打包完成，但漏了 ' + failed.length + ' 张', 'zip 里有 <b style="color:#fff;">' + okN + '</b> 张，已开始下载。<br><br>拉取失败：<b style="color:#FFD60A;">' + names + '</b><br>这几张的链接可能已过期，对它们单独「重新生图」后再打包一次即可。');
+                    triggerSuccess('打包完成，但漏了 ' + failed.length + ' 张', 'zip 里有 ' + okN + ' 张，已开始下载。\n\n拉取失败：' + names + '\n这几张的链接可能已过期，对它们单独「重新生图」后再打包一次即可。');
                 }
             } catch (e) {
                 console.error('[batch]', e);

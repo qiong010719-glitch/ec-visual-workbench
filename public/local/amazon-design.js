@@ -131,11 +131,15 @@
   for(const name of ['summonAgent','triggerGeneration']){
     const original=window[name];if(!original)continue;
     window[name]=async function(...args){
+      const status=name==='summonAgent'&&['fast','master'].includes($('generationMode').value)?$('singleGenerationStatus'):null;
       try{
+        if(status)status.textContent='正在准备并上传参考图，请稍候…';
         const material=await ensureMaterialUrls(globalMaterials);
         if(material.lost.length)throw new Error('参考图已失效，请重新上传：'+material.lost.join('、'));
-        await prepareSource();return original.apply(this,args);
-      }catch(error){notice(error.message);if(window.aquaNotify)aquaNotify('商品资料未就绪',error.message,'!');}
+        await prepareSource();
+        if(status)status.textContent='商品资料与参考图已就绪。';
+        return original.apply(this,args);
+      }catch(error){if(status)status.textContent=error.message;notice(error.message);if(window.aquaNotify)aquaNotify('商品资料未就绪',error.message,'!');}
     };
   }
   function setup(){

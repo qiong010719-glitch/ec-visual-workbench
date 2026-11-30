@@ -56,8 +56,6 @@ html.workspace-shell-enabled body:not(.cockpit-page) .workspace aside {display:b
 html.workspace-shell-enabled body:not(.cockpit-page) .platform-flow-bar {margin:0 0 20px;padding:12px 15px;color:var(--cockpit-muted)}
 html.workspace-shell-enabled body:not(.cockpit-page) .platform-mode-links a {color:var(--cockpit-muted)}
 html.workspace-shell-enabled body:not(.cockpit-page) .platform-mode-links a[aria-current] {background:var(--cockpit-soft);color:var(--cockpit-accent);border-color:var(--cockpit-line)}
-html.workspace-shell-enabled body:not(.cockpit-page) #notice {top:14px;background:var(--ui-success-soft);border-color:var(--cockpit-line)}
-html.workspace-shell-enabled body:not(.cockpit-page) #notice.error {background:var(--ui-danger-soft);color:var(--cockpit-danger)}
 html.workspace-shell-enabled body:not(.cockpit-page) #settingsPage {max-width:1180px}
 html.workspace-shell-enabled body:not(.cockpit-page) :is(.chrome-port-status.available,.chrome-port-status.owned,.chrome-port-status.saved) {background:var(--ui-success-soft);color:var(--cockpit-success);border-color:color-mix(in srgb,var(--cockpit-success) 25%,transparent)}
 html.workspace-shell-enabled body:not(.cockpit-page) :is(.chrome-port-status.error,.chrome-port-status.occupied,.chrome-port-status.profile_running,.chrome-port-status.unavailable) {background:var(--ui-danger-soft);color:var(--cockpit-danger);border-color:color-mix(in srgb,var(--cockpit-danger) 25%,transparent)}

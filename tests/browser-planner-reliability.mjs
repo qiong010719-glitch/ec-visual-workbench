@@ -6,7 +6,7 @@ import path from 'node:path';
 import {createWorkbench,root} from '../src/server.mjs';
 
 const directory=fs.mkdtempSync(path.join(os.tmpdir(),'ec-planner-ui-'));
-const output=path.join(root,'reference/planner-reliability-20261102');
+const output=path.join(directory,'report');
 fs.mkdirSync(output,{recursive:true});
 let generations=0;
 const app=createWorkbench({legacyUi:true,dataDirectory:directory,configuration:{},provider:async()=>{generations++;throw new Error('No image generation allowed in this UI test');}});
@@ -32,9 +32,10 @@ try{
   assert.equal(await page.locator('#materialPreviewGrid img').count(),1);
   assert.equal(await page.locator('#generationMode').inputValue(),'master');
   assert.equal(await page.evaluate(()=>window.injected),undefined);
-  assert.equal(await page.locator('#errorDesc img').count(),0);
-  assert.doesNotMatch(await page.locator('#errorDesc').innerText(),/不会扣除任何积分|简化「详细卖点」|更换生成模式/);
-  assert.match(await page.locator('#errorDesc').innerText(),/超时|服务商记录/);
+  const failure=page.locator('#workspaceToast');
+  assert.equal(await failure.locator('img').count(),0);
+  assert.doesNotMatch(await failure.innerText(),/不会扣除任何积分|简化「详细卖点」|更换生成模式/);
+  assert.match(await failure.innerText(),/超时[\s\S]*<img src=x onerror="window.injected=true">/);
   assert.equal(generations,0);
   await page.screenshot({path:path.join(output,'timeout-ui.png'),animations:'disabled'});
   await page.reload();

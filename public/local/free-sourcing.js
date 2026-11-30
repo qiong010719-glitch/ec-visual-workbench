@@ -17,8 +17,9 @@
     return '/sourcing/listing'+(query.size?'?'+query:'');
   }
   try{pending=JSON.parse(sessionStorage.getItem('free-sourcing-pending'));}catch{}
-  const message=(value,error=false)=>{$('notice').hidden=false;$('notice').className=error?'error':'';$('notice').textContent=value;};
-  const clearMessage=()=>{$('notice').hidden=true;$('notice').className='';$('notice').textContent='';};
+  const message=(value,error=false)=>WorkspaceNotice.show(value,error,$('notice'));
+  const clearMessage=()=>message('');
+  const pollError=WorkspaceNotice.pollingErrors(message);
   async function api(route,payload){
     const r=await fetch('/api/'+route,payload===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Workbench-Token':token},body:JSON.stringify(payload)});
     const value=await r.json();if(!r.ok)throw Object.assign(new Error(value.error||'请求失败'),{status:r.status});return value;
@@ -117,6 +118,6 @@
       erp.addEventListener('change',updateLink);
       updateLink();erp.onchange();
     }else{erp.onchange();await refresh();}
-    setInterval(async()=>{if(polling||acting||document.hidden)return;polling=true;try{await refresh();}catch(e){message(e.message,true);}finally{polling=false;controls();}},2500);
+    setInterval(async()=>{if(polling||acting||document.hidden)return;polling=true;try{await refresh();pollError();}catch(e){pollError(e.message);}finally{polling=false;controls();}},2500);
   })().catch(e=>message(e.message,true));
 })();

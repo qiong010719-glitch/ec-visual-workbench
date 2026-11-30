@@ -77,6 +77,28 @@ try {
   temuVersion.status='completed';delete temuVersion.source;await refreshVersions();
   const second=await context.newPage();await second.goto(base+'/content');await second.locator('#contentPage:not([hidden])').waitFor();assert.equal(await second.inputValue('#contentStore'),'temu-ca');await second.close();
   conflictNext=true;await page.selectOption('#contentPlatform','amazon');await idle();assert.match(await page.textContent('#workspaceNotice'),/其他页面更新/);assert.equal(await page.inputValue('#contentPlatform'),'amazon');
+  const notice=page.locator('#workspaceNotice');
+  await notice.waitFor({state:'visible'});
+  const position=await notice.boundingBox();
+  assert.ok(position.y>=0&&position.y<64,'错误提示应在视口顶部');
+  const viewportWidth=await page.evaluate(()=>document.documentElement.clientWidth);
+  // 桌面浏览器可为垂直滚动条预留空间。
+  assert.ok(Math.abs(position.x+position.width/2-viewportWidth/2)<=8,`错误提示应水平居中（左 ${position.x}，宽 ${position.width}，视口 ${viewportWidth}）`);
+  const background=await notice.evaluate(node=>getComputedStyle(node).backgroundColor);
+  assert.match(background,/^rgb\(/,'消息面板应使用不透明底色');
+  await notice.getByRole('button',{name:'关闭提示'}).click();
+  await notice.waitFor({state:'hidden',timeout:1000});
+  // 同一个提示节点在原生弹窗打开后仍应支持键盘关闭。
+  const report=message=>page.evaluate(text=>WorkspaceNotice.show(text,true,document.querySelector('#workspaceNotice')),message);
+  await report('页面提示');
+  await page.locator('#contentProductSummary [data-action="edit-product"]').click();
+  await report('弹窗提示');
+  const modalClose=page.locator('#productDialog').getByRole('button',{name:'关闭提示'});
+  await modalClose.focus();
+  await page.keyboard.press('Enter');
+  await notice.waitFor({state:'hidden',timeout:1000});
+  assert.ok(await page.locator('#productDialog').isVisible());
+  await page.locator('[data-close="productDialog"]').first().click();
   await page.goto(base+'/products');await page.locator('.ws-product-card').waitFor();
   await page.locator('[data-action="new-product"]').first().click();await page.fill('#editProductName','新商品');await page.fill('#editProductDescription','共用商品资料');
   await page.setInputFiles('#productImageFiles',{name:'fixture.png',mimeType:'image/png',buffer:pixel});
@@ -90,6 +112,28 @@ try {
   await page.goto(base+'/tasks');await page.locator('#taskRows tr').first().waitFor();assert.equal(await page.locator('#taskRows tr').count(),3);
   await page.selectOption('#taskStatusFilter','active');assert.equal(await page.locator('#taskRows tr').count(),1);assert.match(await page.textContent('#taskRows'),/图片裂变/);
   await page.selectOption('#taskStatusFilter','attention');assert.equal(await page.locator('#taskRows tr').count(),1);assert.match(await page.textContent('#taskRows'),/待核对批次/);
+  await page.click('#refreshTasks');
+  await notice.waitFor({state:'visible'});
+  await page.waitForTimeout(3000);
+  await page.click('#refreshTasks');
+  await page.waitForTimeout(2500);
+  assert.ok(await notice.isVisible(),'再次提醒后应重新计算展示时长');
+  await notice.waitFor({state:'hidden',timeout:3300});
+  await page.selectOption('#taskStatusFilter','all');
+  const single=state.tasks[0],singleRow=page.locator('#taskRows tr').filter({hasText:single.title});
+  async function showProgress(status,designProgress,expected) {
+    Object.assign(single,{status,designProgress});
+    await page.evaluate(()=>document.dispatchEvent(new Event('workspace:refresh')));
+    await singleRow.getByText(expected,{exact:true}).waitFor();
+  }
+  const progress={planStatus:'pending',total:3,completed:0,failedImages:[]};
+  await showProgress('planning',progress,'等待构思');
+  await showProgress('planning',{...progress,planStatus:'running'},'正在构思');
+  await showProgress('failed',{...progress,planStatus:'failed'},'构思失败');
+  await showProgress('generating',{...progress,planStatus:'completed',completed:2},'生图中 2/3');
+  await showProgress('failed',{...progress,planStatus:'completed',completed:2,failedImages:[2]},'第 2 张失败，已完成 2/3');
+  await showProgress('completed',{...progress,planStatus:'completed',completed:3},'已完成 3/3');
+  await showProgress('completed',{planStatus:'completed'},'方案已就绪');
   await page.goto(base+'/design');await page.locator('.workspace-shell').waitFor();assert.equal(await page.locator('#macTitlebar').count(),1);assert.equal(await page.locator('.purah-pad .main-content').count(),1);assert.equal(await page.evaluate(()=>getComputedStyle(document.body).paddingTop),'0px');
   await page.setViewportSize({width:390,height:844});await page.goto(base+'/content');await page.locator('#contentPage:not([hidden])').waitFor();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),'mobile content must not overflow horizontally');

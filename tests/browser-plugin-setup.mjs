@@ -26,7 +26,6 @@ app.preferences.update({revision:0,browsers:[{key:'chrome-a',type:'chrome',name:
 await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
 const base='http://127.0.0.1:'+app.server.address().port;
 const browser=await chromium.launch({channel:'msedge',headless:true}),page=await browser.newPage({viewport:{width:1440,height:1000}});
-const evidence=path.resolve('tests/results/plugin-setup');fs.mkdirSync(evidence,{recursive:true});
 page.on('pageerror',error=>errors.push(error.message));
 page.on('request',req=>{if(req.url().includes('/api/free-sourcing/plugin/')&&req.method()==='POST')requests.push({route:new URL(req.url()).pathname,body:req.postDataJSON()});});
 await page.route('**/*',route=>{
@@ -90,7 +89,6 @@ try{
   for(const width of [1440,390]){
     await page.setViewportSize({width,height:1000});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`${width}px overflow`);
-    await page.screenshot({path:path.join(evidence,`missing-${width}.png`),fullPage:true});
   }
   const readyExplanation='店小秘插件已启用，点击“已处理，继续”后继续本任务。',savedMessage=app.freeSourcing.get(job.id).message;
   pluginStatus='ready';await page.click('[data-action=plugin-check]');await page.getByText('已启用',{exact:true}).waitFor();
@@ -124,7 +122,7 @@ try{
   assert.equal(await existingTask.locator('.free-handoff').innerText(),existingJob.message,'ready check for a changed browser configuration must not replace the old task message, even when ERP and browser keys match');
   assert.equal(app.freeSourcing.get(existingJob.id).message,existingJob.message);assert.equal(clicks,1);
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({passed:true,clicks,searches,accountChecks,paidCalls,pluginCalls:calls.length,checks:['existing and dedicated guidance follows selected ERP without browser actions','plugin management uses existing Chrome binding','task errors identify keyword and short ID','background refresh retains errors','new manual actions clear obsolete errors','existing task plugin action opens management','ready plugin check updates guidance only for exact task binding','ready guidance preserves waiting state and stored history','missing preflight blocks all business','installation uses selected binding','paused task uses job binding','check does not resume','resume checks again','reconcile does not click again','390/1440 overflow'],evidence}));
+  console.log(JSON.stringify({passed:true,clicks,searches,accountChecks,paidCalls,pluginCalls:calls.length,checks:['existing and dedicated guidance follows selected ERP without browser actions','plugin management uses existing Chrome binding','task errors identify keyword and short ID','background refresh retains errors','new manual actions clear obsolete errors','existing task plugin action opens management','ready plugin check updates guidance only for exact task binding','ready guidance preserves waiting state and stored history','missing preflight blocks all business','installation uses selected binding','paused task uses job binding','check does not resume','resume checks again','reconcile does not click again','390/1440 overflow']}));
 }finally{
   await browser.close();await new Promise(resolve=>app.server.close(resolve));
   assert.equal(path.dirname(directory),path.resolve(os.tmpdir()));fs.rmSync(directory,{recursive:true,force:true});

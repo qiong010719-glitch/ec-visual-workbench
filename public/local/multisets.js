@@ -11,7 +11,8 @@
   const labels={recommending:'推荐方向中',directions:'等待确认方向',planning:'逐套构思中',ready:'方案已就绪',generating:'图片生成中',completed:'生成完成',attention:'需要处理'};
   const stage=task=>({not_started:'尚未开始',pending:'排队中',running:task?.phase==='downloading'?'下载图片中':'处理中',completed:'已完成',failed:'未完成'}[task?.status]||'等待生成');
   const api=async(url,data)=>{if(temu)return temu.api(url.replace('/api/multisets','/api/temu/multisets'),data);const response=await fetch(url,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const value=await response.json();if(!response.ok)throw new Error(value.error||'请求未完成');return value;};
-  const notify=(text='',error=false)=>{const node=$('msNotice');node.textContent=text;node.dataset.error=String(error);};
+  const notify=(text='',error=false)=>WorkspaceNotice.show(text,error,$('msNotice'));
+  const pollError=WorkspaceNotice.pollingErrors(notify);
   const styleName=id=>config?.styles.find(s=>s.id===id)?.label||id;
   const styleOptions=value=>config.styles.map(s=>`<option value="${s.id}" ${s.id===value?'selected':''}>${escape(s.label)}</option>`).join('');
   const nav=document.createElement('button');
@@ -97,12 +98,13 @@
     if(['pending','running'].includes(g.copyRepair?.status))for(const node of $('msGroup').querySelectorAll('button,textarea'))node.disabled=true;
     for(const key of expanded){const details=panel.querySelector(`.ms-set[data-set="${key}"] details`);if(details)details.open=true;}
   }
-  function poll(key,delay=2200){clearTimeout(timer);timer=setTimeout(()=>{timer=null;if(selected===key)load(key).catch(e=>{notify('进度读取失败，正在重新连接：'+e.message,true);if(selected===key)poll(key,5000);});},delay);}
+  function poll(key,delay=2200){clearTimeout(timer);timer=setTimeout(()=>{timer=null;if(selected===key)load(key).catch(e=>{pollError('进度读取失败，正在重新连接：'+e.message);if(selected===key)poll(key,5000);});},delay);}
   async function load(key){
     clearTimeout(timer);timer=null;const value=await api('/api/multisets/'+key);if(selected!==key)return;
     const changed=group?.phase!==value.phase||group?.completedImages!==value.completedImages;
     if(panel.contains(document.activeElement)&&document.activeElement.matches('[data-plan]'))group=value;else render(value);
     if($('msNotice').textContent.startsWith('进度读取失败'))notify('连接已恢复。');
+    pollError();
     if(changed)history().catch(()=>{});
     if(['recommending','planning','generating'].includes(value.phase))poll(key);
   }

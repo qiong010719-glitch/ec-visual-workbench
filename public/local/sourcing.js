@@ -86,7 +86,8 @@
   try{const saved=JSON.parse(sessionStorage.getItem(submissionStorageKey));if(saved&&['searches','batches'].includes(saved.kind)&&typeof saved.id==='string')pendingSubmission={...saved,status:'uncertain'};}catch{}
   function rememberSubmission(value){pendingSubmission=value;try{if(value)sessionStorage.setItem(submissionStorageKey,JSON.stringify({kind:value.kind,id:value.id}));else sessionStorage.removeItem(submissionStorageKey);}catch{}}
   const api=async(route,p)=>{const r=await fetch('/api/'+route,p===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Workbench-Token':token},body:JSON.stringify(p)});let v;try{v=await r.json();}catch{throw Object.assign(new Error('服务响应无法读取，请先核对原请求记录'),{status:r.status,uncertain:true});}if(!r.ok)throw Object.assign(new Error(v.error||'请求失败'),{status:r.status});return v;};
-  const message=(text,error=false)=>{$('notice').hidden=false;$('notice').className=error?'error':'';$('notice').textContent=text;};
+  const message=(text,error=false)=>WorkspaceNotice.show(text,error,$('notice'));
+  const pollError=WorkspaceNotice.pollingErrors(message);
   const action=async(button,fn)=>{if(lockedButtons.has(button))return;lockedButtons.add(button);button.disabled=true;try{await fn();}catch(e){message(e.message,true);}finally{lockedButtons.delete(button);button.disabled=false;updateSelection();}};
   async function submitRequest(kind,payload){
     if(pendingSubmission)throw new Error('上一条提交仍在核对中，请先刷新原记录，不会重复提交。');
@@ -249,7 +250,7 @@
       return `<li><span class="state ${esc(r.status)}">${r.status==='partial'?'部分店铺未完成':labels[r.status]||esc(r.status)}</span>${esc(r.title)}<small class="muted"> · ${esc(r.goodsId)}</small><div>${r.fileName?`<a href="/api/sourcing/batches/${encodeURIComponent(b.id)}/files/${encodeURIComponent(r.goodsId)}">下载导入文件</a>`:''}${edit?` <a href="${esc(edit)}" target="_blank" rel="noreferrer">${legacyDraft?'查看店铺草稿':'查看店小秘商品'} ↗</a>`:''}</div>${r.fileName?`<p class="muted small">快照：${esc(date(r.snapshotTime))} · ${esc(r.currency)} · ${r.skuCount} 个SKU / ${r.mainImageCount} 张主图 / ${r.detailImageCount} 张详情图</p>`:''}${results.length?`<div class="store-results">${renderStoreResults(b,r)}</div>`:r.status==='prepared'?'<p class="small">已保存店铺草稿并通过本次必填项检查，尚未实际发布。</p>':''}${!results.length&&r.preparation?.issues?.length?`<p class="error small">店铺草稿待处理：${r.preparation.issues.map(esc).join('；')}</p>`:''}${r.detailCached!==undefined?`<p class="muted small">${r.detailCached?'复用已保存详情，本次未重新扣详情点数':`详情扣点回执：${number(r.detailChargedPoints)} 点`}${!r.fileName&&r.currency?` · 原始币种：${esc(r.currency)}`:''}</p>`:''}${conversionReceipt(r)}${url?`<details><summary>商品来源链接</summary><a href="${esc(url)}" target="_blank" rel="noreferrer">${esc(url)}</a></details>`:''}${r.error?`<p class="error small">${esc(r.error)}</p>`:''}${(r.warnings||[]).map(w=>`<p class="muted small">${esc(w)}</p>`).join('')}${r.sourceMarketNote?`<p class="muted small">${esc(r.sourceMarketNote)}</p>`:''}</li>`;
     }).join('')}</ul></article>`).join('')||'<p class="muted">尚无采集批次。</p>';
   }
-  async function refresh(){
+  async function refresh({background=false}={}){
     state=await api('sourcing');$('connectionState').textContent=state.configured?'极鲸云已配置':'待连接极鲸云';$('keyStatus').textContent=state.configured?' · 已保存':' · 未保存';
     $('searchHistory').innerHTML='<option value="">选择历史记录</option>'+state.searches.map(s=>`<option value="${s.id}">${esc(date(s.createdAt))} · ${esc(s.filters.keywords.join(' / ')||'类目选品')} · ${s.count}件</option>`).join('');
     try{
@@ -258,7 +259,7 @@
         uncertain.record=uncertain.kind==='searches'?await api('sourcing/searches/'+found.id):found;
         if(uncertain.kind==='searches'){current=uncertain.record;restoreFilters(current);}
         selected.clear();rememberSubmission(null);renderSearch();message('已找回原'+(uncertain.kind==='searches'?'查询':'批次')+'记录，后续只读取进度，没有再次提交。');
-      }else if(uncertain){message('原'+(uncertain.kind==='searches'?'查询':'批次')+'的提交结果仍待核对，暂不发起新提交。正在只读刷新记录。',true);}
+      }else if(uncertain&&!background){message('原'+(uncertain.kind==='searches'?'查询':'批次')+'的提交结果仍待核对，暂不发起新提交。正在只读刷新记录。',true);}
       if(current){const id=current.id;$('searchHistory').value=id;const next=await api('sourcing/searches/'+id);if(current?.id===id&&JSON.stringify(next)!==JSON.stringify(current)){current=next;renderSearch();}}
     }finally{
       // The confirmed batch and busy snapshot must remain visible if the
@@ -305,5 +306,5 @@
   $('collect').onclick=e=>action(e.target,async()=>{const ready=storeReadiness();if(!ready.ready||defaultsLoading)throw new Error('请勾选店铺，读取完整默认配置，并确保各店包裹长宽高和重量一致');await submitRequest('batches',{requestId:crypto.randomUUID(),searchId:current.id,erpKey:$('erp').value,targetStoreKeys:ready.stores.map(s=>s.key),goodsIds:[...selected]});selected.clear();renderSearch();await refresh();message('批次已开始：每件商品获取一次详情、导入或复用记录，再逐店认领、填写并核对草稿。各店结果会分别展示。');});
   $('batches').onclick=e=>{if(e.target.dataset.stop)action(e.target,async()=>{await api('sourcing/batches/'+e.target.dataset.stop+'/stop',{});message('会在当前商品核对完成后停止，不会重复提交。');});if(e.target.dataset.reconcile)action(e.target,async()=>{await api('sourcing/batches/'+e.target.dataset.reconcile+'/reconcile',{});await refresh();message('核对完成，未重新提交采集。');});};
   $('refresh').onclick=e=>action(e.target,refresh);
-  (async()=>{token=(await api('session')).token;settings=await api('settings');await refresh();renderSites();$('credentials').open=!state.configured;renderConnections();await loadStores(false,!!selectedBinding()).catch(e=>message(e.message,true));if(state.searches.length){current=await api('sourcing/searches/'+state.searches[0].id);$('searchHistory').value=current.id;restoreFilters(current);renderSearch();}setInterval(async()=>{if(polling||!serviceBusy()&&pendingSubmission?.status!=='uncertain')return;polling=true;try{await refresh();}catch(e){message(e.message,true);}finally{polling=false;}},2500);})().catch(e=>message(e.message,true));
+  (async()=>{token=(await api('session')).token;settings=await api('settings');await refresh();renderSites();$('credentials').open=!state.configured;renderConnections();await loadStores(false,!!selectedBinding()).catch(e=>message(e.message,true));if(state.searches.length){current=await api('sourcing/searches/'+state.searches[0].id);$('searchHistory').value=current.id;restoreFilters(current);renderSearch();}setInterval(async()=>{if(polling||!serviceBusy()&&pendingSubmission?.status!=='uncertain')return;polling=true;try{await refresh({background:true});pollError();}catch(e){pollError(e.message);}finally{polling=false;}},2500);})().catch(e=>message(e.message,true));
 })();
