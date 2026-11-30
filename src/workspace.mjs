@@ -244,9 +244,15 @@ export function createWorkspace({store,preferences,products,multisets,erp,sourci
     for(const job of listingWorkflow?.view?.().jobs||[])result.push({id:'listing-workflow:'+job.id,title:job.keyword||'固定模板上架',type:'固定模板上架',platform:job.templateSnapshot?.platform||'temu',status:job.status,url:'/sourcing/listing#job-'+encodeURIComponent(job.id),createdAt:job.createdAt});
     return result.sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
   }
-  function getProduct(id,{design=false}={}){
+  function getProduct(id,{design=false,originalsOnly=false}={}){
     const value=catalog().find(p=>p.id===id);
     if(!value)throw fail('商品不存在，请从商品库重新选择',404);
+    if(originalsOnly&&value.source?.kind==='draft'&&!state.products[id]){
+      // 旧图片草稿沿用成品作商品封面，只有后来补入的原图能用于新一轮裂变。
+      const draft=store.state.drafts.find(d=>d.id===value.source.draftId);
+      const finished=new Set((draft?.images||[]).map(image=>typeof image==='string'?image:image.url));
+      value.images=(state.edits[id]?.images||[]).filter(image=>!finished.has(image.url));
+    }
     return design?withSourceRevision(value):value;
   }
   function productFields(input,existing){

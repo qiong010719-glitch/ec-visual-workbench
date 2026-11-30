@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import sharp from 'sharp';
+import {chromium} from 'playwright';
 import {createWorkbench} from '../src/server.mjs';
 import {writeWorkbook} from '../src/workbook.mjs';
 
@@ -26,6 +27,80 @@ async function fixture(t){
   return {app,directory,calls,request,post,base};
 }
 const noExternalCalls=calls=>assert.deepEqual(calls,{images:0,plans:0,erpWrites:0,publications:0,collections:0});
+
+test('M04 内容制作的 Temu 裂变使用商品原图，成品入口仍核对指定成品',async t=>{
+  const f=await fixture(t);
+  const image=async(size,color)=>f.app.saveImage(await sharp({create:{width:size,height:size,channels:3,background:color}}).png().toBuffer());
+  const original=await image(160,'#4065ad'),finished=await image(1024,'#dd8100');
+  const {body:product}=await f.post('/api/workspace/products',{name:'原图裂变测试画',description:'单幅蓝色挂画',productCode:'ART-01',images:[original]});
+  const selected=await f.post('/api/workspace/context',{productId:product.id,storeKey:'temu-one',platform:'temu'});
+  assert.equal(selected.status,200);
+  const context=await chromium.launchPersistentContext(path.join(f.directory,'edge'),{channel:'msedge',headless:true,serviceWorkers:'block',env:{...process.env,TEMP:f.directory,TMP:f.directory}});
+  try{
+    await context.route('**/*',route=>new URL(route.request().url()).origin===f.base?route.continue():route.abort());
+    const page=await context.newPage();
+    const openContent=async()=>{
+      await page.goto(f.base+'/content');
+      await page.waitForFunction(id=>document.querySelector('#contentProduct')?.value===id,product.id);
+    };
+    const sourceRows=page.locator('#productInputs [data-product]'),reviewRows=page.locator('#productRows .listing-row');
+    const checkFission=async()=>{
+      await openContent();
+      const [handoff]=await Promise.all([
+        page.waitForResponse(response=>new URL(response.url()).pathname==='/api/workspace/listing-source'),
+        page.click('#openBatchDesign')
+      ]);
+      assert.equal(handoff.status(),200,await handoff.text());
+      await page.waitForFunction(()=>document.querySelector('#productInputs [data-product],#productRows .listing-row,.platform-capability-note[role=alert]'));
+      const alert=await page.locator('.platform-capability-note[role=alert]').allTextContents();
+      assert.equal(await sourceRows.count(),1,'应有一行原图输入；成品行 '+await reviewRows.count()+'；'+alert.join(''));
+      assert.equal(await reviewRows.count(),0);
+      assert.equal(await sourceRows.locator('[data-field=name]').inputValue(),product.name);
+      assert.equal(await sourceRows.locator('[data-field=description]').inputValue(),product.description);
+      assert.equal(await sourceRows.locator('[data-field=productCode]').inputValue(),product.productCode);
+      assert.deepEqual(await sourceRows.locator('img').evaluateAll(images=>images.map(img=>img.getAttribute('src'))),[original]);
+      assert.equal(f.app.store.state.drafts.length,0);
+      assert.equal(f.app.products.list().length,0);
+    };
+    await t.test('仅有一张原图',checkFission);
+    const version={id:'m04-finished',platform:'temu',status:'completed',images:[finished]};
+    assert.equal((await f.post('/api/workspace/products/'+product.id,{version})).status,200);
+    await t.test('同一商品已有成品，仍从原图重新裂变，保存批次后归入原商品',async()=>{
+      await checkFission();
+      await page.locator('#productInputs [data-field=count]').fill('3');
+      const [saved]=await Promise.all([
+        page.waitForResponse(response=>new URL(response.url()).pathname==='/api/products'&&response.request().method()==='POST'),
+        page.click('#createBatch')
+      ]);
+      const batch=await saved.json();
+      assert.equal(saved.status(),200,JSON.stringify(batch));
+      assert.equal(batch.phase,'draft');
+      assert.equal(batch.storeKey,'temu-one');
+      assert.equal(batch.products.length,1);
+      assert.equal(batch.products[0].count,3);
+      assert.equal(batch.products[0].templateKey,'mother-one');
+      assert.deepEqual(batch.products[0].images.map(img=>img.url),[original]);
+      const catalog=(await f.request('/api/workspace')).body.products;
+      assert.deepEqual(catalog.map(p=>p.id),[product.id]);
+      assert.ok(catalog[0].versions.some(v=>v.source?.batchId===batch.id));
+      await page.goto(f.base+'/products');
+      await page.locator('.ws-product-card').first().waitFor();
+      assert.equal(await page.locator('.ws-product-card').count(),1);
+    });
+    await t.test('点击已有成品上架，仍进入成品核对',async()=>{
+      await openContent();
+      const versions=page.locator('[data-action="version-select"][data-platform="temu"]');
+      if(await versions.count())await versions.selectOption(version.id);
+      await page.click('[data-action="list-version"][data-platform="temu"]');
+      await reviewRows.first().waitFor();
+      assert.equal(await reviewRows.count(),1);
+      assert.deepEqual(f.app.store.state.drafts.map(draft=>draft.images),[[finished]]);
+    });
+    noExternalCalls(f.calls);
+    assert.equal(f.app.store.state.charges.length,0);
+    assert.equal(f.app.erp.list().length,0);
+  }finally{await context.close();}
+});
 
 test('H05 旧设计客户端和并发写入不能覆盖最新的商品资料',async t=>{
   const f=await fixture(t),source={kind:'single-design'};

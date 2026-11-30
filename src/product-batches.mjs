@@ -9,13 +9,14 @@ import {generateListingTitles,translateChineseTitles,validateChineseTitle,valida
 import {marketLanguage} from './market-language.mjs';
 import {recognizeProduct,validateRecognition} from './product-recognition.mjs';
 import {validateTitleBrief,reviewTitleFacts} from './temu-title-policy.mjs';
+import {imageType} from './provider.mjs';
 
 const fail=message=>Object.assign(new Error(message),{status:400});
 const code=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,35}$/.test(v);
 const imageExt=/\.(png|jpe?g|webp|avif)$/i;
 const busy=g=>['recommending','planning','generating'].includes(g.phase);
 const inside=(root,file)=>{const r=path.relative(root,file);return r&&!r.startsWith('..'+path.sep)&&r!=='..'&&!path.isAbsolute(r);};
-export function createProductBatches({store,mediaDirectory,saveImage,multisets,erp,preferences,configuration,titlePlanner=generateListingTitles,chineseTranslator=translateChineseTitles,productRecognizer=recognizeProduct,imageAvailable=()=>!!configuration.SUANZHOU_IMAGE_API_KEY}){
+export function createProductBatches({store,mediaDirectory,saveImage,downloadImage,getWorkspaceProduct,multisets,erp,preferences,configuration,titlePlanner=generateListingTitles,chineseTranslator=translateChineseTitles,productRecognizer=recognizeProduct,imageAvailable=()=>!!configuration.SUANZHOU_IMAGE_API_KEY}){
   store.state.productBatches??={};store.state.listingTitles??={};
   const batches=store.state.productBatches;
   for(const b of Object.values(batches))if(['planning','generating'].includes(b.phase)){b.phase='interrupted';b.error='上次执行被中断；已完成的图片和标题已保留，请检查后继续。';}
@@ -118,6 +119,65 @@ export function createProductBatches({store,mediaDirectory,saveImage,multisets,e
     }
     return {label:path.basename(root),sourceFolder:root,outputParent:output,products,ignoredFolders};
   }
+  function requireLocalOriginal(url){
+    if(!/^\/media\/[a-zA-Z0-9_-]+\.(png|jpe?g|webp)$/.test(url))throw fail('原图不存在，请重新导入');
+    const file=path.join(mediaDirectory,path.basename(url));
+    if(!fs.statSync(file,{throwIfNoEntry:false})?.isFile())throw fail('原图不存在，请重新导入');
+    return file;
+  }
+  async function importWorkspaceProduct(id){
+    const product=getWorkspaceProduct(id,{originalsOnly:true});
+    if(!product.images?.length)throw fail('该商品没有原图，请先在商品库添加原图');
+    if(product.images.length>8)throw fail(`该商品有 ${product.images.length} 张原图，每个产品可带入 1—8 张，请先调整原图`);
+    const images=[],pendingFiles=new Map();
+    for(const [index,image] of product.images.entries()){
+      const url=image.url;
+      const local=url.startsWith('/media/');
+      const preview=/^\/api\/temu\/erp\/images\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_-]+)$/.exec(url);
+      let bytes;
+      if(local||preview){
+        const file=local?requireLocalOriginal(url):erp.image(preview[1],preview[2]);
+        const stat=fs.statSync(file,{throwIfNoEntry:false});
+        if(!stat?.isFile())throw fail('原图不存在，请重新导入');
+        if(stat.size>25*1024*1024)throw fail('原图超过 25 MB');
+        bytes=await fs.promises.readFile(file);
+      }else if(/^https:\/\//i.test(url)){
+        bytes=await downloadImage(url);
+      }else throw fail('商品原图地址无法读取，请在商品库重新导入原图');
+      if(bytes.length>25*1024*1024)throw fail('原图超过 25 MB');
+      let ext;
+      try{
+        [,ext]=imageType(bytes);
+        // 读取像素才能发现只有图片头正常、正文已截断的素材。
+        await sharp(bytes,{limitInputPixels:50000000,failOn:'warning'}).resize(1,1,{fit:'fill'}).raw().toBuffer();
+      }catch{
+        throw fail(`第 ${index+1} 张商品原图无法解码，请重新导入完整且不超过 5000 万像素的 PNG、JPEG 或 WebP 图片`);
+      }
+      if(local){images.push(image);continue;}
+      const name=crypto.createHash('sha256').update(bytes).digest('hex')+ext;
+      const file=path.join(mediaDirectory,name);
+      const cached=fs.statSync(file,{throwIfNoEntry:false});
+      if(cached?.size!==bytes.length||!fs.readFileSync(file).equals(bytes))pendingFiles.set(file,bytes);
+      images.push({...image,url:'/media/'+name});
+    }
+    // 全部原图读完后再写入本地，重复进入复用同一份图片。
+    const created=[];
+    try{
+      for(const [file,bytes] of pendingFiles){
+        const existed=fs.existsSync(file),temporary=file+'.'+crypto.randomUUID()+'.tmp';
+        try{
+          fs.writeFileSync(temporary,bytes,{flag:'wx'});
+          fs.renameSync(temporary,file);
+          if(!existed)created.push(file);
+        }finally{fs.rmSync(temporary,{force:true});}
+      }
+    }catch(error){
+      for(const file of created)fs.rmSync(file,{force:true});
+      throw error;
+    }
+    return {label:product.name,outputParent:path.resolve(mediaDirectory,'../exports'),products:[{workspaceProductId:product.id,productCode:product.productCode||'P001',name:product.name,
+      description:product.description||'',count:product.count||2,templateKey:product.templateKey||'',images}]};
+  }
   function create(payload){
     const platform=platformFor(payload.platform||'temu'),{target,binding}=erp.storeConnection(payload.storeKey,payload);
     if(target.platform!==platform.id)throw fail('店铺与平台不匹配');
@@ -137,8 +197,9 @@ export function createProductBatches({store,mediaDirectory,saveImage,multisets,e
       if(!Number.isInteger(p.count)||p.count<1||p.count>20)throw fail('每个产品可裂变 1—20 套');
       const templateKey=p.templateKey||target.templates[0]?.key;if(!target.templates.some(t=>t.key===templateKey))throw fail('请为每个产品选择该店铺的母稿');
       if(!Array.isArray(p.images)||!p.images.length||p.images.length>8)throw fail('每个产品需有 1—8 张原图');
-      const images=p.images.map((im,i)=>{if(!/^\/media\/[a-zA-Z0-9_-]+\.(png|jpe?g|webp)$/.test(im.url)||!fs.existsSync(path.join(mediaDirectory,path.basename(im.url))))throw fail('原图不存在，请重新导入');return {url:im.url,filename:`${i?'参考图':'产品主体图'}-${i+1}.png`,category:i?'功能展示图':'产品主体图'};});
-      return {id:crypto.randomUUID(),productCode:p.productCode,name:p.name.trim(),description:description.trim(),titleBrief:validateTitleBrief(p.titleBrief),count:p.count,templateKey,images,status:'pending'};
+      const images=p.images.map((im,i)=>{requireLocalOriginal(im.url);return {url:im.url,filename:`${i?'参考图':'产品主体图'}-${i+1}.png`,category:i?'功能展示图':'产品主体图'};});
+      const owner=p.workspaceProductId?{workspaceProductId:getWorkspaceProduct(p.workspaceProductId).id}:{};
+      return {id:crypto.randomUUID(),...owner,productCode:p.productCode,name:p.name.trim(),description:description.trim(),titleBrief:validateTitleBrief(p.titleBrief),count:p.count,templateKey,images,status:'pending'};
     });
     if(products.reduce((n,p)=>n+p.count,0)>platform.maxListings)throw fail('单批次最多生成 100 条商品，请分批处理');
     const sourceFolder=payload.sourceFolder?fs.realpathSync(payload.sourceFolder):null;
@@ -314,5 +375,5 @@ export function createProductBatches({store,mediaDirectory,saveImage,multisets,e
     if(!executions.length)b.previewId=null;
     save(b);return view(b);
   }
-  return {importFolder,create,plan,generate,editTitles,addChineseTitles,setMothers,regenerateTitles,prepare,exportFolder,materialize,setOutput,get:id=>view(find(id)),list:()=>Object.values(batches).reverse().map(b=>({id:b.id,label:b.label,storeName:b.storeName,phase:view(b).phase,products:b.products.length,createdAt:b.createdAt})),stop:id=>{const b=find(id);b.stopRequested=true;save(b);return view(b);},isBusy:()=>active.size>0,close:()=>{closed=true;}};
+  return {importFolder,importWorkspaceProduct,create,plan,generate,editTitles,addChineseTitles,setMothers,regenerateTitles,prepare,exportFolder,materialize,setOutput,get:id=>view(find(id)),list:()=>Object.values(batches).reverse().map(b=>({id:b.id,label:b.label,storeName:b.storeName,phase:view(b).phase,products:b.products.length,createdAt:b.createdAt})),stop:id=>{const b=find(id);b.stopRequested=true;save(b);return view(b);},isBusy:()=>active.size>0,close:()=>{closed=true;}};
 }

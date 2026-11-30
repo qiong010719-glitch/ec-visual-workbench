@@ -284,9 +284,30 @@
       return true;
     }
   };
-  (async()=>{try{
+  async function importWorkspaceOriginals(productId){
+    const result=await request('/api/workspace/listing-source',{productId,platform:'temu',source:'raw'});
+    const storeKey=window.WorkspacePageBoot?.context?.storeKey;
+    const shop=config.stores.find(s=>s.key===storeKey);
+    if(shop)renderConnections(shop.erpKey,shop.key);
+    selectSource('raw');
+    generation.import(result);
+    $('folderPath').value='';
+    notice(`已从商品库带入「${result.label}」的 ${result.products[0].images.length} 张原图，请核对资料并选择店铺、母稿和裂变套数。`);
+  }
+  (async()=>{let importedOriginals=false;try{
     token=(await request('/api/session')).token;config=await api('config');renderConnections(listingErps().length===1?listingErps()[0].key:'','');$('folderPath').value=config.defaultFolder;
     await history();const params=new URLSearchParams(location.search);let active=activeTask();
+    let importError='';
+    if(params.get('source')==='raw'&&params.get('workspaceProduct')){
+      pending++;syncControls();notice('正在读取商品库原图…');
+      try{
+        await importWorkspaceOriginals(params.get('workspaceProduct'));
+        importedOriginals=true;
+        window.history.replaceState(null,'','/temu/listings');
+        return;
+      }catch(error){importError='未能带入商品原图：'+error.message;}
+      finally{pending--;syncControls();}
+    }
     if(params.get('batch'))active={kind:'execution',id:params.get('batch')};
     else if(params.get('preview'))active={kind:'preview',id:params.get('preview')};
     else if(params.get('product'))active={kind:'product',id:params.get('product')};
@@ -294,6 +315,6 @@
     if(!active){const e=localStorage.getItem('temu-erp-active'),g=localStorage.getItem('merchant-active-batch'),p=localStorage.getItem('erp-review-current');active=e?{kind:'execution',id:e}:g?{kind:'product',id:g}:p?{kind:'preview',id:p}:null;}
     restoreExecutionMode(active?.kind,active?.id);
     if(active?.kind==='execution')await restoreBatch(active.id);else if(active?.kind==='product')await restoreProduct(active.id);else if(active?.kind==='preview')await restorePreview(previews.find(p=>p.id===active.id),params.get('store'));else if(!restoreIntake())selectSource('raw');
-    window.history.replaceState(null,'','/temu/listings');if(!config.stores.length){notice('请先配置浏览器、ERP 连接和店铺母稿。 ');const link=document.createElement('a');link.href='/settings';link.textContent='前往连接设置';$('listingNotice').append(link);}
-  }catch(e){notice(e.message,true);selectSource('raw');}finally{configReady=!!config;refreshStoreConfig();window.dispatchEvent(new Event('workbench-listing-ready'));}})();
+    window.history.replaceState(null,'','/temu/listings');if(importError)notice(importError,true);else if(!config.stores.length){notice('请先配置浏览器、ERP 连接和店铺母稿。 ');const link=document.createElement('a');link.href='/settings';link.textContent='前往连接设置';$('listingNotice').append(link);}
+  }catch(e){notice(e.message,true);selectSource('raw');}finally{configReady=!!config;if(importedOriginals)saveIntake();refreshStoreConfig();window.dispatchEvent(new Event('workbench-listing-ready'));}})();
 })();

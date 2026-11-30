@@ -51,7 +51,7 @@
   async function load(){if(loading)return;loading=true;try{snapshot=await api('/api/workspace');choices();if(window.ListingWorkspace?.getState().ready)useContext();}catch(e){report(e.message,true);}finally{loading=false;}}
   window.addEventListener('focus',load);window.addEventListener('storage',e=>{if(e.key==='workbench-settings-changed')load();});
   async function renderSource(){
-    if(!productId)return;
+    if(!productId||target==='temu'&&params.get('source')==='raw')return;
     const result=await api('/api/workspace/listing-source',{productId,platform:target,...(versionId?{versionId}:{})});
     if(target==='temu'){
       const query=new URLSearchParams({mode:'images',platform:'temu',...(result.groupId?{group:result.groupId}:{draft:result.draftId})});

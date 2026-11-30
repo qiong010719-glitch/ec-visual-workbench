@@ -128,11 +128,14 @@
     $('startSingleDesign').disabled = false;
     $('openImageEditor').disabled = !product;
     const batchQuery = new URLSearchParams(platform === 'amazon' ? {platform,view:'multisets'} : {mode:'images',platform});
-    if (product) batchQuery.set(platform === 'amazon' ? 'product' : 'workspaceProduct',product.id);
+    if (product) {
+      batchQuery.set(platform === 'amazon' ? 'product' : 'workspaceProduct',product.id);
+      if (platform === 'temu') batchQuery.set('source','raw');
+    }
     $('openBatchDesign').href = (platform === 'amazon' ? '/design?' : '/listings?') + batchQuery;
     $('openBatchDesign').innerHTML = (platform === 'amazon' ? '进入多套裂变' : '进入图片裂变上架') + ' <span aria-hidden="true">→</span>';
-    $('batchDesignDescription').textContent = platform === 'amazon' ? '进入亚马逊设计工作区的多套裂变功能，围绕同一商品制作不同方向的主图、附图和 A+。' : '进入上架中心的图片裂变模式，使用本地素材、商品母稿和已绑定店铺继续处理。';
-    $('batchDesignNote').textContent = platform === 'amazon' ? '沿用原有多套制作方式，完成后可到上架中心核对并导出资料包。' : '原图裂变、成品图片和工作台已有图片共用同一上架入口。';
+    $('batchDesignDescription').textContent = platform === 'amazon' ? '进入亚马逊设计工作区的多套裂变功能，围绕同一商品制作不同方向的主图、附图和 A+。' : '用商品原图开始新一轮裂变，在上架中心核对商品资料、选择店铺和母稿。';
+    $('batchDesignNote').textContent = platform === 'amazon' ? '沿用原有多套制作方式，完成后可到上架中心核对并导出资料包。' : product ? '将带入当前商品的原图、名称和卖点。' : '可先选择商品，或进入后从本地文件夹读取原图。';
     renderVersions(product);
     $('contextSaveStatus').textContent = '已与工作台同步';
     const url = new URL(location.href);

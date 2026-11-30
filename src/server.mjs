@@ -37,7 +37,7 @@ import {createDxmRequiredPlatformBrowser} from './dxm-required-platform-browser.
 import {COLLECTION_QUERY_REVISION} from './dxm-collection-query.mjs';
 
 export const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-export const WORKSPACE_REVISION='crossborder-category-search-20261127-1';
+export const WORKSPACE_REVISION='crossborder-raw-listing-source-20261130';
 const mimes = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.jpg':'image/jpeg','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml','.ico':'image/x-icon','.woff2':'font/woff2'};
 const validId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,120}$/.test(value);
 const uuid = () => crypto.randomUUID();
@@ -253,7 +253,7 @@ export function createWorkbench({dataDirectory = path.join(root, 'data'), config
   const singleDesign=createSingleDesign({store,configuration,imageAvailable:()=>!!provider||!!configuration.SUANZHOU_IMAGE_API_KEY,submitPlan,submitImages});
   const multisets=createMultiSetService({store,configuration,mediaDirectory,enqueue,submitPlan,submitImages,publicTask,retryDownload,directionPlanner,copyRewriter});
   const erp=createErpService({directory:path.join(dataDirectory,'erp'),mediaDirectory,store,multisets,configuration,adapter:erpAdapter,preferences});
-  const products=createProductBatches({store,mediaDirectory,saveImage,multisets,erp,preferences,configuration,titlePlanner,chineseTranslator,productRecognizer,imageAvailable:()=>!!provider||!!configuration.SUANZHOU_IMAGE_API_KEY});
+  const products=createProductBatches({store,mediaDirectory,saveImage,downloadImage:imageDownloader,getWorkspaceProduct:(id,options)=>workspace.getProduct(id,options),multisets,erp,preferences,configuration,titlePlanner,chineseTranslator,productRecognizer,imageAvailable:()=>!!provider||!!configuration.SUANZHOU_IMAGE_API_KEY});
   let freeSourcing,listingWorkflow;
   const sourcing=createSourcing({directory:path.join(dataDirectory,'sourcing'),configuration,preferences,client:sourcingClient,adapter:collectionAdapter,claimAdapter,listingPreparer,isOtherBusy:()=>erp.isBusy()||products.isBusy()||!!freeSourcing?.isBusy()||!!listingWorkflow?.isBusy()});
   freeSourcing=createFreeSourcing({directory:path.join(dataDirectory,'free-sourcing'),configuration,preferences,adapter:freeSourcingAdapter,collectionAdapter:freeCollectionAdapter,pluginAdapter:freePluginAdapter,isOtherBusy:()=>active>0||queue.length>0||erp.isBusy()||products.isBusy()||sourcing.isBusy()||!!listingWorkflow?.isBusy()});
@@ -355,9 +355,13 @@ export function createWorkbench({dataDirectory = path.join(root, 'data'), config
         if(request.method==='POST')return json(response,200,workspace.uiState(key,await body(request,4000000)));
       }
       if(pathname==='/api/workspace/listing-source'&&request.method==='POST'){
-        const payload=await body(request,1000000),product=workspace.view().products.find(p=>p.id===payload.productId);
-        if(!product)throw fail(404,'商品不存在');
+        const payload=await body(request,1000000);
         if(!['amazon','temu'].includes(payload.platform))throw fail(400,'请选择目标平台');
+        if(payload.source==='raw'){
+          if(payload.platform!=='temu')throw fail(400,'原图裂变上架仅支持 Temu');
+          return json(response,200,await products.importWorkspaceProduct(payload.productId));
+        }
+        const product=workspace.getProduct(payload.productId);
         const versions=product.versions.filter(v=>v.platform===payload.platform&&v.images?.length);
         const version=payload.versionId?versions.find(v=>v.id===payload.versionId):(versions.filter(v=>v.source?.kind!=='draft').at(-1)||versions.at(-1));
         if(!version)throw fail(400,'这件商品还没有所选平台的成品图片');

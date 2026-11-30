@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 ${workspaceApp} = $PSScriptRoot
 $workspaceUrl = 'http://127.0.0.1:4196'
-$expectedRevision = 'crossborder-category-search-20261127-1'
+$expectedRevision = 'crossborder-raw-listing-source-20261130'
 function Test-WorkbenchWindow([string]$executable) {
     if (-not ('WorkbenchLauncher.WindowState' -as [type])) {
         Add-Type -Namespace WorkbenchLauncher -Name WindowState -MemberDefinition @'
