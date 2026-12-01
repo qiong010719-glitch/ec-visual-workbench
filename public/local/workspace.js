@@ -206,7 +206,15 @@
     dialogError('productFormError',''); renderEditorImages(); $('productDialog').showModal();
   }
   function renderEditorImages() {
-    $('editProductImages').innerHTML = editor.images.length ? editor.images.map((item,index) => `<div class="ws-edit-image">${image(item, '', index === 0 ? '产品主体图' : '商品参考图')}<span>${escape(item.filename || (index === 0 ? '产品主体图' : `参考图 ${index + 1}`))}</span><button type="button" data-action="remove-image" data-index="${index}" aria-label="移除第 ${index + 1} 张图片">×</button></div>`).join('') : '<div class="ws-images-empty">可添加商品原图，也可以稍后在单品设计中上传。</div>';
+    const thumbnails = editor.images.map((item, index) => {
+      const role = index === 0 ? '产品主体图' : `参考图 ${index + 1}`;
+      const description = item.filename ? `${role}，${item.filename}` : role;
+      return `<div class="ws-edit-image" title="${escape(item.filename || role)}">
+        ${image(item, '', description)}
+        <button type="button" data-action="remove-image" data-index="${index}" title="移除图片" aria-label="移除第 ${index + 1} 张图片">×</button>
+      </div>`;
+    });
+    $('editProductImages').innerHTML = thumbnails.join('') || '<div class="ws-images-empty">可添加商品原图，也可以稍后在单品设计中上传。</div>';
   }
   function closeDialog(id) { if (busyDialog !== id) $(id)?.close(); }
   function setDialogBusy(id, busy, label) {
