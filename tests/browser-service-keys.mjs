@@ -11,7 +11,7 @@ const output=path.join(fixture.dir,'service-keys');
 let browser,page;
 const errors=[],external=[],writes=[],modelWrites=[];let rejectNext=false;
 const keys={SUANZHOU_IMAGE_API_KEY:'sk-img-fixture-img',PLANNER_API_KEY:'sk-txt-fixture-txt',SUANZHOU_VIDEO_API_KEY:'sk-12345678',APIFY_API_TOKEN:'apify-fixture-key'};
-const previews={SUANZHOU_IMAGE_API_KEY:'sk-img...img',PLANNER_API_KEY:'sk-txt...txt',SUANZHOU_VIDEO_API_KEY:'sk-...',APIFY_API_TOKEN:'api...key'};
+const previews={SUANZHOU_IMAGE_API_KEY:'sk-img......img',PLANNER_API_KEY:'sk-txt......txt',SUANZHOU_VIDEO_API_KEY:'sk-......',APIFY_API_TOKEN:'api......key'};
 const field=name=>page.locator(`#modelForm [name="${name}"]`);
 const idle=()=>page.waitForFunction(()=>!document.querySelector('#settingsPage').inert);
 async function assertPreviews(expected){
@@ -63,7 +63,7 @@ try{
     for(const file of ['settings.json','secrets.json'])assert.equal(fs.readFileSync(path.join(fixture.dir,'data/preferences',file),'utf8').includes(value),false);
   }
   const bindings={browsers:settings.browsers,erpConnections:settings.erpConnections,stores:settings.stores};
-  const replacement='sk-new-fixture-end',updated={...previews,SUANZHOU_IMAGE_API_KEY:'sk-new...end'};
+  const replacement='sk-new-fixture-end',updated={...previews,SUANZHOU_IMAGE_API_KEY:'sk-new......end'};
   await field('SUANZHOU_IMAGE_API_KEY').fill(replacement);
   await page.locator('#modelForm button[type="submit"]').click();await idle();
   await assertPreviews(updated);

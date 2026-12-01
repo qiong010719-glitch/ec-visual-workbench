@@ -11,7 +11,7 @@ test('four service keys persist independently while built-in connection settings
   const codec={encode:v=>Buffer.from(v).toString('base64'),decode:v=>Buffer.from(v,'base64').toString()};
   const configuration={},settings=createSettings({directory,configuration,codec});
   const keys={SUANZHOU_IMAGE_API_KEY:'sk-img-fixture-one',PLANNER_API_KEY:'sk-txt-fixture-two',SUANZHOU_VIDEO_API_KEY:'sk-12345678',APIFY_API_TOKEN:'apify-fixture-token'};
-  const previews={SUANZHOU_IMAGE_API_KEY:'sk-img...one',PLANNER_API_KEY:'sk-txt...two',SUANZHOU_VIDEO_API_KEY:'sk-...',APIFY_API_TOKEN:'api...ken'};
+  const previews={SUANZHOU_IMAGE_API_KEY:'sk-img......one',PLANNER_API_KEY:'sk-txt......two',SUANZHOU_VIDEO_API_KEY:'sk-......',APIFY_API_TOKEN:'api......ken'};
   for(const name of Object.keys(keys))assert.equal(settings.view().models[name+'Preview'],'');
   const saved=settings.update({revision:0,models:keys});
   for(const [name,value] of Object.entries(keys)){
@@ -26,7 +26,7 @@ test('four service keys persist independently while built-in connection settings
   }
   const replaced=restored.update({revision:saved.revision,models:{SUANZHOU_IMAGE_API_KEY:'sk-123456789',PLANNER_API_KEY:'   ',SUANZHOU_VIDEO_API_KEY:'',APIFY_API_TOKEN:''}});
   assert.equal(restoredConfig.SUANZHOU_IMAGE_API_KEY,'sk-123456789');
-  assert.equal(replaced.models.SUANZHOU_IMAGE_API_KEYPreview,'sk-123...789');
+  assert.equal(replaced.models.SUANZHOU_IMAGE_API_KEYPreview,'sk-123......789');
   for(const name of ['PLANNER_API_KEY','SUANZHOU_VIDEO_API_KEY','APIFY_API_TOKEN'])assert.equal(restoredConfig[name],keys[name]);
   const baseline=restored.view(),files=['settings.json','secrets.json'].map(file=>fs.readFileSync(path.join(directory,file),'utf8'));
   for(const field of ['SUANZHOU_IMAGE_BASE_URL','SUANZHOU_IMAGE_MODEL','PLANNER_BASE_URL','PLANNER_MODEL','TITLE_MODEL','PLANNER_API_FORMAT','TITLE_API_FORMAT','PLANNER_REASONING_EFFORT','PLANNER_TIMEOUT_MS','APIFY_TOKEN_FILE','VIDEO_MODEL']){
@@ -50,9 +50,9 @@ test('旧版密钥文件和环境配置直接生成预览，其他凭证只返�
   const configuration={SUANZHOU_IMAGE_API_KEY:'fixture-ignore-this-image',PLANNER_API_KEY:'sk-env-fixture-key',APIFY_API_TOKEN:'12345678'};
   const inherited=Object.values(configuration);
   const {models}=createSettings({directory,configuration,codec}).view();
-  assert.equal(models.SUANZHOU_IMAGE_API_KEYPreview,'sk-old...img');
-  assert.equal(models.PLANNER_API_KEYPreview,'sk-env...key');
-  assert.equal(models.APIFY_API_TOKENPreview,'...');
+  assert.equal(models.SUANZHOU_IMAGE_API_KEYPreview,'sk-old......img');
+  assert.equal(models.PLANNER_API_KEYPreview,'sk-env......key');
+  assert.equal(models.APIFY_API_TOKENPreview,'......');
   assert.equal(models.SUANZHOU_VIDEO_API_KEYPreview,'');
   for(const name of ['GB_APP_KEY','GB_APP_SECRET','SADCAPTCHA_API_KEY']){
     assert.equal(models[name+'Configured'],true);assert.equal(Object.hasOwn(models,name+'Preview'),false);

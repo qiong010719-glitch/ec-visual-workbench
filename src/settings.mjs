@@ -18,7 +18,8 @@ function serviceKeyPreview(value){
   const prefix=value.startsWith('sk-')?'sk-':'';
   const body=value.slice(prefix.length);
   // 短密钥只显示掩码，避免首尾片段拼出大部分密钥。
-  const preview=body.length>=9 ? prefix+body.slice(0,3)+'...'+body.slice(-3) : prefix+'...';
+  const mask='......';
+  const preview=body.length>=9 ? prefix+body.slice(0,3)+mask+body.slice(-3) : prefix+mask;
   return preview===value?'••••':preview;
 }
 function protect(value,decode=false){
