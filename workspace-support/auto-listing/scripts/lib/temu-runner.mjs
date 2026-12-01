@@ -6,7 +6,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {connection,workConnection,connect,pageById,poll,config,root} from './bit-cdp.mjs';
 import {readPage} from '../inspect-draft.mjs';
-import {mainImageLimits,validateMainImageCount} from './erp-image-rules.mjs';
+import {isErpProductImage,withoutGalleryPlaceholders,mainImageLimits,validateMainImageCount} from './erp-image-rules.mjs';
 import {createDraftSession} from './draft-session.mjs';
 import {navigateAndWait,navigating,readAutomationState} from './erp-page-state.mjs';
 export {createDraftSession} from './draft-session.mjs';
@@ -132,15 +132,31 @@ export async function checkRejectedDraft({store,row,browserConfig,evidenceDirect
 }
 
 async function readDraft(page,store,id,expected){
+  if(expected.carouselReadIssue)throw new Error(expected.carouselReadIssue);
   const expectedState=stable(expected,expected);
+  const legacySnapshot=!Array.isArray(expected.inheritedMainImages);
   await navigateAndWait(page,'https://www.dianxiaomi.com/web/popTemu/edit?id='+id,({id,count})=>location.pathname==='/web/popTemu/edit'&&new URL(location.href).searchParams.get('id')===id
     &&[...document.getElementsByName('variationSku')].filter(el=>el.getClientRects().length).length===count
     &&document.getElementsByName('stock').length>0,{id,count:expected.variantFields.variationSku.length},{label:'核验页完整加载'});
   await checkAccount(page,store);
   return poll(()=>navigating(async()=>{
-    const actual=await page.evaluate(readPage,{...store,draftId:id});
-    if(actual.skuCoverageIssue)throw new Error(actual.skuCoverageIssue);
-    return isDeepStrictEqual(stable(actual,expected),expectedState)?actual:null;
+    const actual=await page.evaluate(readPage,{...store,draftId:id,legacyCarouselChecks:legacySnapshot});
+    if(actual.skuCoverageIssue || actual.carouselReadIssue)throw new Error(actual.skuCoverageIssue || actual.carouselReadIssue);
+    // 原稿既要保持全部图片，也要保持将被引用的图片及顺序。旧快照沿用原有证据。
+    if(id===store.draftId && expected.inheritedMainImages && !isDeepStrictEqual(actual.inheritedMainImages,expected.inheritedMainImages))return null;
+    const actualState=stable(actual,expected);
+    if(isDeepStrictEqual(actualState,expectedState))return actual;
+    if(legacySnapshot){
+      // 旧版只记录原图床的主图和详情。只有其余证据全部吻合时才提示这一特定缺口。
+      const {mainImages,detailImages}=actualState.media;
+      const previouslyRecorded=urls=>urls.filter(url=>!url.startsWith('https://img.cdnfe.com/'));
+      const oldMedia={...actualState.media,mainImages:previouslyRecorded(mainImages),detailImages:previouslyRecorded(detailImages)};
+      if(isDeepStrictEqual({...actualState,media:oldMedia},expectedState)){
+        const subject=id===store.draftId?'母稿':'新草稿';
+        throw new Error(`${subject}当前有历史快照未记录的 CDN 主图或详情图，无法确认这些图片当时是否已存在。请人工核对历史证据。`);
+      }
+    }
+    return null;
   }),{timeout:30000,label:id===store.draftId?'母稿内容与执行前快照一致':'新草稿内容与保存前快照一致（含 SKU 预览图）'});
 }
 
@@ -198,10 +214,9 @@ export async function uploadMainImages(page,images,identity,{timeout=60000}={}){
       };
     },{...identity,skuCodes:identity.skuCodes||[identity.sku]});}catch(e){if(!/Execution context was destroyed|Cannot find context|Inspected target navigated|Cannot find default execution context/i.test(e.message))throw e;}
     if(!state?.same)throw Object.assign(new Error('编辑页在上传期间刷新或发生变化，已停止；尚未提交保存，请核对失败页后继续。'),{code:'ERP_EDITOR_RESET'});
-    return state.urls;
+    return withoutGalleryPlaceholders(state.urls);
   };
-  await read();
-  equal(await page.evaluate(()=>document.querySelectorAll('.mainImage .img-list img').length),0,'新稿已有主图，请核对');
+  equal((await read()).length,0,'新稿已有主图，请核对');
   // Upload one at a time so completion order cannot reorder the gallery.
   const urls=[];
   for(const im of images){
@@ -213,7 +228,7 @@ export async function uploadMainImages(page,images,identity,{timeout=60000}={}){
     const {nodeId}=await page.send('DOM.querySelector',{nodeId:document.root.nodeId,selector:'#localFileUploadInp'});
     if(!nodeId)throw new Error('没有找到主图上传控件');
     await page.send('DOM.setFileInputFiles',{nodeId,files:[im.file]});
-    const next=await poll(async()=>{const a=await read();return a.length===urls.length+1&&a.every(u=>u.startsWith('https://wxalbum-10001658-file.dianxiaomi.com/'))?a:null;},{timeout,label:`第 ${urls.length+1} 张主图上传完成`});
+    const next=await poll(async()=>{const a=await read();return a.length===urls.length+1&&a.every(isErpProductImage)?a:null;},{timeout,label:`第 ${urls.length+1} 张主图上传完成`});
     equal(next.slice(0,-1),urls,'上传期间主图顺序改变');
     const response=await fetch(next.at(-1),{signal:AbortSignal.timeout(30000),redirect:'error'});
     if(!response.ok||sha(Buffer.from(await response.arrayBuffer()))!==im.sha256)throw new Error('上传图片与本地执行文件不一致，未保存商品');
@@ -269,10 +284,11 @@ export async function runDraft({store,row,browserKey,browserConfig=config,onProg
     }
     progress('clearing-description','清空副本继承的旧详情');await clearInheritedDescription(page,extra.description);
     progress('clearing-images','清空副本继承的旧主图');
-    await clearInheritedMainImages(page,mother.media.mainImages);
+    await clearInheritedMainImages(page,copy.media.mainImages);
     progress('uploading','上传新主图');const urls=await uploadMainImages(page,row.images,{motherId:store.draftId,attemptToken,sku:row.sku,skuCodes:codes});
     progress('description','将主图写入详情');await fillEmptyDescriptionFromMainImages(page);
     const prepared=await page.evaluate(readPage,{...store,isNew:true,quoteSourceId:store.draftId});
+    if(prepared.carouselReadIssue)throw new Error(prepared.carouselReadIssue);
     equal(value(prepared,'产品标题'),row.title);equal(value(prepared,'英文标题'),row.englishTitle);equal(value(prepared,'产品货号'),row.productCode);
     equal(prepared.media.mainImages,urls);equal(prepared.media.detailImages,urls);
     equal([...prepared.media.skuPreviewImages].sort(),[...mother.media.skuPreviewImages].sort(),'SKU 预览图与母稿不同');

@@ -1,3 +1,13 @@
+// 仅接受店小秘的实际商品图片，排除添加图片按钮的占位资源。
+export function isErpProductImage(url) {
+  return typeof url==='string' && /^https:\/\/(?:wxalbum-10001658-file\.dianxiaomi\.com|img\.cdnfe\.com)\/(?!assets\/addImg-).+/.test(url);
+}
+
+// 保留来源未知的图片，让调用方在比较完整列表时发现差异。
+export function withoutGalleryPlaceholders(urls) {
+  return urls.filter(url => !/^https:\/\/(?:wxalbum-10001658-file\.dianxiaomi\.com|img\.cdnfe\.com)\/assets\/addImg-/.test(url));
+}
+
 export function mainImageLimits(text) {
   const minimum=String(text||'').match(/最少选用\s*(\d+)\s*张/);
   const maximum=String(text||'').match(/最多选用\s*(\d+)\s*张/);

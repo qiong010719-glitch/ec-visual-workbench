@@ -55,6 +55,37 @@ export function readPage(expected) {
     warehouses:[...document.querySelectorAll('.in-selector.ant-select-multiple.ant-select-allow-clear .ant-select-selection-item')].map(e=>e.getAttribute('title')||e.querySelector('[title]')?.getAttribute('title')||e.textContent.trim()),
     description:{images:[...document.querySelectorAll('#wirelessDescContentBox img:not(.smt-page-empty)')].map(e=>e.src),text:document.querySelector('#wirelessDescContentBox')?.innerText.trim()||''}
   };
+  // 按页面顺序记录选中的轮播图。引用副本可以包含这些图，同时清空选图框。
+  const imageKind = src => {
+    const path = /^https:\/\/(?:wxalbum-10001658-file\.dianxiaomi\.com|img\.cdnfe\.com)\/(.+)/.exec(src)?.[1];
+    if (!path) return 'unknown';
+    return path.startsWith('assets/addImg-') ? 'placeholder' : 'product';
+  };
+  const imageCheckbox = '.image-checkbox-in-box input[type="checkbox"]';
+  const mainImages = [], selectedMainImages = [];
+  const imageChoices = new Set();
+  let carouselReadIssue = '';
+  for (const img of document.querySelectorAll('.mainImage .img-list img')) {
+    const card = img.closest('.img-item');
+    const kind = imageKind(img.src);
+    if (kind !== 'product') {
+      if (kind === 'unknown' && card && img.matches('.img-css')) {
+        carouselReadIssue = '轮播图中有尚未识别的商品图片地址，请重新读取后核对';
+      }
+      continue;
+    }
+    mainImages.push(img.src);
+    const choices = card?.querySelectorAll(imageCheckbox);
+    if (choices?.length) {
+      if (choices.length !== 1 || imageChoices.has(choices[0])) carouselReadIssue = '轮播图与选图框无法一一对应，请核对图片列表';
+      imageChoices.add(choices[0]);
+      if (choices[0].checked) selectedMainImages.push(img.src);
+    }
+  }
+  if (imageChoices.size && imageChoices.size !== mainImages.length) carouselReadIssue = '部分轮播图无法对应选图框，请核对图片列表';
+  const inheritedMainImages = selectedMainImages.length ? selectedMainImages : mainImages;
+  const carouselToggle = el => el.matches('.mainImage .img-list .img-item ' + imageCheckbox)
+    || (el.matches('.mainImage .batch-image-selection-bar input[type="checkbox"]') && clean(el.closest('label')?.textContent) === '全选');
   const items = [...document.querySelectorAll('.ant-form-item')].filter(visible).map(item => {
     const label = clean(item.querySelector('.ant-form-item-label')?.textContent).replace(/[：:*]/g, '').trim();
     if (!label || /token|password|secret|cookie|csrf|密码|密钥/i.test(label)) return null;
@@ -64,7 +95,9 @@ export function readPage(expected) {
       .filter(el => !/token|password|secret|cookie|csrf/i.test(`${el.name} ${el.id}`))
       .map(el => ({ name: el.name || null, value: el.value }));
     const selections = [...item.querySelectorAll('.ant-select-selection-item')].filter(belongs).map(el => clean(el.textContent));
-    const checked = [...item.querySelectorAll('input:checked')].filter(belongs).map(el => clean(el.closest('label')?.textContent));
+    const checked = [...item.querySelectorAll('input:checked')].filter(belongs)
+      .filter(el => expected.legacyCarouselChecks || !carouselToggle(el))
+      .map(el => clean(el.closest('label')?.textContent));
     const placeholders = [...item.querySelectorAll('.ant-select-selection-placeholder')].filter(belongs).map(el => clean(el.textContent));
     return { label, controls, selections, checked, placeholders };
   }).filter(Boolean);
@@ -83,14 +116,12 @@ export function readPage(expected) {
     .map(el => ({ width: el.naturalWidth, height: el.naturalHeight }));
   const warehouseTables = [...document.querySelectorAll('table')].filter(el => visible(el) && clean(el.innerText).includes('库存'));
   const warehouseContext = warehouseTables.map(el => clean(el.innerText).slice(0,700));
-  const uploadedImage = /^https:\/\/wxalbum-10001658-file\.dianxiaomi\.com\//;
-  const skuPreview = /^https:\/\/(?:wxalbum-10001658-file\.dianxiaomi\.com|img\.cdnfe\.com)\/(?!assets\/addImg-).+/;
-  const imageUrls = (selector, source) => [...document.querySelectorAll(selector)]
-    .map(el => el.src).filter(src => source.test(src));
+  const imageUrls = selector => [...document.querySelectorAll(selector)]
+    .map(el => el.src).filter(src => imageKind(src) === 'product');
   const media = {
-    mainImages: imageUrls('.mainImage .img-list img', uploadedImage),
-    skuPreviewImages: imageUrls('.sku-image img', skuPreview),
-    detailImages: imageUrls('#wirelessDescContentBox img', uploadedImage)
+    mainImages,
+    skuPreviewImages: imageUrls('.sku-image img'),
+    detailImages: imageUrls('#wirelessDescContentBox img:not(.smt-page-empty)')
   };
   const active = variants.filter(v => v.values.length);
   const explicitlyUnvaried = items.some(item =>
@@ -180,7 +211,7 @@ export function readPage(expected) {
       else if (!inputs.length && skuInputs.length === 1 && variantFields[name].length === 1) fields[name] = variantFields[name][0];
     }
     const previews = [...new Set(cells)].flatMap(cell => [...cell.querySelectorAll('img')]
-      .filter(img => img.closest('.sku-image') && skuPreview.test(img.src)).map(img => img.src));
+      .filter(img => img.closest('.sku-image') && imageKind(img.src) === 'product').map(img => img.src));
     return {specs,fields,previewImages:skuInputs.length === 1 ? media.skuPreviewImages : previews};
   });
   const canonicalWarehouseContext = skuInputs.length <= 1 ? warehouseContext : warehouseTables.map(table => {
@@ -192,7 +223,7 @@ export function readPage(expected) {
     return JSON.stringify([rows.filter(row=>!skuLines.includes(row)).map(line), skuLines.map(line).sort()]);
   });
   return { draftId: expected.isNew ? null : expected.draftId, url: location.origin + location.pathname + (expected.isNew ? '' : '?id=' + expected.draftId),
-    title: document.title, store, site, items, variantFields, variants, explicitlyUnvaried, skuCoverageIssue, skuRows, imageDimensions, warehouseContext, canonicalWarehouseContext, media };
+    title: document.title, store, site, items, variantFields, variants, explicitlyUnvaried, skuCoverageIssue, skuRows, imageDimensions, warehouseContext, canonicalWarehouseContext, media, inheritedMainImages, carouselReadIssue };
 }
 
 async function evaluateReadOnly(wsUrl, expression) {

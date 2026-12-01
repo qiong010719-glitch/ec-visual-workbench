@@ -28,7 +28,8 @@ async function runnerFixture(t){
   const browserConfig={key:'fixture',name:'隔离浏览器',browserId:'fixture',browserSequence:1,localApi:bitOrigin};
   const bitReplies={'/health':{},'/browser/list':{list:[{id:'fixture'}]},'/browser/pids':{fixture:1},'/browser/open':{http:cdpOrigin,ws:'ws://127.0.0.1:'+port+wsPath}};
   const imageHost='https://wxalbum-10001658-file.dianxiaomi.com/',motherId='12345678';
-  const skuPreview='https://img.cdnfe.com/product/mother-sku.png';
+  const cdnHost='https://img.cdnfe.com/product/';
+  const skuPreview=cdnHost+'mother-sku.png';
   const mother={title:'Mother',englishTitle:'Mother English',code:'MOTHER',sku:'MOTHER-SKU',price:'18',skuPreview,main:[imageHost+'source.png'],details:[]};
   const scenario={afterSave:()=>{},duplicateSku:null,pendingDraftId:null,uploadBytes:bytes};
   const originalFetch=globalThis.fetch;
@@ -36,7 +37,7 @@ async function runnerFixture(t){
     const target=new URL(url);
     if(target.origin===bitOrigin&&Object.hasOwn(bitReplies,target.pathname))return Response.json({success:true,data:bitReplies[target.pathname]});
     if(target.href===cdpOrigin+'/json/list')return originalFetch(url,options);
-    assert.ok(target.href.startsWith(imageHost),'unexpected network: '+url);
+    assert.ok(target.href.startsWith(imageHost)||target.href.startsWith(cdnHost),'unexpected network: '+url);
     return new Response(scenario.uploadBytes);
   };
   t.after(()=>{globalThis.fetch=originalFetch;});
@@ -47,6 +48,15 @@ async function runnerFixture(t){
   const field=(label,content)=>`<div class="ant-form-item"><label class="ant-form-item-label">${label}</label>${content}</div>`;
   const selection=value=>`<span class="ant-select-selection-item">${value}</span>`;
   const img=url=>`<img src="${url}">`;
+  const placeholder=() => scenario.galleryPlaceholder ? '<img class="add-placeholder" src="https://img.cdnfe.com/assets/addImg-fixture.svg">' : '';
+  function carousel(data,quoted){
+    const urls=quoted&&data.selectedMain ? data.selectedMain : data.main;
+    return urls.map(url=>{
+      const checked=!quoted&&data.selectedMain?.includes(url);
+      const box=data.selectedMain?`<label class="image-checkbox-in-box"><input type="checkbox" ${checked?'checked':''}></label>`:'';
+      return `<div class="single-image img-item"><div class="image-checkbox-in-box-wrap"><img class="img-css" src="${url}">${box}</div><a class="icon_delete" onclick="this.parentElement.remove()">删除</a></div>`;
+    }).join('');
+  }
   const form=(data,quoted)=>`<meta charset="utf-8"><style>
     body{font:14px sans-serif;margin:12px}input{width:180px}button{min-width:90px;height:30px}img{width:35px;height:35px}#wirelessDescBox{width:500px;min-height:100px;background:#eee}.mainImage{width:600px}.mainImage .img-list{display:flex}.upload-trigger,.menu-button,.batch-trigger{position:relative;display:inline-block;min-width:130px;min-height:30px;background:#ddd}
     .popup{display:none;position:absolute;left:0;top:25px;min-width:150px;background:#eee;z-index:50;padding:6px}.upload-trigger:hover>.popup,.menu-button:hover>.popup,.batch-trigger:hover>.popup{display:block}
@@ -58,22 +68,23 @@ async function runnerFixture(t){
     <div class="in-selector ant-select-multiple ant-select-allow-clear">${selection('加拿大仓')}</div>
     ${data.variantRows?variantTable(data.variants,data.variantRows.map(row=>({...row,fields:{...row.fields,stock:quoted?'':row.fields.stock}}))):
       ['variationSku','price','skuLength','skuWidth','skuHeight','weight','stock','identifierCode'].map(n=>`<input name="${n}" value="${n==='variationSku'?data.sku:n==='price'?data.price:n==='stock'&&quoted?'':'10'}">`).join('')+'<div class="sku-image">'+img(data.skuPreview)+'</div>'}
-    <div class="mainImage"><div class="upload-trigger"><button>选择图片</button><div class="popup" role="menuitem" onclick="chooseFile()">本地图片</div></div><div class="img-list">${data.main.map(u=>`<div>${img(u)}<a class="icon_delete" onclick="this.parentElement.remove()">删除</a></div>`).join('')}</div></div>
+    <div class="ant-form-item mainImage"><label class="ant-form-item-label">产品轮播图</label><div class="upload-trigger"><button>选择图片</button><div class="popup" role="menuitem" onclick="chooseFile()">本地图片</div></div><div class="img-list">${placeholder()}${carousel(data,quoted)}</div></div>
     <div id="wirelessDescBox"><div id="baiduStatisticsSmtNewEditorEditClickNum"><button onclick="openEditor()">编辑描述</button></div><div id="wirelessDescContentBox">${data.details.map(img).join('')}</div></div>
     <button onclick="saveProduct()">保存</button>
     <script>
-    const imageHost=${JSON.stringify(imageHost)};
+    const imageHost=${JSON.stringify(scenario.uploadHost||imageHost)};
     const urls=selector=>Array.from(document.querySelectorAll(selector),e=>e.src);
     const images=list=>list.map(u=>'<img src="'+u+'">').join('');
-    function chooseFile(){const input=document.createElement('input');input.type='file';input.id='localFileUploadInp';document.body.appendChild(input);input.onchange=()=>setTimeout(()=>{document.querySelector('.mainImage .img-list').innerHTML=images([imageHost+document.querySelector('#code').value+'.png']);input.remove()},200);}
+    const productUrls=()=>urls('.mainImage .img-list img:not(.add-placeholder)');
+    function chooseFile(){const input=document.createElement('input');input.type='file';input.id='localFileUploadInp';document.body.appendChild(input);input.onchange=()=>setTimeout(()=>{document.querySelector('.mainImage .img-list').innerHTML=${JSON.stringify(placeholder())}+images([imageHost+document.querySelector('#code').value+'.png']);input.remove()},200);}
     function openEditor(){const modal=document.createElement('div');modal.className='ant-modal editor';modal.innerHTML='<div class="smt-content-center"><div class="menu-button">批量操作<div class="popup custom-batch-btn"><li onclick="openBatch()">批量传图</li></div></div><div class="desc-img-box"></div></div><button onclick="saveDescription()">保存</button>';document.body.appendChild(modal);}
     function openBatch(){const box=document.createElement('div');box.className='batch-smt-image-content';box.innerHTML='<div class="batch-trigger"><button>选择图片</button><div class="popup" role="menuitem" onclick="openPicker()">引用产品轮播图</div></div><div class="img-list"></div>';document.querySelector('.editor').appendChild(box);document.querySelector('.editor').insertAdjacentHTML('beforeend','<button id="confirm-batch" onclick="confirmBatch()">确定</button>');}
-    function openPicker(){const modal=document.createElement('div');modal.className='ant-modal picker';modal.innerHTML='引用产品图片'+urls('.mainImage .img-list img').map(u=>'<div class="img-item"><label class="label" onclick="selectImage(this)">'+images([u])+'</label></div>').join('')+'<div class="selected-box"></div><button onclick="confirmPicker()">选择</button>';document.body.appendChild(modal);}
+    function openPicker(){const modal=document.createElement('div');modal.className='ant-modal picker';modal.innerHTML='引用产品图片'+productUrls().map(u=>'<div class="img-item"><label class="label" onclick="selectImage(this)">'+images([u])+'</label></div>').join('')+'<div class="selected-box"></div><button onclick="confirmPicker()">选择</button>';document.body.appendChild(modal);}
     function selectImage(label){const u=label.querySelector('img').src;setTimeout(()=>document.querySelector('.selected-box').insertAdjacentHTML('beforeend',images([u])),100);}
     function confirmPicker(){document.querySelector('.batch-smt-image-content .img-list').innerHTML=images(urls('.selected-box img'));document.querySelector('.picker').remove();}
     function confirmBatch(){document.querySelector('.desc-img-box').innerHTML=images(urls('.batch-smt-image-content .img-list img'));document.querySelector('.batch-smt-image-content').remove();document.querySelector('#confirm-batch').remove();}
     function saveDescription(){document.querySelector('#wirelessDescContentBox').innerHTML=images(urls('.desc-img-box img'));document.querySelector('.editor').remove();}
-    async function saveProduct(){const data={title:document.querySelector('#title').value,englishTitle:document.querySelector('#englishTitle').value,code:document.querySelector('#code').value,sku:document.querySelector('[name=variationSku]').value,price:document.querySelector('[name=price]').value,skuPreview:document.querySelector('.sku-image img').src,main:urls('.mainImage .img-list img'),details:urls('#wirelessDescContentBox img')};
+    async function saveProduct(){const data={title:document.querySelector('#title').value,englishTitle:document.querySelector('#englishTitle').value,code:document.querySelector('#code').value,sku:document.querySelector('[name=variationSku]').value,price:document.querySelector('[name=price]').value,skuPreview:document.querySelector('.sku-image img').src,main:productUrls(),details:urls('#wirelessDescContentBox img')};
       if(document.querySelector('#skuMatrix')){
         data.variants=${JSON.stringify(data.variants||[])};
         data.variantRows=[...document.querySelectorAll('#skuMatrix tbody tr')].map(tr=>({
@@ -86,7 +97,7 @@ async function runnerFixture(t){
     </script>`;
   await context.route('**/*',async route=>{
     const u=new URL(route.request().url());assert.equal(route.request().method(),'GET');
-    if(u.href===skuPreview||u.origin===new URL(imageHost).origin)return route.fulfill({contentType:'image/png',body:bytes});
+    if(u.origin===new URL(cdnHost).origin||u.origin===new URL(imageHost).origin)return route.fulfill({contentType:'image/png',body:bytes});
     assert.equal(u.hostname,'www.dianxiaomi.com');
     navigations.push({page:route.request().frame().page(),path:u.pathname,id:u.searchParams.get('id')});
     if(u.pathname.endsWith('/offline')){
@@ -104,7 +115,7 @@ async function runnerFixture(t){
     throw new Error(method);
   },close(){}}),pageById:async(_info,id)=>({send:(...args)=>targets.get(id).cdp.send(...args),evaluate:(...args)=>targets.get(id).page.evaluate(...args),close(){}})};
   const store={draftId:motherId,expectedStore:'店铺1',expectedSite:'加拿大站'};
-  return {directory,bytes,imageFile,saves,saved,navigations,created,transport,targets,store,mother,scenario,browserConfig,imageHost,skuPreview};
+  return {directory,bytes,imageFile,saves,saved,navigations,created,transport,targets,store,mother,scenario,browserConfig,imageHost,cdnHost,skuPreview};
 }
 
 test('专用窗口首次打开时账号待核对，读到登录账号后再判断是否匹配',async t=>{
@@ -125,18 +136,30 @@ test('专用窗口首次打开时账号待核对，读到登录账号后再判�
 });
 
 test('real runner saves and verifies three fixture products using two tabs and no editor verification detours',async t=>{
-  const {directory,bytes,imageFile,saves,navigations,created,transport,targets,store,imageHost,skuPreview}=await runnerFixture(t);
+  const {directory,bytes,imageFile,saves,saved,navigations,created,transport,targets,store,imageHost,cdnHost,skuPreview,mother,scenario}=await runnerFixture(t);
+  mother.main=Array.from({length:7},(_,i)=>cdnHost+'carousel-'+i+'.png');
+  mother.selectedMain=mother.main.slice(0,6);
   const motherId=store.draftId,draftSession=await createDraftSession({},transport);
   for(let i=1;i<=3;i++){
+    scenario.uploadHost=i===1?cdnHost:imageHost;
+    scenario.galleryPlaceholder=i===2;
     const row={productCode:'ITEM'+i,sku:'ITEM'+i+'-SKU',title:'Product '+i,englishTitle:'English '+i,images:[{file:imageFile,name:'image.png',sha256:crypto.createHash('sha256').update(bytes).digest('hex')}]};
     const evidenceDirectory=path.join(directory,'runs','batch',row.productCode);
     const result=await runDraft({store,row,browserKey:'fixture',browserConfig:{key:'fixture'},draftSession,evidenceDirectory,onProgress:(_phase,detail)=>Object.assign(row,detail)});
     assert.equal(result.sourceUnchanged,true);assert.equal(result.published,false);assert.equal(result.checks.uniquePendingSku,true);
     const {motherAfter,readback}=JSON.parse(fs.readFileSync(path.join(evidenceDirectory,'verification.json'),'utf8'));
     assert.deepEqual(motherAfter.media.skuPreviewImages,[skuPreview]);
+    assert.deepEqual(motherAfter.media.mainImages,mother.main);
+    assert.deepEqual(motherAfter.inheritedMainImages,mother.selectedMain);
     assert.deepEqual(readback.media.skuPreviewImages,[skuPreview]);
-    assert.deepEqual(readback.media.mainImages,[imageHost+row.productCode+'.png']);
+    assert.deepEqual(readback.media.mainImages,[scenario.uploadHost+row.productCode+'.png']);
     assert.deepEqual(readback.media.detailImages,readback.media.mainImages);
+    if(i===2){
+      const main=saved.get(result.draftId).main;
+      main.push('data:image/png;base64,'+bytes.toString('base64'));
+      await assert.rejects(reconcileDraft({store,row,draftId:result.draftId,draftSession,evidenceDirectory}),/尚未识别的商品图片/);
+      main.pop();
+    }
   }
   assert.deepEqual(saves,['ITEM1-SKU','ITEM2-SKU','ITEM3-SKU']);assert.equal(created.length,2);
   const editor=created.find(c=>!c.background).page;
@@ -152,6 +175,40 @@ async function waitForBatch(service,id){
   }
   return service.get(id);
 }
+
+test('历史快照仍逐张核对已记录图片，额外的 CDN 主图或详情图需要人工核对',async t=>{
+  const f=await runnerFixture(t);
+  const draftSession=await createDraftSession({},f.transport);
+  t.after(()=>draftSession.close());
+  const row={productCode:'LEGACY',sku:'LEGACY-SKU',title:'历史商品',englishTitle:'Legacy product',
+    images:[{file:f.imageFile,name:'image.png',sha256:crypto.createHash('sha256').update(f.bytes).digest('hex')}]};
+  const evidenceDirectory=path.join(f.directory,'runs','batch',row.productCode);
+  const args={store:f.store,row,draftSession,evidenceDirectory};
+  const {draftId}=await runDraft({...args,browserKey:'fixture',browserConfig:f.browserConfig});
+  const preparedFile=path.join(evidenceDirectory,'prepared.json');
+  const prepared=JSON.parse(fs.readFileSync(preparedFile,'utf8'));
+  delete prepared.inheritedMainImages;
+  fs.writeFileSync(preparedFile,JSON.stringify(prepared));
+  const motherFile=path.join(evidenceDirectory,'mother-before.json');
+  const evidence=JSON.parse(fs.readFileSync(motherFile,'utf8'));
+  delete evidence.mother.inheritedMainImages;
+  fs.writeFileSync(motherFile,JSON.stringify(evidence));
+  const recover=()=>reconcileDraft({...args,draftId});
+  assert.equal((await recover()).reconciled,true);
+  const saved=f.saved.get(draftId),extra=f.cdnHost+'additional.png';
+  for(const field of ['main','details']){
+    saved[field].push(extra);
+    await assert.rejects(recover(),/新草稿.*人工核对历史证据/);
+    saved[field].pop();
+  }
+  f.mother.main.push(extra);
+  await assert.rejects(recover(),/母稿.*人工核对历史证据/);
+  f.mother.main.pop();
+  // 替换历史中已有的图片，即使新地址同样来自 CDN，也属于真实的不一致。
+  saved.main=[extra];
+  await assert.rejects(recover(),error=>error.code==='ERP_WAIT_TIMEOUT'&&error.waitLabel.includes('新草稿'));
+  assert.deepEqual(f.saves,[row.sku]);
+});
 
 test('两行 SKU 的执行和恢复逐组合校验，次行重复或数据错配均不能通过',async t=>{
   const f=await runnerFixture(t);

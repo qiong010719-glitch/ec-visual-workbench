@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {chromium} from 'playwright';
 import sharp from 'sharp';
-import {readMother,copyMother,checkMother,readMotherExtras,waitForMotherForm} from '../workspace-support/auto-listing/scripts/lib/temu-mothers.mjs';
+import {readMother,copyMother,checkMother,checkMotherCopy,readMotherExtras,waitForMotherForm} from '../workspace-support/auto-listing/scripts/lib/temu-mothers.mjs';
 import {domAction,clearInheritedMainImages} from '../workspace-support/auto-listing/scripts/lib/draft-ui.mjs';
 import {readPage} from '../workspace-support/auto-listing/scripts/inspect-draft.mjs';
 import {variantControls,variantTable} from './fixtures/temu-variant-form.mjs';
@@ -18,7 +18,7 @@ async function cdp(page) {
   return {send:(...args)=>session.send(...args),evaluate:(...args)=>page.evaluate(...args)};
 }
 
-function motherForm({skuImages, mainImage, detailImage, shop = store.expectedStore, title = '测试母稿', stock = '12', rows = [{}],
+function motherForm({skuImages, mainImage, carousel, detailImage, shop = store.expectedStore, title = '测试母稿', stock = '12', rows = [{}],
   variants = [{kind:'风格',values:['日系']},{kind:'颜色',values:[]}], table}) {
   const selection = text => `<span class="ant-select-selection-item">${text}</span>`;
   const field = (label, content) => `<div class="ant-form-item"><label class="ant-form-item-label">${label}</label>${content}</div>`;
@@ -35,7 +35,7 @@ function motherForm({skuImages, mainImage, detailImage, shop = store.expectedSto
     <div class="in-selector ant-select-multiple ant-select-allow-clear">${selection('加拿大仓')}</div>
     ${table ?? (rows.map(row=>Object.entries({...inputs,...row}).map(([name,value])=>`<input name="${name}" value="${value}">`).join('')).join('') +
       `<div class="sku-image">${skuImages.map(url=>`<img src="${url}">`).join('')}</div>`)}
-    <div class="mainImage"><div class="img-list"><div><img src="${mainImage}"><a class="icon_delete" onclick="this.parentElement.remove()">删除</a></div></div></div>
+    ${carousel ?? `<div class="mainImage"><div class="img-list"><div><img src="${mainImage}"><a class="icon_delete" onclick="this.parentElement.remove()">删除</a></div></div></div>`}
     <div id="wirelessDescContentBox"><img src="${detailImage}"></div>`;
 }
 
@@ -275,6 +275,100 @@ test('动态母稿只读取表格中实际出现的 SKU 组合，副本按组合
   modeField='<div class="ant-form-item"><label class="ant-form-item-label">销售规格</label><span class="ant-select-selection-item">无规格</span></div>';
   const unvaried=await readMother(source,store);
   assert.deepEqual(unvaried.mother.skuRows[0].specs,[]);
+});
+
+test('产品轮播图按原稿勾选的图片和顺序核对引用副本', async t => {
+  const context = await isolatedMotherContext(t,'erp-mother-carousel-');
+  const sourcePage = await context.newPage();
+  const copyPage = await context.newPage();
+  const image = 'https://' + imageHost + '/sku.jpg';
+  const urls = Array.from({length:7}, (_,i) =>
+    'https://' + (i === 3 ? imageHost : 'img.cdnfe.com') + '/product/carousel-' + i + '.jpg');
+  const inherited = urls.slice(0,6);
+  const placeholder = 'https://img.cdnfe.com/assets/addImg-fixture.svg';
+  const lookalike = 'https://img.cdnfe.com.example.org/product/carousel-9.jpg';
+  const unknownPlaceholder = 'https://example.org/assets/addImg-unrecognized.jpg';
+  const sourceUrl = 'https://www.dianxiaomi.com/web/popTemu/edit?id=' + store.draftId;
+  const copyUrl = sourceUrl.replace('/edit?', '/quoteEdit?');
+  const copyExpected = {...store,isNew:true,quoteSourceId:store.draftId};
+  const bytes = await sharp({create:{width:800,height:800,channels:3,background:'#ddd'}}).jpeg().toBuffer();
+  function carousel(images, checked) {
+    const boxes = checked ? '<div class="batch-image-selection-bar"><label><input type="checkbox">全选</label></div>' : '';
+    const cards = images.map((src,i) =>
+      `<div class="single-image img-item"><div class="image-checkbox-in-box-wrap"><div class="img-out"><img class="img-css" src="${src}"></div>
+       ${checked ? `<label class="image-checkbox-in-box"><span><input type="checkbox" ${checked.includes(i) ? 'checked' : ''}></span></label>` : ''}
+       </div></div>`).join('');
+    return `<div class="ant-form-item mainImage"><label class="ant-form-item-label">产品轮播图</label>
+      ${boxes}<div class="img-list">${cards}<img src="${placeholder}"></div>
+      <label><input id="image-option" type="checkbox" checked>保留图片比例</label></div>`;
+  }
+  await context.route('**/*',route=>{
+    const request=route.request(), url=request.url();
+    assert.equal(request.method(),'GET');
+    if (url === sourceUrl || url === copyUrl) {
+      const source = url === sourceUrl;
+      return route.fulfill({contentType:'text/html; charset=utf-8',body:motherForm({
+        skuImages:[image],detailImage:image,carousel:carousel(source ? urls : inherited,source ? [0,1,2,3,4,5] : [])
+      })+'<div class="ant-form-item"><label class="ant-form-item-label">商品属性</label><label><input id="material-choice" type="checkbox" checked>木质</label></div>'});
+    }
+    assert.ok([image,placeholder,lookalike,unknownPlaceholder,...urls].includes(url),'意外的图片请求 '+url);
+    return route.fulfill({contentType:'image/jpeg',headers:{'access-control-allow-origin':'*'},body:bytes});
+  });
+  const source = await cdp(sourcePage), copy = await cdp(copyPage);
+  const {mother,extra} = await readMother(source,store);
+  assert.deepEqual(mother.media.mainImages,urls);
+  assert.deepEqual(mother.inheritedMainImages,inherited);
+  const quoted = await copyMother(copy,store,mother,extra);
+  assert.deepEqual(quoted.media.mainImages,inherited);
+  const copiedExtra = await copy.evaluate(readMotherExtras);
+  // 已经勾选的六张即使全部存在，副本中多出未选图、图片被替换或次序有变化仍应拒绝。
+  for (const [caseName,images,checked] of [
+    ['少图',inherited.slice(1),[]],
+    ['多图，副本只勾了正确的六张',urls,[0,1,2,3,4,5]],
+    ['换图',[urls[6],...inherited.slice(1)],[]],
+    ['乱序',[inherited[1],inherited[0],...inherited.slice(2)],[]]
+  ]) {
+    await copyPage.locator('.mainImage').evaluate((el,html)=>{el.outerHTML=html;},carousel(images,checked));
+    const changed = await copy.evaluate(readPage,copyExpected);
+    assert.ok(checkMotherCopy(mother,changed,extra,copiedExtra).some(issue=>/轮播图|图片/.test(issue)),caseName);
+  }
+  await copyPage.goto(copyUrl);
+  await copyPage.locator('#image-option').uncheck();
+  assert.ok(checkMotherCopy(mother,await copy.evaluate(readPage,copyExpected),extra,copiedExtra).some(issue=>issue.includes('产品轮播图')));
+  await copyPage.locator('#image-option').check();
+  await copyPage.locator('#material-choice').uncheck();
+  assert.ok(checkMotherCopy(mother,await copy.evaluate(readPage,copyExpected),extra,copiedExtra).some(issue=>issue.includes('商品属性')));
+
+  const boxes = sourcePage.locator('.img-list input[type="checkbox"]');
+  await boxes.last().check();
+  await sourcePage.locator('.batch-image-selection-bar input').check();
+  await copyPage.locator('#material-choice').check();
+  await copyPage.locator('.mainImage').evaluate((el,html)=>{el.outerHTML=html;},carousel(urls,[]));
+  const allSelected = await source.evaluate(readPage,store);
+  assert.deepEqual(allSelected.inheritedMainImages,urls);
+  assert.deepEqual(checkMotherCopy(allSelected,await copy.evaluate(readPage,copyExpected),extra,copiedExtra),[]);
+  await sourcePage.locator('.batch-image-selection-bar input').uncheck();
+  for (const box of await boxes.all()) await box.uncheck();
+  await boxes.nth(4).check();
+  assert.deepEqual((await source.evaluate(readPage,store)).inheritedMainImages,[urls[4]]);
+  await boxes.nth(4).uncheck();
+  assert.deepEqual((await source.evaluate(readPage,store)).inheritedMainImages,urls);
+  await boxes.last().evaluate(input=>input.after(input.cloneNode()));
+  assert.ok(checkMother(await source.evaluate(readPage,store),extra).some(issue=>issue.includes('轮播图')),'同一张图片有两个选图框');
+  await sourcePage.locator('.image-checkbox-in-box').last().evaluate(el=>el.remove());
+  assert.ok(checkMother(await source.evaluate(readPage,store),extra).some(issue=>issue.includes('轮播图')),'只有部分图片有选图框');
+  await sourcePage.locator('.image-checkbox-in-box,.batch-image-selection-bar').evaluateAll(elements=>elements.forEach(el=>el.remove()));
+  const legacy = await source.evaluate(readPage,store);
+  assert.deepEqual(legacy.inheritedMainImages,urls);
+  // 老版无选择器的母稿也须对照全部主图，不能自动接受只保留一部分的副本。
+  assert.ok(checkMotherCopy(legacy,quoted,extra,copiedExtra).some(issue=>/轮播图|图片/.test(issue)));
+  await sourcePage.locator('.img-list img').last().evaluate((el,url)=>{el.src=url;},lookalike);
+  assert.deepEqual((await source.evaluate(readPage,store)).media.mainImages,urls);
+  for (const url of [lookalike,unknownPlaceholder]) {
+    await sourcePage.locator('.img-item img').first().evaluate((el,src)=>{el.src=src;},url);
+    const unknownImage = await source.evaluate(readPage,store);
+    assert.ok(checkMother(unknownImage,extra).some(issue=>issue.includes('轮播图')));
+  }
 });
 
 test('H01：同一单 SKU 母稿只更换预览图域名，字段、原图和副本均通过校验', async t => {

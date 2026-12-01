@@ -12,6 +12,7 @@ export const skuSpecKey=specs=>JSON.stringify(specs.map(({kind,value})=>[kind,va
 export const readMotherExtras=readPage;
 export function checkMother(mother,extra){
   const issues=[];
+  if(mother.carouselReadIssue)issues.push(mother.carouselReadIssue);
   for(const label of ['产品分类','承诺发货时效','运费模板']){
     const i=field(mother,label);if(!i||![...i.selections,...i.checked,...i.controls.map(c=>c.value)].some(v=>String(v).trim()))issues.push(`母稿未填写${label}`);
   }
@@ -55,6 +56,19 @@ export function checkMother(mother,extra){
   if(extra.warehouses.length!==1||extra.warehouses[0].includes('...'))issues.push('母稿需选择一个可完整识别的仓库');
   return issues;
 }
+function inheritedMediaIssues(mother,copy){
+  const issues=[];
+  if(copy.carouselReadIssue)issues.push(copy.carouselReadIssue);
+  const expected=mother.inheritedMainImages??mother.media.mainImages;
+  if(!equal(expected,copy.media.mainImages)){
+    issues.push(expected.length===copy.media.mainImages.length
+      ? '引用副本的轮播图内容或顺序与母稿不一致'
+      : `引用副本应继承 ${expected.length} 张轮播图，实际读取到 ${copy.media.mainImages.length} 张`);
+  }
+  if(!equal(mother.media.detailImages,copy.media.detailImages))issues.push('引用副本的详情图片与母稿不一致');
+  if(!equal([...mother.media.skuPreviewImages].sort(),[...copy.media.skuPreviewImages].sort()))issues.push('引用副本的 SKU 预览图片与母稿不一致');
+  return issues;
+}
 export function checkMotherCopy(mother,copy,extra,copiedExtra){
   const issues=[];
   if(copy.skuCoverageIssue)issues.push(copy.skuCoverageIssue);
@@ -70,8 +84,7 @@ export function checkMotherCopy(mother,copy,extra,copiedExtra){
   const sortedFields=fields=>Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,[...v].sort()]));
   if((mother.skuRows&&(!copy.skuRows||copy.skuRows.length!==mother.skuRows.length||!equal(rowsBySpec(mother.skuRows),rowsBySpec(copy.skuRows))))
      ||!equal(sortedFields(mother.variantFields),sortedFields(copy.variantFields)))issues.push('引用副本的 SKU 组合、行数据或预览图与母稿不一致');
-  const media=s=>({...s.media,skuPreviewImages:[...s.media.skuPreviewImages].sort()});
-  if(!equal(media(mother),media(copy)))issues.push('引用副本的图片与母稿不一致');
+  issues.push(...inheritedMediaIssues(mother,copy));
   for(const key of ['variants','warehouses','description'])if(!equal(extra[key],copiedExtra[key]))issues.push(`引用副本的${{variants:'变种',warehouses:'仓库',description:'描述'}[key]}与母稿不一致`);
   return issues;
 }
@@ -176,12 +189,17 @@ export async function copyMother(page,store,mother,extra){
       stock.dispatchEvent(new Event('change',{bubbles:true}));
     },{draftId:store.draftId,...change});
   }
-  // The ERP attaches inherited images asynchronously after the form appears.
-  await poll(async()=>{
-    const {media}=await page.evaluate(readPage,expected);
-    return equal(media.mainImages,mother.media.mainImages)&&equal(media.detailImages,mother.media.detailImages)
-      &&equal([...media.skuPreviewImages].sort(),[...mother.media.skuPreviewImages].sort());
-  },{timeout:30000,label:'引用副本完整继承母稿图片'});
+  // 图片晚于表单出现，等待和最终校验使用同一份预期图片清单。
+  let pendingImages=[];
+  try{
+    await poll(async()=>{
+      pendingImages=inheritedMediaIssues(mother,await page.evaluate(readPage,expected));
+      return !pendingImages.length;
+    },{timeout:30000,label:'引用副本完整继承母稿图片'});
+  }catch(error){
+    if(error.code==='ERP_WAIT_TIMEOUT'&&pendingImages.length)error.message+=' '+pendingImages.join('；');
+    throw error;
+  }
   const copy=await page.evaluate(readPage,expected),issues=checkMotherCopy(mother,copy,extra,await page.evaluate(readMotherExtras));
   if(issues.length)throw new Error(issues.join('；'));
   return copy;
@@ -194,7 +212,8 @@ export async function validateMother({store,browserConfig}){
     await copyMother(await open(),store,mother,extra);
     const after=await source.evaluate(readPage,store);
     if(after.skuCoverageIssue)throw new Error(after.skuCoverageIssue);
-    if(!equal(mother.items,after.items)||!equal(mother.variantFields,after.variantFields)||!equal(mother.media,after.media)||!equal(mother.skuRows,after.skuRows)||!equal(mother.variants,after.variants))throw new Error('校验期间母稿发生变化，请重新读取');
+    if(after.carouselReadIssue)throw new Error(after.carouselReadIssue);
+    if(!equal(mother.items,after.items)||!equal(mother.variantFields,after.variantFields)||!equal(mother.media,after.media)||!equal(mother.inheritedMainImages,after.inheritedMainImages)||!equal(mother.skuRows,after.skuRows)||!equal(mother.variants,after.variants))throw new Error('校验期间母稿发生变化，请重新读取');
     return {valid:true,issues:[],sourceMode:'product',draftId:store.draftId,account:extra.account,actualStore:mother.store.join('、'),actualSite:mother.site.join('、'),sourceTitle:field(mother,'产品标题')?.controls[0]?.value||'',category:field(mother,'产品分类')?.selections.join('、')||'',shippingTemplate:field(mother,'运费模板')?.selections.join('、')||'',skuCount:mother.skuRows.length,variantKinds:mother.variants.filter(v=>v.values.length).map(v=>v.kind),skuPreviewCheck:extra.skuPreviewCheck||{checked:false,reason:'该类目图片规则尚未纳入自动校验'},checkedAt:new Date().toISOString()};
   }finally{for(const p of pages)p.close();for(const targetId of targets)await browser.send('Target.closeTarget',{targetId}).catch(()=>{});browser.close();}
 }

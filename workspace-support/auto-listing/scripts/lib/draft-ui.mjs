@@ -1,5 +1,6 @@
 import { poll } from './bit-cdp.mjs';
 import {parseErpResponse} from './temu-publish.mjs';
+import {isErpProductImage,withoutGalleryPlaceholders} from './erp-image-rules.mjs';
 
 // Locators come from the observed ERP UI. Mutations are restricted to new, unsaved drafts.
 export function domAction({ locator, action = 'inspect', value }) {
@@ -26,6 +27,11 @@ export function domAction({ locator, action = 'inspect', value }) {
   } else if (locator.variantIndex !== undefined) {
     const block = document.querySelectorAll('.theme-value-add')[locator.variantIndex];
     candidates = block ? [block.parentElement.parentElement] : [];
+  } else if (locator.mainImageUrl) {
+    const image = [...document.querySelectorAll('.mainImage .img-list img')].find(el => el.src === locator.mainImageUrl);
+    const card = image?.closest('.img-item') || image?.parentElement;
+    candidates = card && !card.matches('.img-list') && card.querySelectorAll('img').length === 1
+      ? [...card.querySelectorAll('.icon_delete')] : [];
   } else candidates = [...document.querySelectorAll(locator.selector)];
   if (locator.descendant) candidates = candidates.flatMap(el => [...el.querySelectorAll(locator.descendant)]);
   candidates = candidates.filter(visible);
@@ -216,7 +222,7 @@ export async function addSingleStyle(page, style) {
 // sourcePreview must come from the matching source SKU, never the new main-image list.
 // Existing previews are preserved; a mismatch requires explicit correction, not silent replacement.
 export async function setPreservedSkuPreview(page, sourcePreview) {
-  if (!/^https:\/\/(?:wxalbum-10001658-file\.dianxiaomi\.com|img\.cdnfe\.com)\/(?!assets\/addImg-).+/.test(sourcePreview ?? '')) {
+  if (!isErpProductImage(sourcePreview)) {
     throw new Error('A source SKU preview URL is required');
   }
   await page.evaluate(domAction, { locator: { selector: '.sku-image' } });
@@ -269,23 +275,27 @@ export async function clearInheritedDescription(page, expected) {
     && document.querySelector('#wirelessDescContentBox').innerText.trim() === ''),{label:'清空后的描述写回商品',timeout:30000});
 }
 
+async function mainImageUrls(page) {
+  const urls = await page.evaluate(() => [...document.querySelectorAll('.mainImage .img-list img')].map(el => el.src));
+  return withoutGalleryPlaceholders(urls);
+}
+
 export async function clearInheritedMainImages(page, expected) {
   await page.evaluate(domAction, {locator:{selector:'.mainImage'}});
-  const urls = () => page.evaluate(() => [...document.querySelectorAll('.mainImage .img-list img')].map(e=>e.src));
-  if (JSON.stringify(await urls()) !== JSON.stringify(expected)) throw new Error('新稿主图与母稿不一致，未清空图片');
+  if (JSON.stringify(await mainImageUrls(page)) !== JSON.stringify(expected)) throw new Error('副本当前的主图与已核对的图片不一致，未清空图片');
   for (let i=0;i<expected.length;i++) {
-    await click(page,{selector:'.mainImage .img-list .icon_delete',index:0});
-    await poll(async()=>JSON.stringify(await urls())===JSON.stringify(expected.slice(i+1)),{label:`删除第 ${i+1} 张旧主图`});
+    await click(page,{mainImageUrl:expected[i]});
+    await poll(async()=>JSON.stringify(await mainImageUrls(page))===JSON.stringify(expected.slice(i+1)),{label:`删除第 ${i+1} 张旧主图`});
   }
 }
 
 export async function addMainImagesFromUrls(page, urls) {
   if (!Array.isArray(urls) || urls.length < 3 || urls.length > 10
-    || !urls.every(url => /^https:\/\/wxalbum-10001658-file\.dianxiaomi\.com\/.+/.test(url))) {
+    || !urls.every(isErpProductImage)) {
     throw new Error('Expected 3–10 already uploaded ERP image URLs');
   }
   await page.evaluate(domAction, { locator: { selector: '.mainImage' } });
-  if (await page.evaluate(() => document.querySelectorAll('.mainImage .img-list img').length)) {
+  if ((await mainImageUrls(page)).length) {
     throw new Error('New draft already has main images; inspect before appending');
   }
   await menu(page, { selector: '.mainImage button', text: '选择图片' }, '网络图片');
@@ -293,8 +303,7 @@ export async function addMainImagesFromUrls(page, urls) {
     .some(e => e.getClientRects().length && e.innerText.startsWith('从网络地址(URL)选择图片'))));
   await fill(page, { selector: '.ant-modal textarea' }, urls.join('\n'));
   await click(page, { selector: '.ant-modal button', text: '添加' });
-  await poll(() => page.evaluate(expected => JSON.stringify([...document.querySelectorAll('.mainImage .img-list img')]
-    .map(e => e.src)) === JSON.stringify(expected), urls));
+  await poll(async () => JSON.stringify(await mainImageUrls(page)) === JSON.stringify(urls));
 }
 
 // The description editor's batch import reuses the main-image URLs, avoiding a second upload.
@@ -307,6 +316,7 @@ export async function fillEmptyDescriptionFromMainImages(page) {
     details: [...document.querySelectorAll('#wirelessDescContentBox img:not(.smt-page-empty)')].map(el => el.src),
     text: document.querySelector('#wirelessDescContentBox').innerText.trim(),
   }));
+  before.main = withoutGalleryPlaceholders(before.main);
   if (!before.main.length || before.main.length > 50) throw new Error('Main images are missing or exceed the description limit');
   if (JSON.stringify(before.details) === JSON.stringify(before.main) && !before.text) return { changed: false };
   if (before.details.length || before.text) throw new Error('Description already has content; preserve it for review');
