@@ -1,3 +1,4 @@
+import {connectTaskBrowser} from './task-browser-connection.mjs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
@@ -340,9 +341,9 @@ export function listingAction({expected,action,locator,value,initialization}){
 
 export function createDxmListingPreparer(configuration={},transport){
   const moduleFor=name=>transport?.[name]?Promise.resolve(transport[name]):import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||path.join(project,'scripts'),'lib',name)).href);
-  async function owned(args,fn,{keepOnError=false}={}){
+  async function owned(args,fn,{keepOnError=false,openIfClosed=true}={}){
     if(args.browserConfig?.type!=='chrome')fail('认领后补全只支持绑定的谷歌浏览器');
-    const lib=await moduleFor('bit-cdp.mjs'),info=await lib.connection(args.browserConfig),browser=await lib.connect(info.ws);let page,targetId,finished=false;
+    const lib=await moduleFor('bit-cdp.mjs'),info=await connectTaskBrowser(lib,args.browserConfig,openIfClosed),browser=await lib.connect(info.ws);let page,targetId,finished=false;
     try{({targetId}=await browser.send('Target.createTarget',{url:'about:blank'}));page=await lib.pageById(info,targetId);await page.send('Page.enable');const result=await fn(page,lib,targetId);finished=true;return result;}
     catch(error){if(keepOnError&&targetId)error.reviewTargetId=targetId;throw error;}
     finally{page?.close();if((finished||!keepOnError)&&targetId)await browser.send('Target.closeTarget',{targetId}).catch(()=>{});browser.close();}
@@ -481,7 +482,7 @@ export function createDxmListingPreparer(configuration={},transport){
       const savedExpectation=comparableListingSaveSnapshot(expectedSnapshot);
       const actual=await lib.poll(async()=>{const current=await page.evaluate(readTemuListing,expected);return isDeepStrictEqual(savedExpectation,comparableListingSaveSnapshot(comparableListing(current)))?current:null;},{timeout:30000,label:'只读核对保存前快照'});
       const issues=listingReadiness(actual);return {status:issues.length?'needs-review':'prepared',ready:!issues.length,published:false,saved:true,reconciled:true,url:url.href,issues,verification:verificationFor(actual,args.product,defaults)};
-    });
+    },{openIfClosed:false});
   }
   return {readDefaults,prepare,verify};
 }

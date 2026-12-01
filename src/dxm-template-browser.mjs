@@ -1,3 +1,4 @@
+import {connectTaskBrowser} from './task-browser-connection.mjs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
@@ -473,9 +474,9 @@ export function createDxmTemplateBrowser(configuration={},transport){
     if(args.onProgress)await args.onProgress(copy(event));
     stopped(args);
   }
-  async function owned(args,work){
+  async function owned(args,work,{openIfClosed=true}={}){
     if(args.browserConfig?.type!=='chrome'||!args.erpConnection?.expectedAccount)throw new Error('固定模板执行需要已绑定账号的谷歌浏览器');
-    stopped(args);const lib=await library(),info=await lib.connection(args.browserConfig),browser=await lib.connect(info.ws);
+    stopped(args);const lib=await library(),info=await connectTaskBrowser(lib,args.browserConfig,openIfClosed),browser=await lib.connect(info.ws);
     let page,targetId,created=false;
     try{
       const prior=args.tabs?.listingTemplate;
@@ -707,7 +708,7 @@ export function createDxmTemplateBrowser(configuration={},transport){
         await progress(args,{...rowProgress,stage:'row-complete',inspected:index+1,result:summary,message:`已${scanOnly?'整理列表候选':'核对'}${index+1}/${targets.length}条店铺商品${item.issues?.length?'，当前条目有待补充或核对项':''}`});
       }
       return {rows:result,checkedAt:now(),scannedRecords:listRows.length,...(scanOnly?{scanOnly:true,unresolvedListRecords:unresolvedListRows.length}: {})};
-    });
+    },{openIfClosed:args.openIfClosed});
   }
   async function chooseField(page,lib,args,expected,label,value,snapshot){
     const item=snapshot.items.find(item=>item.label===label);
@@ -732,7 +733,7 @@ export function createDxmTemplateBrowser(configuration={},transport){
     // tab while the original submission page remains untouched.
     await lib.poll(()=>page.evaluate(()=>[...document.querySelectorAll('.ant-message-notice-content,.ant-modal')].filter(e=>e.getClientRects().length).some(e=>/保存成功|已保存|保存失败/.test(e.textContent))),{timeout:8000,label:'商品保存回执'}).catch(()=>{});
     const verificationArgs={...args,preparationIntent:intent,tabs:undefined,onTarget:undefined};
-    return owned(verificationArgs,(readPage,readLib)=>verifyOnPage(readPage,readLib,verificationArgs));
+    return owned(verificationArgs,(readPage,readLib)=>verifyOnPage(readPage,readLib,verificationArgs),{openIfClosed:false});
   }
   async function prepareRequired(page,lib,args,expected,initial,current,rules){
     const binding=args.storeBinding,defaults=Object.fromEntries(rules.attributes.map(({label,value})=>[label,value]));
@@ -860,7 +861,7 @@ export function createDxmTemplateBrowser(configuration={},transport){
   }
   async function verify(args){
     if(args.templateSnapshot?.platform!=='temu')return {...resultBase(args),status:'unsupported',saved:null,ready:false,saveOutcome:'unknown',issues:['该平台固定模板核对尚未接入']};
-    return owned(args,(page,lib)=>verifyOnPage(page,lib,args));
+    return owned(args,(page,lib)=>verifyOnPage(page,lib,args),{openIfClosed:false});
   }
   async function readCategories(args){
     if(args.templateSnapshot?.platform!=='temu')throw new Error('此分类读取器仅支持Temu');
@@ -894,7 +895,7 @@ export function createDxmTemplateBrowser(configuration={},transport){
       if(units.dimension!=='cm'||!['kg','g'].includes(units.weight))return declined(['无法确认修改后的包装尺寸和重量单位']);
       const issues=listingReadiness(snapshot);
       return {...resultBase(args),status:issues.length?'needs-review':'prepared',reviewAccepted:true,readOnly:true,saved:true,ready:!issues.length,issues,snapshot,expectedSnapshot,verification:{method:'manual-package-correction-readback',checkedAt:now(),readOnly:true}};
-    });
+    },{openIfClosed:false});
   }
   return {inspect,prepare,verify,readCategories,reviewCorrections,capabilities:{inspect:true,prepare:true,verify:true,readCategories:true,reviewCorrections:true,publish:false,platforms:['temu']}};
 }

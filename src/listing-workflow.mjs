@@ -476,9 +476,9 @@ export function createListingWorkflow({directory,configuration={},preferences,te
     if(row.platformEditUrl&&url&&row.platformEditUrl!==url&&submissionFields.some(name=>row[name]))throw fail('已有提交的店铺商品记录发生变化，不能切换到其他记录');
     return url;
   }
-  async function inspect(job,{unattemptedOnly=false}={}){
+  async function inspect(job,{unattemptedOnly=false,openIfClosed=false}={}){
     if(typeof backend.inspect!=='function')throw fail('尚未接入采集箱记录核对');
-    const result=await backend.inspect(adapterArgs(job,{rows:copy(job.sourceRows)}));
+    const result=await backend.inspect(adapterArgs(job,{rows:copy(job.sourceRows),openIfClosed}));
     if(!Array.isArray(result?.rows))throw fail('采集箱核对未返回逐店商品记录');
     const expected=new Set(job.rows.map(row=>row.id)),seen=new Set(),urls=new Set();
     for(const item of result.rows){const key=rowKey(item.goodsId,item.storeBindingKey);if(!expected.has(key)||seen.has(key))throw fail('采集箱核对返回了无关或重复的商品店铺记录');seen.add(key);const target=job.rows.find(row=>row.id===key);if(unattemptedOnly&&!unattempted(target))continue;const url=inspectIdentity(target,item);if(url&&urls.has(url))throw fail('不同商品店铺记录不能指向同一个平台草稿');if(url)urls.add(url);}
@@ -853,7 +853,7 @@ export function createListingWorkflow({directory,configuration={},preferences,te
   async function execute(job,action){
     try{
       checkBinding(job);
-      if(action==='inspect')await inspect(job);
+      if(action==='inspect')await inspect(job,{openIfClosed:true});
       else if(action==='reconcile')await reconcile(job);
       else if(action==='claim')await claim(job);
       else if(action==='review-corrections')await reviewCorrections(job);

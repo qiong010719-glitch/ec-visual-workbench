@@ -1,3 +1,4 @@
+import {connectTaskBrowser} from './task-browser-connection.mjs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
@@ -69,12 +70,12 @@ export function createDxmPluginBrowser(configuration={},transport){
   const unknown=(browserConfig,reason)=>result('unknown',['background','not-painted'].includes(reason)?'插件列表尚未完成显示。请将采集绑定的谷歌窗口恢复并置于前台，再点击“重新检测”，检查期间保持该窗口可见。原任务保留，尚未继续采集。':isExisting(browserConfig)?'暂时无法确认已有谷歌窗口的店小秘插件状态，请先确认 Chrome 远程调试授权，再打开插件管理重新检测；原任务保留，尚未继续采集。':'暂时无法确认这个专用窗口的店小秘插件状态，请打开插件管理检查后重新检测；尚未开始采集。');
   const valid=browserConfig=>browserConfig?.type==='chrome';
 
-  async function check({browserConfig}={}){
+  async function check({browserConfig,openIfClosed=false}={}){
     if(!valid(browserConfig))return unknown(browserConfig);
     let chrome,page,targetId,lastReadReason='';
     try{
       const lib=await library();
-      if(!isExisting(browserConfig)){
+      if(!isExisting(browserConfig)&&(!openIfClosed||!lib.workConnection)){
         const owner=await lib.inspectChromeOwner(browserConfig);
         if(owner==='closed')return result('browser-closed','采集专用谷歌窗口尚未打开，请先打开插件安装或管理入口。');
         if(owner!=='owned')return unknown(browserConfig);
@@ -83,7 +84,7 @@ export function createDxmPluginBrowser(configuration={},transport){
       // its dedicated adapter. The --user-data-dir owner check applies only to
       // workbench-created profiles and must not be used for normal Chrome.
       // Never fall back to creating a fresh profile if consent is unavailable.
-      const info=await lib.connection(browserConfig);chrome=await lib.connect(info.ws);
+      const info=await connectTaskBrowser(lib,browserConfig,openIfClosed);chrome=await lib.connect(info.ws);
       ({targetId}=await chrome.send('Target.createTarget',{url:'chrome://extensions/',background:false}));
       await chrome.send('Target.activateTarget',{targetId});
       page=await lib.pageById(info,targetId);

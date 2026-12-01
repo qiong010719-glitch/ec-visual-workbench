@@ -436,10 +436,13 @@ test('allocation pre-submit hook enforces the exact source set, destination set 
 
 test('unknown allocation submission survives restart and reconciliation confirms targets without replay',async t=>{
   const f=allocationFixture(t),job=f.service.create(f.request),claim=f.allocator.claim;
+  const inspect=f.backend.inspect,launchModes=[];
+  f.backend.inspect=async args=>{launchModes.push(args.openIfClosed);return inspect(args);};
   await run(f.service,job.id,'inspect');await f.service.syncAllocation(job.id);f.service.selectAllocation(job.id,{templateId:'4915'});
   f.allocator.claim=async args=>{await claim(args);throw new Error('connection lost after claim');};
   const result=await run(f.service,job.id,'claim');assert.equal(result.claimIntent.status,'unknown');assert.deepEqual(result.availableActions,['reconcile']);assert.throws(()=>f.service.run(job.id,'claim'),/先只读核对/);
   const restored=createListingWorkflow(f.options),checked=await run(restored,job.id,'reconcile');assert.equal(checked.claimIntent.status,'confirmed');assert.equal(checked.totals.located,4);assert.equal(f.calls.filter(call=>call.startsWith('claim:')).length,1);
+  assert.deepEqual(launchModes,[true,false]);
   assert.equal(checked.allocationSnapshot.name,'画板');assert.ok(checked.availableActions.includes('prepare'));
 });
 

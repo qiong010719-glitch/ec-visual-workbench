@@ -1,5 +1,5 @@
 import {isDeepStrictEqual as equal} from 'node:util';
-import {connection,connect,pageById,poll} from './bit-cdp.mjs';
+import {workConnection,connect,pageById,poll} from './bit-cdp.mjs';
 import {readPage} from '../inspect-draft.mjs';
 import {motherSkuPreviewPolicy,readSkuPreviewImage,validateMotherSkuPreview} from './erp-image-rules.mjs';
 import {navigateAndWait} from './erp-page-state.mjs';
@@ -187,7 +187,7 @@ export async function copyMother(page,store,mother,extra){
   return copy;
 }
 export async function validateMother({store,browserConfig}){
-  const info=await connection(browserConfig),browser=await connect(info.ws),pages=[],targets=[];
+  const info=await workConnection(browserConfig),browser=await connect(info.ws),pages=[],targets=[];
   const open=async()=>{const {targetId}=await browser.send('Target.createTarget',{url:'about:blank'});targets.push(targetId);const p=await pageById(info,targetId);pages.push(p);return p;};
   try{
     const source=await open(),{mother,extra}=await readMother(source,store);
@@ -199,7 +199,7 @@ export async function validateMother({store,browserConfig}){
   }finally{for(const p of pages)p.close();for(const targetId of targets)await browser.send('Target.closeTarget',{targetId}).catch(()=>{});browser.close();}
 }
 export async function openMotherSource({store,browserConfig}){
-  const info=await connection(browserConfig),browser=await connect(info.ws);
+  const info=await workConnection(browserConfig),browser=await connect(info.ws);
   try{await browser.send('Target.createTarget',{url:'https://www.dianxiaomi.com/web/popTemu/edit?id='+store.draftId});return {message:'已打开母稿。修改后请在店小秘保存商品，再返回工作台点击“读取并校验母稿”。'};}
   finally{browser.close();}
 }

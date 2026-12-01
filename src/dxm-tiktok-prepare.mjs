@@ -1,3 +1,4 @@
+import {connectTaskBrowser} from './task-browser-connection.mjs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
@@ -156,9 +157,9 @@ export function createDxmTiktokPreparer(configuration={}){
     if(args.targetStore?.platform!=='tiktok'||!args.targetStore.name||!args.erpConnection?.expectedAccount||!args.product?.sourceUrl)fail('TikTok草稿缺少明确的账号、店铺或来源商品');
     return {url:url.href,account:args.erpConnection.expectedAccount,storeName:args.targetStore.name,sourceUrl:args.product.sourceUrl};
   }
-  async function withPage(args,fn){
+  async function withPage(args,fn,{openIfClosed=true}={}){
     if(args.browserConfig?.type!=='chrome')fail('TikTok草稿准备仅支持绑定的谷歌浏览器');
-    const expected=expectedFor(args),lib=await library(),info=await lib.connection(args.browserConfig),browser=await lib.connect(info.ws);let page,targetId;
+    const expected=expectedFor(args),lib=await library(),info=await connectTaskBrowser(lib,args.browserConfig,openIfClosed),browser=await lib.connect(info.ws);let page,targetId;
     const navigate=async()=>{await page.send('Page.navigate',{url:expected.url});await lib.poll(async()=>{try{return await page.evaluate(expected=>location.href===expected.url&&document.querySelector('.btn-user .user-name')?.textContent.trim()===expected.account&&!!document.querySelector('input[name="productTitle"]')?.value&&document.querySelector('input[name="sourceUrl"]')?.value===expected.sourceUrl,expected);}catch{return false;}},{timeout:45000,label:'TikTok商品完整加载'});};
     try{({targetId}=await browser.send('Target.createTarget',{url:'about:blank',background:true}));page=await lib.pageById(info,targetId);await page.send('Page.enable');await page.send('Emulation.setFocusEmulationEnabled',{enabled:true});await navigate();return await fn({page,lib,expected,navigate});}
     finally{if(page)await page.send('Emulation.setFocusEmulationEnabled',{enabled:false}).catch(()=>{});page?.close();if(targetId)await browser.send('Target.closeTarget',{targetId}).catch(()=>{});browser.close();}
@@ -295,7 +296,7 @@ export function createDxmTiktokPreparer(configuration={}){
       if(!isDeepStrictEqual(actual,expectedSnapshot))checked.issues.push('TikTok当前草稿与提交前快照不一致：'+mismatches.join('、'));checked.ready=!checked.issues.length;
       return {status:checked.ready?'prepared':'needs-review',ready:checked.ready,saved:checked.ready?true:null,published:false,url:ctx.expected.url,issues:checked.issues,
         verification:{checkedAt:new Date().toISOString(),persistedValuesVerified:checked.ready,readOnly:true,currency:snapshot.currency,platformPrices:snapshot.skus.map(s=>({id:s.id,price:s.price})),snapshotMismatches:mismatches,publicationAccepted:false}};
-    });
+    },{openIfClosed:false});
   }
   return {readDefaults,prepare,verify};
 }

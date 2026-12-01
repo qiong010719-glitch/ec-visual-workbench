@@ -10,7 +10,7 @@ import {erpProviderFor,requireListingProvider} from './erp-providers.mjs';
 import {marketLanguage,validateMarketTitle} from './market-language.mjs';
 import {prepareTemuUploadImage} from './temu.mjs';
 import {isDeepStrictEqual} from 'node:util';
-export const ERP_AUTOMATION_REVISION='temu-mother-variant-rows-20261201';
+export const ERP_AUTOMATION_REVISION='dedicated-chrome-on-demand-20261201';
 
 const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const fail=(message,status=409)=>Object.assign(new Error(message),{status});
@@ -280,7 +280,7 @@ export function createErpService({directory,mediaDirectory,store,multisets,adapt
         // 复查结果落盘前保持待核对，进程中断也不会沿用上次的核验状态。
         row.status=recheckBeforePublish?'needs-review':row.draftId?'verified':'running';row.error=null;row.errorDetails=null;save();
         try{
-          if(!row.draftId&&!draftSession&&runner.createDraftSession)draftSession=await runner.createDraftSession(b.browserConfig||currentBrowser);
+          if(!draftSession&&runner.createDraftSession)draftSession=await runner.createDraftSession(b.browserConfig||currentBrowser);
           const args={store:row.mother||b.store,row,browserKey:b.browserKey,browserConfig:b.browserConfig||currentBrowser,draftSession,onProgress:(phase,detail)=>event(row,phase,detail),evidenceDirectory:path.join(directory,'runs',b.id,row.productCode)};
           if(!row.draftId){const result=await runner.runDraft(args);event(row,'verified',{...result,status:'verified',error:null});}
           if(b.executionMode==='publish'){

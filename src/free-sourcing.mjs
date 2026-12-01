@@ -57,9 +57,9 @@ export function createFreeSourcing({directory,configuration={},preferences,isOth
     if(row.sourceFacts&&JSON.stringify(row.sourceFacts)!==JSON.stringify(facts))row.sourceFactsHistory=[...(row.sourceFactsHistory||[]),row.sourceFacts].slice(-5);
     row.sourceFacts=facts;delete row.sourceFactsReadError;save();return facts;
   }
-  async function inspectPlugin(bound,erpKey){
+  async function inspectPlugin(bound,erpKey,openIfClosed=false){
     let result;
-    try{result=await plugin.check(bound);}catch{result={status:'unknown',message:'无法确认店小秘插件状态，请在绑定的采集窗口检查后重试。'};}
+    try{result=await plugin.check({...bound,openIfClosed});}catch{result={status:'unknown',message:'无法确认店小秘插件状态，请在绑定的采集窗口检查后重试。'};}
     const status=['ready','missing','disabled','browser-closed','unknown'].includes(result?.status)?result.status:'unknown';
     const value={erpKey,browserKey:bound.browserConfig.key,browserName:bound.browserConfig.name||'采集窗口',status,checkedAt:now(),
       message:String(result?.message||'无法确认店小秘插件状态，请在绑定的采集窗口检查后重试。').slice(0,700),
@@ -163,7 +163,7 @@ export function createFreeSourcing({directory,configuration={},preferences,isOth
     }
     row.preflightAt=now();row.status=row.submittedAt?'needs-review':'pending';save();return 'collect';
   }
-  async function run(job,{reconcileOnly=false,keepStopped=false,retrySubmittedGoodsId=null,deferGoodsIds=[],reopenFromSearch=false}={}){
+  async function run(job,{openIfClosed=false,reconcileOnly=false,keepStopped=false,retrySubmittedGoodsId=null,deferGoodsIds=[],reopenFromSearch=false}={}){
     let currentRow=null;
     try{
       // Check the actual bound profile before search, paid verification, or box queries.
@@ -172,7 +172,7 @@ export function createFreeSourcing({directory,configuration={},preferences,isOth
       if(needsPlugin){
         if(job.stopRequested){pause(job,'paused','已暂停，进度已保存。');return;}
         job.message='正在检查采集窗口内的店小秘插件。';save();
-        const result=await inspectPlugin(job.binding,job.erpKey);
+        const result=await inspectPlugin(job.binding,job.erpKey,openIfClosed);
         if(job.stopRequested){pause(job,'paused','已暂停，进度已保存。');return;}
         if(result.status!=='ready'){pause(job,'waiting-plugin',result.message);return;}
       }
@@ -347,7 +347,7 @@ export function createFreeSourcing({directory,configuration={},preferences,isOth
       available();
       if(Object.values(state.jobs).some(j=>!['completed','stopped'].includes(j.status)))throw fail('请先继续或结束当前未完成的免费采集任务。',409);
       const job={id:requestId,keyword,limit,erpKey,collectionMode,binding:binding(erpKey),createdAt:now(),tabs:{},ownedTabs:{},rows:[],status:'pending',captcha:{maxAttempts:captchaMaxAttempts,attempts:[]}};
-      state.jobs[requestId]=job;return launch(job);
+      state.jobs[requestId]=job;return launch(job,{openIfClosed:true});
     },
     resume(id,{reconcileOnly=false,retrySubmittedGoodsId=null,deferGoodsIds=[],retryUnavailable=false,reopenFromSearch=false,collectionMode}={}){
       available();const job=get(id);

@@ -1,3 +1,4 @@
+import {connectTaskBrowser} from './task-browser-connection.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -79,9 +80,9 @@ export function createCollectionBrowser(configuration={},transport){
   const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
   const library=()=>transport||import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||path.join(project,'scripts'),'lib/bit-cdp.mjs')).href);
   const reuseCollection=bound=>!bound.product&&bound.tabs&&typeof bound.onTarget==='function';
-  async function withPage(bound,fn,{keep=false,reuse=false,activate=false}={}){
+  async function withPage(bound,fn,{keep=false,reuse=false,activate=false,openIfClosed=true}={}){
     if(bound.browserConfig.type!=='chrome')throw new Error('文件导入仅支持绑定的谷歌浏览器');
-    const lib=await library(),info=await lib.connection(bound.browserConfig),chrome=await lib.connect(info.ws);
+    const lib=await library(),info=await connectTaskBrowser(lib,bound.browserConfig,openIfClosed),chrome=await lib.connect(info.ws);
     let page,targetId,finished=false;
     try{
       // Only a persisted task-owned target may be reused. Matching a public URL
@@ -254,7 +255,7 @@ export function createCollectionBrowser(configuration={},transport){
     return {status:'needs-review',error:'未在未认领中找到可确认的商品，请核对是否已认领或被修改；不会重复导入。'};
   }
   return {
-    check:bound=>withPage(bound,async(page)=>{await checkAccount(page,bound.erpConnection.expectedAccount);return {ready:true};},{reuse:reuseCollection(bound)}),
+    check:bound=>withPage(bound,async(page)=>{await checkAccount(page,bound.erpConnection.expectedAccount);return {ready:true};},{reuse:reuseCollection(bound),openIfClosed:false}),
     lookup:args=>withPage(args,async(page,lib)=>{
       await checkAccount(page,args.erpConnection.expectedAccount);
       const found=await scanTab(page,lib,'',args);
@@ -293,6 +294,6 @@ export function createCollectionBrowser(configuration={},transport){
       if(!counts)return {status:'needs-review',error:'文件已提交，但解析成功数量无法确认。',importReceipt:receipt};
       await navigate(page,lib,COLLECTION_URL);return {...await verifyPage(page,lib,args),importReceipt:receipt};
     },{keep:true}),
-    verify:args=>withPage(args,(page,lib)=>verifyPage(page,lib,args),{keep:true,reuse:reuseCollection(args)})
+    verify:args=>withPage(args,(page,lib)=>verifyPage(page,lib,args),{keep:true,reuse:reuseCollection(args),openIfClosed:false})
   };
 }

@@ -180,7 +180,7 @@
     const value=chromeValue(),existing=chromeBrowsers().find(browser=>browser.key===value.key),blocked=!existingChrome(value)&&chromeInspection?.fingerprint===chromeFingerprint()&&['occupied','profile_running','unavailable'].includes(chromeInspection.state);
     $('chromePortField').hidden=existingChrome(value);$('chromeDebugPort').required=!existingChrome(value);$('browserAdvanced').hidden=existingChrome(value);$('suggestChromePort').hidden=existingChrome(value);$('chromeExistingHelp').hidden=!existingChrome(value);
     $('inspectChromePort').textContent=existingChrome(value)?'检查当前 Chrome':'检查端口';
-    $('chromeInspectHelp').textContent=existingChrome(value)?'只读取当前可发现的 Chrome 连接，不打开窗口、不请求授权。':'只检查端口，不打开浏览器或登录账号。';
+    $('chromeInspectHelp').textContent=existingChrome(value)?'只读取当前可发现的 Chrome 连接，不打开窗口、不请求授权。':'检查端口不会打开窗口。开始读取母稿、采集或上架时，工作台会自动打开或复用这个专用窗口。';
     $('chromeConnectionMode').disabled=chromeBusy&&chromeFreeze;
     for(const id of ['savedChromeWindow','newChromeWindow','inspectChromePort','suggestChromePort','refreshChromeRevision'])$(id).disabled=chromeBusy;
     $('resetBrowser').disabled=chromeBusy||!existing;$('saveChromeWindow').disabled=chromeBusy||blocked;
@@ -263,7 +263,7 @@
         :result.loggedIn&&!erp.expectedAccount?'已登录，请编辑连接补充账号显示名后再检查。'
         :result.accountMatched===false||result.loggedIn&&result.account&&result.account!==erp.expectedAccount?'当前登录账号与配置不一致，请在专用窗口切换账号后重新检查。'
         :result.loggedIn?'账号身份尚未核实，请重新检查。'
-        :result.erpOpen?'请在专用窗口完成登录，再点击“检查登录”。':'请先点击“打开'+provider.name+'登录”。';
+        :result.erpOpen?'未读到登录账号，请在浏览器中确认登录状态。':'当前窗口没有'+provider.name+'页面，尚未核实登录状态。';
       connectionChecks.set(key,{signature,verified,error:!verified,message});renderSettings();notice(message,!verified);
     }catch(error){connectionChecks.set(key,{signature,verified:false,error:true,message:'检查未完成：'+error.message});renderSettings();throw error;}
   }

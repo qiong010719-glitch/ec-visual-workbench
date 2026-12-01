@@ -22,6 +22,19 @@ async function idle(service){const until=Date.now()+3000;while(service.isBusy())
 
 const sourceObservation=args=>({version:1,goodsId:args.goodsId,sourceUrl:args.sourceUrl,observedAt:new Date().toISOString(),categoryPath:['家居厨房用品','装饰'],priceCandidates:[{kind:'displayed-sale',text:'US$12.50'}],selectedVariant:{attributes:[{name:'颜色',value:'蓝色'}],selectionComplete:true}});
 
+test('新采集任务在插件预检前可启动专用窗口，单独检查和继续任务只连接',async t=>{
+  const f=fixture(t),modes=[];
+  f.options.pluginAdapter.check=async ({openIfClosed})=>{
+    modes.push(openIfClosed);
+    return {status:'missing',message:'需要安装插件'};
+  };
+  await f.service.checkPlugin({erpKey:request.erpKey});
+  f.service.start(request);await idle(f.service);
+  assert.equal(f.service.get(request.requestId).status,'waiting-plugin');
+  f.service.resume(request.requestId);await idle(f.service);
+  assert.deepEqual(modes,[false,true,false]);
+});
+
 test('new collections persist Temu source facts before submission while missing facts never fake a price',async t=>{
   const f=fixture(t),collect=f.adapter.collect;
   f.adapter.collect=async args=>{

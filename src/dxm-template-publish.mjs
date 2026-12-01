@@ -1,3 +1,4 @@
+import {connectTaskBrowser} from './task-browser-connection.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -93,7 +94,7 @@ export function createDxmTemplatePublisher(configuration={},transport){
     return {draftId,goodsId:row.goodsId,storeBindingKey:storeBinding.key,storeName:storeBinding.storeName,site:storeBinding.site,sourceUrl:row.sourceUrl,account:args.erpConnection.expectedAccount};
   }
   async function owned(args,work,kind='listingPublication'){
-    const {browser:lib,publication}=await libraries(),info=await lib.connection(args.browserConfig),browser=await lib.connect(info.ws);let targetId,page,created=false;
+    const {browser:lib,publication}=await libraries(),info=await connectTaskBrowser(lib,args.browserConfig,kind!=='listingPublicationReadback'),browser=await lib.connect(info.ws);let targetId,page,created=false;
     try{
       const prior=args.tabs?.[kind],targets=await info.targets();
       if(prior&&targets.some(target=>(target.id||target.targetId)===prior&&target.type==='page'&&(target.url==='about:blank'||target.url?.startsWith(origin+'/web/popTemu/'))))targetId=prior;

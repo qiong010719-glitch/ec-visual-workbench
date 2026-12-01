@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import sharp from 'sharp';
 import {chromium} from 'playwright';
-import {reconcileDraft,runDraft} from '../workspace-support/auto-listing/scripts/lib/temu-runner.mjs';
+import {checkConnection,reconcileDraft,runDraft} from '../workspace-support/auto-listing/scripts/lib/temu-runner.mjs';
 import {createDraftSession} from '../workspace-support/auto-listing/scripts/lib/draft-session.mjs';
 import {variantControls,variantTable} from './fixtures/temu-variant-form.mjs';
 import {createErpService} from '../src/erp.mjs';
@@ -106,6 +106,23 @@ async function runnerFixture(t){
   const store={draftId:motherId,expectedStore:'店铺1',expectedSite:'加拿大站'};
   return {directory,bytes,imageFile,saves,saved,navigations,created,transport,targets,store,mother,scenario,browserConfig,imageHost,skuPreview};
 }
+
+test('专用窗口首次打开时账号待核对，读到登录账号后再判断是否匹配',async t=>{
+  const {browserConfig,transport,targets}=await runnerFixture(t);
+  const check=expectedAccount=>checkConnection(browserConfig,{expectedAccount});
+  const empty=await check('fixture');
+  assert.equal(empty.loggedIn,false);
+  assert.equal(empty.accountMatched,null);
+  const session=await createDraftSession(browserConfig,transport);
+  try{
+    const {targetId}=await session.page('inspector');
+    await targets.get(targetId).page.goto('https://www.dianxiaomi.com/web/popTemu/pageList/offline');
+    const matched=await check('fixture');
+    assert.equal(matched.account,'fixture');
+    assert.equal(matched.accountMatched,true);
+    assert.equal((await check('other')).accountMatched,false);
+  }finally{await session.close();}
+});
 
 test('real runner saves and verifies three fixture products using two tabs and no editor verification detours',async t=>{
   const {directory,bytes,imageFile,saves,navigations,created,transport,targets,store,imageHost,skuPreview}=await runnerFixture(t);

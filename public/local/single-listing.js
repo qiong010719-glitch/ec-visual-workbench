@@ -94,7 +94,7 @@
     };
     $('singleListingCheck').onclick=async()=>{
       const erpKey=erp()?.key;if(!erpKey||busy)return;setBusy(true);notice('正在检查所选 ERP 的登录环境…');
-      try{const result=await request('connection',{erpKey});notice(result.accountMatched===false?'店小秘账号不匹配，请检查连接设置。':result.loggedIn?'店小秘已登录'+(result.account?'：'+result.account:''):result.connected?'浏览器可连接，请在其中登录店小秘。':'ERP 环境无法连接。',!result.loggedIn||result.accountMatched===false);}
+      try{const result=await request('connection',{erpKey});notice(result.accountMatched===false?'店小秘账号不匹配，请检查连接设置。':result.loggedIn?'店小秘已登录'+(result.account?'：'+result.account:''):result.connected?'浏览器已连接，尚未读到店小秘登录账号。':'ERP 环境无法连接。',!result.loggedIn||result.accountMatched===false);}
       catch(error){notice(error.message,true);}finally{setBusy(false);}
     };
     form.onsubmit=async event=>{

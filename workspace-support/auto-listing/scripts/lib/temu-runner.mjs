@@ -4,10 +4,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {fileURLToPath} from 'node:url';
-import {connection,connect,pageById,poll,config,root} from './bit-cdp.mjs';
+import {connection,workConnection,connect,pageById,poll,config,root} from './bit-cdp.mjs';
 import {readPage} from '../inspect-draft.mjs';
 import {mainImageLimits,validateMainImageCount} from './erp-image-rules.mjs';
-import {openChrome} from './chrome-cdp.mjs';
 import {createDraftSession} from './draft-session.mjs';
 import {navigateAndWait,navigating,readAutomationState} from './erp-page-state.mjs';
 export {createDraftSession} from './draft-session.mjs';
@@ -77,10 +76,11 @@ export async function checkConnection(browserConfig=config,erpConfig={}){
   const info=await connection(browserConfig);const targets=await info.targets();
   let account='';const pages=targets.filter(t=>t.type==='page'&&/^https:\/\/(www\.)?dianxiaomi\.com\//.test(t.url));
   for(const t of pages){let page;try{page=await pageById(info,t.id);account=await page.evaluate(()=>document.querySelector('.btn-user .user-name')?.textContent.trim()||'');if(account)break;}finally{page?.close();}}
-  return {connected:true,browserKey:browserConfig.key||browserConfig.browserId,erpOpen:!!pages.length,loggedIn:!!account,account,accountMatched:erpConfig.expectedAccount?erpConfig.expectedAccount===account:null,checkedAt:new Date().toISOString()};
+  const accountMatched=account&&erpConfig.expectedAccount?erpConfig.expectedAccount===account:null;
+  return {connected:true,browserKey:browserConfig.key||browserConfig.browserId,erpOpen:!!pages.length,loggedIn:!!account,account,accountMatched,checkedAt:new Date().toISOString()};
 }
 export async function openLogin(browserConfig){
-  const info=browserConfig.type==='chrome'?await openChrome(browserConfig):await connection(browserConfig),browser=await connect(info.ws);
+  const info=await workConnection(browserConfig),browser=await connect(info.ws);
   try{await browser.send('Target.createTarget',{url:'https://www.dianxiaomi.com/web/popTemu/pageList/offline'});return {opened:true,message:'店小秘窗口已打开，请在该窗口完成登录，再点击“检查登录”。'};}finally{browser.close();}
 }
 async function checkAccount(page,store){
@@ -100,7 +100,8 @@ export async function reconcileDraft({store,row,draftId,browserConfig,evidenceDi
   const {mother}=JSON.parse(fs.readFileSync(motherFile,'utf8'));
   if(!mother||mother.draftId!==store.draftId)throw new Error('执行前的母稿快照与本条绑定的母稿编号不一致');
   verifyPreparedSkus(mother,prepared,assignedSkus(mother,row));
-  const session=draftSession||await createDraftSession(browserConfig);
+  // 独立核对保存结果只连接原浏览器；批次主动开始时使用自己的会话。
+  const session=draftSession||await createDraftSession(browserConfig,{connection,connect,pageById});
   try{
     const {page}=await session.page('inspector');
     const {result,...snapshots}=await verifySavedDraft({page,store,row,draftId,prepared,mother});

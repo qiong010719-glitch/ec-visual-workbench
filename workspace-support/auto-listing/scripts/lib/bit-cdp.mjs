@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import {chromeConnection} from './chrome-cdp.mjs';
+import {chromeConnection,openChrome} from './chrome-cdp.mjs';
 import {isExistingChromeEndpoint,existingChromeHandle,existingChromePage} from './chrome-existing.mjs';
 
 export const root = new URL('../../', import.meta.url);
@@ -49,6 +49,11 @@ async function existingProcessConnection(config) {
     } catch { /* This listener is not a CDP endpoint. */ }
   }
   return null;
+}
+// 只有工作入口可以按需启动专用 Chrome。状态检查和已有页面的核对继续使用 connection。
+export function workConnection(browserConfig = config) {
+  if (browserConfig?.type === 'chrome' && browserConfig.connectionMode !== 'existing') return openChrome(browserConfig);
+  return connection(browserConfig);
 }
 export async function connection(configOverride = config) {
   const config=configOverride;

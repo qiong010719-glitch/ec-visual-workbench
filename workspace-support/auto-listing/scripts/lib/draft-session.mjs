@@ -1,8 +1,8 @@
 import {randomUUID} from 'node:crypto';
-import {connection,connect,pageById} from './bit-cdp.mjs';
+import {workConnection,connect,pageById} from './bit-cdp.mjs';
 
 // One batch owns at most an editor and a background inspector. Never adopt user tabs.
-export async function createDraftSession(browserConfig,transport={connection,connect,pageById}) {
+export async function createDraftSession(browserConfig,transport={connection:workConnection,connect,pageById}) {
   const info=await transport.connection(browserConfig),browser=await transport.connect(info.ws);
   const owned=new Map();let preserveEditor=false;
   return {

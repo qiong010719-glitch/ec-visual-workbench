@@ -1,3 +1,4 @@
+import {connectTaskBrowser} from './task-browser-connection.mjs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
@@ -256,9 +257,9 @@ export async function dispatchDxmNativeSave({page,poll,expected,beforeDispatch,i
 
 export function createDxmRequiredPlatformBrowser(configuration={},transport){
   const library=()=>transport||import(pathToFileURL(path.join(configuration.WORKBENCH_ADAPTER_ROOT||path.join(project,'scripts'),'lib/bit-cdp.mjs')).href);
-  async function owned(args,work,{preserve=false}={}){
+  async function owned(args,work,{preserve=false,openIfClosed=true}={}){
     if(args.browserConfig?.type!=='chrome'||!args.erpConnection?.expectedAccount)throw new Error('请先绑定店小秘账号及谷歌浏览器');
-    stop(args);const lib=await library(),info=await lib.connection(args.browserConfig),browser=await lib.connect(info.ws);let page,targetId,completed=false;const childPages=new Map();
+    stop(args);const lib=await library(),info=await connectTaskBrowser(lib,args.browserConfig,openIfClosed),browser=await lib.connect(info.ws);let page,targetId,completed=false;const childPages=new Map();
     try{
       ({targetId}=await browser.send('Target.createTarget',{url:'about:blank',background:true}));
       page=await lib.pageById(info,targetId);await page.send('Page.enable');await page.send('Emulation.setFocusEmulationEnabled',{enabled:true});
@@ -373,7 +374,7 @@ export function createDxmRequiredPlatformBrowser(configuration={},transport){
         }catch(error){rows.push({...base,status:'needs-review',draftId:candidate.draftId,platformEditUrl,issues:[error.message]});}
       }
       return {rows};
-    });
+    },{openIfClosed:args.openIfClosed});
   }
   async function readCategories(args){
     const platform=platformOf(args);
@@ -450,10 +451,10 @@ export function createDxmRequiredPlatformBrowser(configuration={},transport){
       // A missing toast never authorizes another save. Verification opens an
       // independent page and compares the original intent, including old values.
       await lib.poll(()=>page.evaluate(()=>[...document.querySelectorAll('.ant-message-notice-content')].some(e=>e.getClientRects().length&&/保存成功|已保存|保存失败/.test(e.textContent))),{timeout:8000,label:'保存回执'}).catch(()=>{});
-      return owned(args,(review,reviewLib)=>verifyOnPage(review,reviewLib,{...args,preparationIntent:intent}));
+      return owned(args,(review,reviewLib)=>verifyOnPage(review,reviewLib,{...args,preparationIntent:intent}),{openIfClosed:false});
     });
   }
-  const verify=args=>owned(args,(page,lib)=>verifyOnPage(page,lib,args));
+  const verify=args=>owned(args,(page,lib)=>verifyOnPage(page,lib,args),{openIfClosed:false});
   async function verifyNativeOnPage(page,lib,args,intent){
     const {verifyNativeBatchMemberReadback}=await import('./dxm-native-editor.mjs');
     const {readDxmCategoryVariantEvidence}=await import('./dxm-native-category-map.mjs');
@@ -476,7 +477,7 @@ export function createDxmRequiredPlatformBrowser(configuration={},transport){
         const {expected,state}=await editor(page,lib,args),fields=await page.evaluate(readRequiredFields,{expected});
         fields.variantEvidence=await page.evaluate(readDxmCategoryVariantEvidence,{expected,fields});
         return verifyNativeCategoryMemberReadback({editor:state,fields,row:args.row,scope:args.nativeBatch,nativeCategoryIntent:args.nativeCategoryIntent});
-      });
+      },{openIfClosed:false});
     }
     const identity={id:args.row.id,goodsId:args.row.goodsId,storeBindingKey:args.row.storeBindingKey,draftId:args.row.draftId,platformEditUrl:args.row.platformEditUrl,readOnly:true};
     return {...(args.verifyPending?await verifyPublication(args):await verify(args)),...identity};
@@ -488,7 +489,7 @@ export function createDxmRequiredPlatformBrowser(configuration={},transport){
       const saved=await verifyOnPage(page,lib,args);
       if(saved.saved!==true||!saved.ready)return {...saved,publicationStatus:'unknown',movedToPending:false,publicationNotSubmitted:true};
       return {...saved,status:'pending-ready',publicationStatus:'draft',movedToPending:true,published:false,submitted:false,publicationNotSubmitted:true,issues:[],verification:{...saved.verification,method:'exact-pending-draft-and-snapshot',readOnly:true}};
-    });
+    },{openIfClosed:false});
   }
   async function moveToPending(args){
     newMode(args);expectedRow(args);

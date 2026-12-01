@@ -41,6 +41,16 @@ test('enabled official plugin is detected from rendered shadow DOM without repor
   assert.equal(f.calls.find(call=>call?.method==='Target.createTarget').args.background,false);
 });
 
+test('专用窗口已关闭时，新任务可启动它检查插件，单独检查只报告状态',async t=>{
+  const f=await fixture(t,{owner:'closed'});
+  f.transport.workConnection=f.transport.openChrome;
+  assert.equal((await f.adapter.check({browserConfig:config})).status,'browser-closed');
+  assert.deepEqual(f.calls,['inspect']);
+  const result=await f.adapter.check({browserConfig:config,openIfClosed:true});
+  assert.equal(result.status,'ready');
+  assert.equal(f.calls.filter(call=>call==='open').length,1);
+});
+
 test('foreground detection waits for extension cards appended after the initial six on later animation frames',async t=>{
   const items=Array.from({length:6},(_,index)=>({id:String.fromCharCode(97+index).repeat(32),name:'Fixture extension '+index,state:'true'}));
   const f=await fixture(t,{items,existing:[{id:'user-extension-page',type:'page',url:'chrome://extensions/'}],onFront:async page=>page.evaluate(()=>{window.fixtureVisible=true;document.dispatchEvent(new Event('visibilitychange'));window.fixtureRenderRemaining();})});

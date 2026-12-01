@@ -1,5 +1,5 @@
 import {isDeepStrictEqual} from 'node:util';
-import {connection,connect,pageById,poll} from './bit-cdp.mjs';
+import {workConnection,connect,pageById,poll} from './bit-cdp.mjs';
 import {readPage} from '../inspect-draft.mjs';
 import {readyNewDraft,select,menu,locateTemplate,applyTemplate} from './draft-ui.mjs';
 
@@ -21,7 +21,7 @@ export function checkTemplateFields(mother,template){
 }
 
 async function ownedPage(browserConfig,work){
-  const info=await connection(browserConfig),browser=await connect(info.ws);let page,targetId;
+  const info=await workConnection(browserConfig),browser=await connect(info.ws);let page,targetId;
   try{({targetId}=await browser.send('Target.createTarget',{url:'about:blank'}));page=await pageById(info,targetId);return await work(page);}
   finally{page?.close();if(targetId)await browser.send('Target.closeTarget',{targetId}).catch(()=>{});browser.close();}
 }
@@ -54,7 +54,7 @@ export async function validateTemplate({store,browserConfig}){
   });
 }
 export async function openTemplateSource({store,browserConfig}){
-  const info=await connection(browserConfig),browser=await connect(info.ws);
+  const info=await workConnection(browserConfig),browser=await connect(info.ws);
   try{await browser.send('Target.createTarget',{url:'https://www.dianxiaomi.com/web/popTemu/edit?id='+store.draftId});return {message:'已在关联浏览器打开母稿。请补齐资料并点击“存为模板”，完成后回工作台读取模板。'};}
   finally{browser.close();}
 }

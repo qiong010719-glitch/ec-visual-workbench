@@ -1,3 +1,4 @@
+import {connectTaskBrowser} from './task-browser-connection.mjs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {COLLECTION_URL} from './collection-browser.mjs';
@@ -299,7 +300,7 @@ export function createDxmAllocationBrowser(configuration={},transport){
   const attempted=new Set();
   async function withPage(args,work){
     if(args.browserConfig?.type!=='chrome'||!args.erpConnection?.expectedAccount)throw new Error('认领分配需要绑定店小秘账号的谷歌浏览器');
-    stopped(args);const lib=await library(),info=await lib.connection(args.browserConfig),browser=await lib.connect(info.ws);
+    stopped(args);const lib=await library(),info=await connectTaskBrowser(lib,args.browserConfig),browser=await lib.connect(info.ws);
     let page,targetId,created=false,registered=false,retain=false;
     try{
       if(args.tabs?.allocation){const target=(await info.targets()).find(item=>(item.id||item.targetId)===args.tabs.allocation&&item.type==='page');if(target){if(!['about:blank',COLLECTION_URL].includes(target.url))throw new Error('专用认领标签已打开其他页面，未改动该页面');targetId=target.id||target.targetId;}}

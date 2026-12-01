@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {connection,connect,pageById,poll} from './bit-cdp.mjs';
+import {connection,workConnection,connect,pageById,poll} from './bit-cdp.mjs';
 
 const publishPath=/^\/api\/popTemuProduct\/batchPublish[^/]*\.json$/;
 const exactId=value=>typeof value==='string'?value:typeof value==='number'&&Number.isSafeInteger(value)?String(value):'';
@@ -64,7 +64,23 @@ export function listingPublication(body,id){
   const state=status==='ONLINE'?'online':status==='PENDING_APPROVAL'?'reviewing':status==='PENDING_LAUNCH'?'pending-launch':found.dxmState==='online'?'listed':offline==='publishFail'?'failed':offline==='publishing'?'submitted':found.dxmState==='offline'&&(!offline||offline==='waitPublish')?'draft':'unknown';
   return {publicationStatus:state,published:state==='online',checkedAt:new Date().toISOString(),platformStatus:status||null,erpState:found.dxmState||null,erpOfflineState:offline||null,platformProductId:exactId(found.productIdStr??found.productId)||null,error:state==='failed'?String(found.errMsg||found.errorMsg||found.failReason||found.errorInfo||'店小秘显示发布失败，请打开店小秘查看原因').slice(0,1000):null};
 }
-async function ownedPage(browserConfig,work){const info=await connection(browserConfig),browser=await connect(info.ws);let page,targetId,keep=false;try{({targetId}=await browser.send('Target.createTarget',{url:'about:blank'}));page=await pageById(info,targetId);return await work(page);}catch(e){keep=!!e.keepReviewPage;if(keep)e.reviewTargetId=targetId;throw e;}finally{page?.close();if(targetId&&!keep)await browser.send('Target.closeTarget',{targetId}).catch(()=>{});browser.close();}}
+async function ownedPage(browserConfig,connectToBrowser,work){
+  const info=await connectToBrowser(browserConfig),browser=await connect(info.ws);
+  let page,targetId,keep=false;
+  try{
+    ({targetId}=await browser.send('Target.createTarget',{url:'about:blank'}));
+    page=await pageById(info,targetId);
+    return await work(page);
+  }catch(error){
+    keep=!!error.keepReviewPage;
+    if(keep)error.reviewTargetId=targetId;
+    throw error;
+  }finally{
+    page?.close();
+    if(targetId&&!keep)await browser.send('Target.closeTarget',{targetId}).catch(()=>{});
+    browser.close();
+  }
+}
 async function openList(page,list,ready=()=>true){
   const navigation=await page.send('Page.navigate',{url:'https://www.dianxiaomi.com/web/popTemu/pageList/'+list});
   if(navigation.errorText)throw new Error('店小秘列表打开失败：'+navigation.errorText);
@@ -86,7 +102,7 @@ function capture(page,matcher,accept){
   return {get result(){return result;},get loaded(){return loaded;},async settle(){await Promise.allSettled([...pending]);},async close(){offResponse();offFinished();await Promise.allSettled([...pending]);}};
 }
 export async function checkPublication({row,browserConfig}){
-  return ownedPage(browserConfig,page=>checkPublicationOnPage(page,{row}));
+  return ownedPage(browserConfig,connection,page=>checkPublicationOnPage(page,{row}));
 }
 export async function checkPublicationOnPage(page,{row}){
   await page.send('Network.enable');let fallback;
@@ -103,7 +119,7 @@ export async function checkPublicationOnPage(page,{row}){
   return fallback||{publicationStatus:'unknown',published:false,error:'当前列表未找到可确认的发布状态，请在店小秘核对该草稿；不会自动再次提交。'};
 }
 export async function publishDraft({store,row,browserConfig,onProgress=()=>{},evidenceDirectory}){
-  return ownedPage(browserConfig,page=>publishDraftOnPage(page,{store,row,onProgress,evidenceDirectory},{readPublication:()=>checkPublication({row,browserConfig})}));
+  return ownedPage(browserConfig,workConnection,page=>publishDraftOnPage(page,{store,row,onProgress,evidenceDirectory},{readPublication:()=>checkPublication({row,browserConfig})}));
 }
 export async function publishDraftOnPage(page,{store,row,onProgress=()=>{},evidenceDirectory},{receiptTimeout=60000,readPublication}={}){
   if(!/^\d{6,30}$/.test(row.draftId)||row.draftId===store.draftId||!row.verifiedAt)throw new Error('只能发布本批已保存并核验的新草稿');

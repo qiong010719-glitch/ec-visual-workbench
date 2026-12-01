@@ -1,3 +1,4 @@
+import {connectTaskBrowser} from './task-browser-connection.mjs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createTemuCaptchaSolver} from './temu-captcha.mjs';
@@ -193,7 +194,7 @@ export function createTemuFrontBrowser(configuration={},transport,{captchaClient
   }
   async function withTarget(args,kind,url,fn,{activate=false,existingOnly=false,foreground=false,readOnly=false}={}){
     if(!activate&&args.isStopped?.())return stopped();
-    const lib=await library(),info=await lib.connection(args.browserConfig),chrome=await lib.connect(info.ws);
+    const lib=await library(),info=await connectTaskBrowser(lib,args.browserConfig,!existingOnly && !args.tabs?.[kind]),chrome=await lib.connect(info.ws);
     let page;
     try{
       if(!activate&&args.isStopped?.())return stopped();
