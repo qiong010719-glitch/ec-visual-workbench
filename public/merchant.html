@@ -46,7 +46,7 @@
 
       <section class="panel service-keys-panel" id="modelSettings" aria-labelledby="serviceKeysTitle">
         <div class="section-heading">
-          <div><h2 id="serviceKeysTitle">服务密钥</h2><p>按需要填写对应服务的密钥，留空可保留已保存的密钥。</p></div>
+          <div><h2 id="serviceKeysTitle">服务密钥</h2><p id="serviceKeyUsage">已保存的密钥显示缩略预览。输入新密钥可替换，留空保存会保留原密钥。</p></div>
           <span class="section-step">网站内置配置</span>
         </div>
         <div class="service-config-hint" id="serviceConfigHint">
@@ -56,31 +56,31 @@
         <form id="modelForm" aria-describedby="serviceConfigHint serviceKeyStorage">
           <div class="service-key-grid">
             <section class="service-key-card" aria-labelledby="imageKeyTitle">
-              <div class="service-key-heading"><h3 id="imageKeyTitle">生图密钥</h3><span class="service-key-state" data-secret-status="SUANZHOU_IMAGE_API_KEY" role="status">读取中</span></div>
+              <div class="service-key-heading"><h3 id="imageKeyTitle">生图密钥</h3><span id="imageKeyStatus" class="service-key-state" data-secret-status="SUANZHOU_IMAGE_API_KEY" role="status">读取中</span></div>
               <p>用于生成商品图片和图片编辑。</p>
-              <label for="imageApiKey">生图密钥<input id="imageApiKey" name="SUANZHOU_IMAGE_API_KEY" type="password" autocomplete="new-password" maxlength="4000" placeholder="填写生图 API 密钥，留空保留"></label>
+              <label for="imageApiKey">生图密钥<input id="imageApiKey" name="SUANZHOU_IMAGE_API_KEY" type="password" autocomplete="new-password" maxlength="4000" aria-describedby="imageKeyStatus serviceKeyUsage"></label>
               <small>请到算舟网站获取图片服务的 API 密钥。</small>
             </section>
             <section class="service-key-card" aria-labelledby="textKeyTitle">
-              <div class="service-key-heading"><h3 id="textKeyTitle">文字密钥</h3><span class="service-key-state" data-secret-status="PLANNER_API_KEY" role="status">读取中</span></div>
+              <div class="service-key-heading"><h3 id="textKeyTitle">文字密钥</h3><span id="textKeyStatus" class="service-key-state" data-secret-status="PLANNER_API_KEY" role="status">读取中</span></div>
               <p>用于方案构思、标题和文案生成。</p>
-              <label for="textApiKey">文字密钥<input id="textApiKey" name="PLANNER_API_KEY" type="password" autocomplete="new-password" maxlength="4000" placeholder="填写文字 API 密钥，留空保留"></label>
+              <label for="textApiKey">文字密钥<input id="textApiKey" name="PLANNER_API_KEY" type="password" autocomplete="new-password" maxlength="4000" aria-describedby="textKeyStatus serviceKeyUsage"></label>
               <small>请到算舟网站获取文字服务的 API 密钥。</small>
             </section>
             <section class="service-key-card" aria-labelledby="videoKeyTitle">
-              <div class="service-key-heading"><h3 id="videoKeyTitle">视频密钥</h3><span class="service-key-state" data-secret-status="SUANZHOU_VIDEO_API_KEY" role="status">读取中</span></div>
+              <div class="service-key-heading"><h3 id="videoKeyTitle">视频密钥</h3><span id="videoKeyStatus" class="service-key-state" data-secret-status="SUANZHOU_VIDEO_API_KEY" role="status">读取中</span></div>
               <p>视频生成接入准备中，可先保存密钥。</p>
-              <label for="videoApiKey">视频密钥<input id="videoApiKey" name="SUANZHOU_VIDEO_API_KEY" type="password" autocomplete="new-password" maxlength="4000" placeholder="填写视频 API 密钥，留空保留"></label>
+              <label for="videoApiKey">视频密钥<input id="videoApiKey" name="SUANZHOU_VIDEO_API_KEY" type="password" autocomplete="new-password" maxlength="4000" aria-describedby="videoKeyStatus serviceKeyUsage"></label>
               <small>请到算舟网站获取视频服务的 API 密钥。</small>
             </section>
             <section class="service-key-card" aria-labelledby="linkKeyTitle">
-              <div class="service-key-heading"><h3 id="linkKeyTitle">链接分析密钥</h3><span class="service-key-state" data-secret-status="APIFY_API_TOKEN" role="status">读取中</span></div>
+              <div class="service-key-heading"><h3 id="linkKeyTitle">链接分析密钥</h3><span id="linkKeyStatus" class="service-key-state" data-secret-status="APIFY_API_TOKEN" role="status">读取中</span></div>
               <p>用于商品链接抓取，供后续内容分析使用。</p>
-              <label for="linkApiKey">链接分析密钥<input id="linkApiKey" name="APIFY_API_TOKEN" type="password" autocomplete="new-password" maxlength="4000" placeholder="填写链接抓取 API 密钥，留空保留"></label>
+              <label for="linkApiKey">链接分析密钥<input id="linkApiKey" name="APIFY_API_TOKEN" type="password" autocomplete="new-password" maxlength="4000" aria-describedby="linkKeyStatus serviceKeyUsage"></label>
               <small>请到 Apify 网站获取 API Token。</small>
             </section>
           </div>
-          <div class="service-key-footer"><p class="muted" id="serviceKeyStorage">密钥使用本机 Windows 账户加密保存，不回显，也不写入素材或 Excel。</p><button class="primary" type="submit">保存密钥</button></div>
+          <div class="service-key-footer"><p class="muted" id="serviceKeyStorage">密钥使用本机 Windows 账户加密保存，不写入素材或 Excel。</p><button class="primary" type="submit">保存密钥</button></div>
           <p id="modelStatus" role="status" aria-live="polite"></p>
         </form>
       </section>

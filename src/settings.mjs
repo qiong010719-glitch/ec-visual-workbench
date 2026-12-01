@@ -6,12 +6,21 @@ import {erpProviders,erpProviderFor,requireListingProvider} from './erp-provider
 import {collectionPlatforms,normalizeCollectionStores} from './listing-destinations.mjs';
 
 const fail=message=>Object.assign(new Error(message),{status:400});
-const secrets=['SUANZHOU_IMAGE_API_KEY','PLANNER_API_KEY','SUANZHOU_VIDEO_API_KEY','APIFY_API_TOKEN','GB_APP_KEY','GB_APP_SECRET','SADCAPTCHA_API_KEY'];
+const serviceKeys=['SUANZHOU_IMAGE_API_KEY','PLANNER_API_KEY','SUANZHOU_VIDEO_API_KEY','APIFY_API_TOKEN'];
+const secrets=[...serviceKeys,'GB_APP_KEY','GB_APP_SECRET','SADCAPTCHA_API_KEY'];
 const fields=['SUANZHOU_IMAGE_BASE_URL','SUANZHOU_IMAGE_MODEL','PLANNER_BASE_URL','PLANNER_API_FORMAT','PLANNER_MODEL','PLANNER_REASONING_EFFORT','PLANNER_TIMEOUT_MS','TITLE_MODEL','TITLE_API_FORMAT'];
 const defaults={SUANZHOU_IMAGE_BASE_URL:'https://api.suanzhou.vip/v1',SUANZHOU_IMAGE_MODEL:'gpt-image-2',PLANNER_BASE_URL:'https://api.suanzhou.vip/v1',PLANNER_API_FORMAT:'responses',PLANNER_MODEL:'gpt-6.1-sol',PLANNER_TIMEOUT_MS:'600000',TITLE_MODEL:'gpt-6.1-sol',TITLE_API_FORMAT:'responses'};
 const text=(v,max=240)=>typeof v==='string'?v.trim().slice(0,max):'';
 const validKey=v=>typeof v==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(v);
 const atomic=(file,value)=>{fs.writeFileSync(file+'.tmp',JSON.stringify(value,null,2));fs.renameSync(file+'.tmp',file);};
+function serviceKeyPreview(value){
+  if(typeof value!=='string'||!value)return '';
+  const prefix=value.startsWith('sk-')?'sk-':'';
+  const body=value.slice(prefix.length);
+  // 短密钥只显示掩码，避免首尾片段拼出大部分密钥。
+  const preview=body.length>=9 ? prefix+body.slice(0,3)+'...'+body.slice(-3) : prefix+'...';
+  return preview===value?'••••':preview;
+}
 function protect(value,decode=false){
   if(process.platform!=='win32')throw fail('密钥持久化当前支持 Windows；其他系统请使用环境变量');
   const script=`Add-Type -AssemblyName System.Security; $v=[Console]::In.ReadToEnd(); $b=${decode?'[Convert]::FromBase64String($v)':'[Text.Encoding]::UTF8.GetBytes($v)'}; $r=[Security.Cryptography.ProtectedData]::${decode?'Unprotect':'Protect'}($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Write(${decode?'[Text.Encoding]::UTF8.GetString($r)':'[Convert]::ToBase64String($r)'})`;
@@ -38,7 +47,11 @@ export function createSettings({directory,configuration,legacyDirectory,codec={e
   let storedSecrets=fs.existsSync(secretFile)?JSON.parse(codec.decode(JSON.parse(fs.readFileSync(secretFile,'utf8')).protected)):{};
   const apply=()=>{for(const k of [...fields,...secrets]){const value=secrets.includes(k)?storedSecrets[k]??inherited[k]:state.models[k]??inherited[k]??defaults[k];if(value)configuration[k]=value;else delete configuration[k];}};
   apply();
-  const view=()=>({...structuredClone(state),erpProviders:structuredClone(Object.values(erpProviders)),platforms:Object.values(platforms),collectionPlatforms:structuredClone(collectionPlatforms),models:{...Object.fromEntries(fields.map(k=>[k,configuration[k]||''])),...Object.fromEntries(secrets.map(k=>[k+'Configured',!!configuration[k]]))}});
+  const view=()=>({...structuredClone(state),erpProviders:structuredClone(Object.values(erpProviders)),platforms:Object.values(platforms),collectionPlatforms:structuredClone(collectionPlatforms),models:{
+    ...Object.fromEntries(fields.map(k=>[k,configuration[k]||''])),
+    ...Object.fromEntries(secrets.map(k=>[k+'Configured',!!configuration[k]])),
+    ...Object.fromEntries(serviceKeys.map(k=>[k+'Preview',serviceKeyPreview(configuration[k])]))
+  }});
   function update(payload,{verifiedTemplates=new Map(),dryRun=false}={}){
     if(payload.revision!==state.revision)throw fail('配置已更新，请刷新后再保存');
     if(payload.models!==undefined){
@@ -125,7 +138,10 @@ export function createSettings({directory,configuration,legacyDirectory,codec={e
     }
     const nextSecrets={...storedSecrets};
     if(payload.models){
-      for(const k of secrets)if(Object.hasOwn(payload.models,k)&&payload.models[k])nextSecrets[k]=text(payload.models[k],4000);
+      for(const [k,input] of Object.entries(payload.models)){
+        const value=text(input,4000);
+        if(value)nextSecrets[k]=value;
+      }
       for(const k of payload.clearSecrets||[])if(secrets.includes(k))nextSecrets[k]='';
     }
     if(dryRun)return next;

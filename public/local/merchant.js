@@ -76,7 +76,10 @@
   function renderSettings(){
     $('erpForm').elements.provider.querySelector('[value="miaoshou"]').disabled=!settings.erpProviders?.some(p=>p.id==='miaoshou');
     for(const badge of document.querySelectorAll('[data-secret-status]')){
-      const configured=!!settings.models[badge.dataset.secretStatus+'Configured'];
+      const name=badge.dataset.secretStatus;
+      const configured=!!settings.models[name+'Configured'];
+      const input=$('modelForm').elements.namedItem(name);
+      input.placeholder=configured ? (settings.models[name+'Preview'] || '已保存，输入新密钥可替换') : '请输入密钥';
       badge.textContent=configured?'已保存':'未配置';badge.dataset.configured=String(configured);
     }
     $('modelStatus').textContent='已保存仅表示密钥已配置，服务可用性以实际调用结果为准。';

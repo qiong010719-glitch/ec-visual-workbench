@@ -136,6 +136,7 @@
 .settings-view .service-key-card p{font-size:13px;color:var(--ui-muted);margin:8px 0 14px}
 .settings-view .service-key-card label{display:block}
 .settings-view .service-key-card input{display:block;width:100%;margin-top:6px}
+.settings-view .service-key-card:has(.service-key-state[data-configured="true"]) input::placeholder{color:var(--ui-text);opacity:1}
 .settings-view .service-key-card small{display:block;color:var(--ui-muted);font-size:12px;line-height:1.7;margin-top:10px}
 .settings-view .service-key-footer{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-top:20px}
 .settings-view .service-key-footer p{font-size:12px;margin:0}
