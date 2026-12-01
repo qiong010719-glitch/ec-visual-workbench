@@ -49,8 +49,13 @@ export function categoryForProduct(product,defaults){
 
 export function defaultsFromMother({mother,extra,units,store,template,categoryPath}){
   if(!['cm'].includes(units?.dimension)||!['kg','g'].includes(units?.weight))fail('无法确认母稿包裹尺寸或重量单位，未猜测转换');
-  const one=name=>{const values=mother.variantFields[name];if(values?.length!==1||!positive(values[0]))fail(`母稿${name}没有唯一有效值`);return Number(values[0]);};
-  const packageDefaults=validatePackageDefaults({lengthCm:one('skuLength'),widthCm:one('skuWidth'),heightCm:one('skuHeight'),weightKg:one('weight')/(units.weight==='g'?1000:1)});
+  const commonMeasurement=(name,label)=>{
+    const values=mother.variantFields[name],count=mother.variantFields.variationSku?.length??1;
+    if(!count||values?.length!==count||!values.every(positive))fail(`母稿并非每行 SKU 都有有效的${label}，无法用作统一包裹参数`);
+    if(new Set(values.map(Number)).size!==1)fail(`母稿各行 SKU 的${label}不同，无法用作店铺统一包裹参数`);
+    return Number(values[0]);
+  };
+  const packageDefaults=validatePackageDefaults({lengthCm:commonMeasurement('skuLength','长度'),widthCm:commonMeasurement('skuWidth','宽度'),heightCm:commonMeasurement('skuHeight','高度'),weightKg:commonMeasurement('weight','重量')/(units.weight==='g'?1000:1)});
   if(extra.warehouses?.length!==1)fail('母稿仓库不唯一，不能自动选定发货仓库');
   const shipping=chosen(valueOf(mother,'运费模板')),dispatch=chosen(valueOf(mother,'承诺发货时效'));
   if(shipping.length!==1||dispatch.length!==1)fail('母稿运费模板或承诺发货时效缺失');

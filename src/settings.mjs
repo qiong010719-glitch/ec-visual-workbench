@@ -100,7 +100,13 @@ export function createSettings({directory,configuration,legacyDirectory,codec={e
           // Retain old metadata for history, but it never selects the source product.
           for(const k of ['templateName','templateId'])if(old?.[k])result[k]=old[k];
           const proof=verified?.sourceMode==='product'&&verified.draftId===draftId?verified:oldStore?.platform===s.platform&&oldStore?.erpKey===s.erpKey&&oldStore?.expectedStore===s.expectedStore&&oldStore?.expectedSite===s.expectedSite&&old?.draftId===draftId&&old?.sourceMode==='product'?old:null;
-          if(proof){result.sourceMode='product';result.verifiedAt=proof.checkedAt||proof.verifiedAt;for(const k of ['shippingTemplate','sourceTitle','category','actualStore','actualSite'])if(proof[k])result[k]=proof[k];}
+          if(proof){
+            result.sourceMode='product';result.verifiedAt=proof.checkedAt||proof.verifiedAt;
+            for(const k of ['shippingTemplate','sourceTitle','category','actualStore','actualSite'])if(proof[k])result[k]=proof[k];
+            if(Number.isSafeInteger(proof.skuCount)&&proof.skuCount>0&&Array.isArray(proof.variantKinds)){
+              result.skuCount=proof.skuCount;result.variantKinds=[...proof.variantKinds];
+            }
+          }
           return result;
         });
         if(new Set(templates.map(t=>t.key)).size!==templates.length)throw fail('母稿编号重复');
@@ -115,7 +121,7 @@ export function createSettings({directory,configuration,legacyDirectory,codec={e
     for(const e of next.erpConnections)if(!next.browsers.some(b=>b.key===e.browserKey))throw fail('ERP 关联的浏览器不存在，请先调整 ERP 连接');
     for(const s of next.stores){const e=next.erpConnections.find(e=>e.key===s.erpKey);if(!e)throw fail('店铺关联的 ERP 连接不存在');if(s.platform==='temu')requireListingProvider(e,s.platform);s.browserKey=e.browserKey;
       const before=state.erpConnections.find(old=>old.key===s.erpKey),browser=next.browsers.find(b=>b.key===e.browserKey),oldBrowser=state.browsers.find(b=>b.key===before?.browserKey);
-      if(JSON.stringify(before)!==JSON.stringify(e)||JSON.stringify(browser)!==JSON.stringify(oldBrowser))for(const t of s.templates)if(!verifiedTemplates.has(s.key+':'+t.key)){delete t.verifiedAt;delete t.shippingTemplate;delete t.sourceMode;}
+      if(JSON.stringify(before)!==JSON.stringify(e)||JSON.stringify(browser)!==JSON.stringify(oldBrowser))for(const t of s.templates)if(!verifiedTemplates.has(s.key+':'+t.key)){delete t.verifiedAt;delete t.shippingTemplate;delete t.sourceMode;delete t.skuCount;delete t.variantKinds;}
     }
     const nextSecrets={...storedSecrets};
     if(payload.models){

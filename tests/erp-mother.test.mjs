@@ -5,9 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import {chromium} from 'playwright';
 import sharp from 'sharp';
-import {readMother,copyMother,checkMother,readMotherExtras,waitForMotherForm} from '../../scripts/lib/temu-mothers.mjs';
-import {domAction,clearInheritedMainImages} from '../../scripts/lib/draft-ui.mjs';
-import {readPage} from '../../scripts/inspect-draft.mjs';
+import {readMother,copyMother,checkMother,readMotherExtras,waitForMotherForm} from '../workspace-support/auto-listing/scripts/lib/temu-mothers.mjs';
+import {domAction,clearInheritedMainImages} from '../workspace-support/auto-listing/scripts/lib/draft-ui.mjs';
+import {readPage} from '../workspace-support/auto-listing/scripts/inspect-draft.mjs';
+import {variantControls,variantTable} from './fixtures/temu-variant-form.mjs';
 
 const imageHost = 'wxalbum-10001658-file.dianxiaomi.com';
 const store = {draftId:'220114595116064422',expectedStore:'店铺1',expectedSite:'加拿大站'};
@@ -17,7 +18,8 @@ async function cdp(page) {
   return {send:(...args)=>session.send(...args),evaluate:(...args)=>page.evaluate(...args)};
 }
 
-function motherForm({skuImages, mainImage, detailImage, shop = store.expectedStore, title = '测试母稿', stock = '12', rows = [{}]}) {
+function motherForm({skuImages, mainImage, detailImage, shop = store.expectedStore, title = '测试母稿', stock = '12', rows = [{}],
+  variants = [{kind:'风格',values:['日系']},{kind:'颜色',values:[]}], table}) {
   const selection = text => `<span class="ant-select-selection-item">${text}</span>`;
   const field = (label, content) => `<div class="ant-form-item"><label class="ant-form-item-label">${label}</label>${content}</div>`;
   const inputs = {variationSku:'QA-0',price:'10',skuLength:'10',skuWidth:'10',skuHeight:'10',weight:'10',stock};
@@ -29,11 +31,10 @@ function motherForm({skuImages, mainImage, detailImage, shop = store.expectedSto
     ${field('承诺发货时效',selection('2天'))}
     ${field('运费模板',selection('加拿大'))}
     ${field('产品标题',`<input value="${title}">`)}
-    <div><span>${selection('风格')}</span><div><div class="theme-value-add"></div><span class="theme-value-text">日系</span></div></div>
-    <div><span>${selection('颜色')}</span><div><div class="theme-value-add"></div></div></div>
+    ${variantControls(variants)}
     <div class="in-selector ant-select-multiple ant-select-allow-clear">${selection('加拿大仓')}</div>
-    ${rows.map(row=>Object.entries({...inputs,...row}).map(([name,value])=>`<input name="${name}" value="${value}">`).join('')).join('')}
-    <div class="sku-image">${skuImages.map(url=>`<img src="${url}">`).join('')}</div>
+    ${table ?? (rows.map(row=>Object.entries({...inputs,...row}).map(([name,value])=>`<input name="${name}" value="${value}">`).join('')).join('') +
+      `<div class="sku-image">${skuImages.map(url=>`<img src="${url}">`).join('')}</div>`)}
     <div class="mainImage"><div class="img-list"><div><img src="${mainImage}"><a class="icon_delete" onclick="this.parentElement.remove()">删除</a></div></div></div>
     <div id="wirelessDescContentBox"><img src="${detailImage}"></div>`;
 }
@@ -112,9 +113,9 @@ test('M01：母稿控件缺失、数据无效及异步加载能分别判断', {c
         return true;
       });
     }),
-    t.test('引用副本有两个库存控件时仍要求单行',async()=>{
+    t.test('引用副本的库存控件数须与 SKU 行数一致',async()=>{
       const controls="const stock=document.querySelector('[name=stock]');stock.after(stock.cloneNode());";
-      await assert.rejects(read({controls,copy:true,timeout:1000}),/应有 1 个库存输入框，实际有 2 个/);
+      await assert.rejects(read({controls,copy:true,timeout:1000}),/库存/);
     }),
     t.test('描述控件晚于 SKU 和库存出现后能够通过',async()=>{
       const controls="const box=document.querySelector('#wirelessDescContentBox');box.remove();setTimeout(()=>document.body.append(box),1100);";
@@ -146,20 +147,18 @@ test('M02：区分母稿 SKU 行数、字段数量与实际数值错误', async 
     html=motherForm({rows,skuImages:[image],mainImage:image,detailImage:image})+extraInput;
     return readMother(source,store);
   };
-  await t.test('两行均为正数时只提示实际行数',async()=>{
+  await t.test('两行均为正数但缺少可辨认的组合时，拒绝猜测行映射',async()=>{
     await assert.rejects(read([first,second]),error=>{
-      assert.match(error.message,/单 SKU/);
-      assert.match(error.message,/2\s*行/);
-      assert.doesNotMatch(error.message,/预览图|需大于 0/);
-      assert.equal(error.message.split('；').length,1);
+      assert.match(error.message,/规格|无法.*行|识别.*行/);
+      assert.doesNotMatch(error.message,/仅支持单 SKU|需大于 0/);
       return true;
     });
     assert.deepEqual((await source.evaluate(readPage,store)).variantFields.stock,['500','500']);
   });
   await t.test('第二行出现无效重量时只追加重量错误',async()=>{
     await assert.rejects(read([first,{...second,weight:'0'}]),error=>{
-      assert.match(error.message,/2\s*行/);
-      assert.deepEqual(error.message.split('；').filter(issue=>issue.includes('需大于 0')),['母稿重量需大于 0']);
+      assert.match(error.message,/重量.*需大于 0/);
+      assert.doesNotMatch(error.message,/价格需大于 0|库存需大于 0/);
       return true;
     });
   });
@@ -207,6 +206,75 @@ test('exact link creates an unsaved copy; wrong shops, changed copied fields and
  await copy.goto('https://www.dianxiaomi.com/web/popTemu/quoteEdit?id=220114595118926212');await assert.rejects(target.evaluate(domAction,{locator:{selector:'input[name=stock]'},action:'fill',value:'999'}),/new unsaved/);
  wrongShop=true;await assert.rejects(copyMother(target,store,mother,extra),/母稿属于.*店铺2/);wrongShop=false;wrongTitle=true;await assert.rejects(copyMother(target,store,mother,extra),/产品标题.*不一致/);
  assert.deepEqual((await source.evaluate(readPage,store)).variantFields,mother.variantFields);
+});
+
+test('动态母稿只读取表格中实际出现的 SKU 组合，副本按组合恢复库存', async t=>{
+  const context=await isolatedMotherContext(t,'erp-dynamic-mother-');
+  const source=await cdp(await context.newPage()),copy=await cdp(await context.newPage());
+  const variants=[{kind:'尺寸',values:['M','S']},{kind:'颜色',values:['蓝','红']}];
+  const imageA='https://'+imageHost+'/blue.png',imageB='https://'+imageHost+'/red.png';
+  const png=await sharp({create:{width:800,height:800,channels:3,background:'#d9f0ee'}}).png().toBuffer();
+  const base={price:'12',skuLength:'10',skuWidth:'12',skuHeight:'3',weight:'0.2',identifierCode:'abc'};
+  const first={specs:['M','蓝'],fields:{...base,variationSku:'BLUE-M',stock:'21'},preview:imageA};
+  const second={specs:['S','红'],fields:{...base,variationSku:'RED-S',price:'18',stock:'32'},preview:imageB};
+  let enabled=variants,rows=[first,second],quoteRows=rows,adjustTable=table=>table,modeField='';
+  await context.route('**/*',async route=>{
+    const request=route.request(),url=new URL(request.url());
+    assert.equal(request.method(),'GET');
+    if([imageA,imageB].includes(url.href))return route.fulfill({contentType:'image/png',headers:{'access-control-allow-origin':'*'},body:png});
+    assert.equal(url.hostname,'www.dianxiaomi.com');
+    assert.equal(url.searchParams.get('id'),store.draftId);
+    assert.ok(['/web/popTemu/edit','/web/popTemu/quoteEdit'].includes(url.pathname));
+    const displayed=url.pathname.endsWith('quoteEdit')?quoteRows.map(row=>({...row,fields:{...row.fields,stock:''}})):rows;
+    const table=adjustTable(variantTable(enabled,displayed))+modeField;
+    return route.fulfill({contentType:'text/html; charset=utf-8',body:motherForm({variants:enabled,mainImage:imageA,detailImage:imageA,table})});
+  });
+  const {mother,extra}=await readMother(source,store);
+  assert.deepEqual(extra.variants,variants);
+  const pairs=mother.skuRows.map(row=>[row.specs.map(spec=>[spec.kind,spec.value]),row.fields.variationSku,row.fields.stock,row.previewImages]);
+  assert.deepEqual(pairs,[[[['尺寸','M'],['颜色','蓝']],'BLUE-M','21',[imageA]],[[['尺寸','S'],['颜色','红']],'RED-S','32',[imageB]]]);
+
+  quoteRows=[second,first];
+  const inherited=await copyMother(copy,store,mother,extra);
+  assert.deepEqual(Object.fromEntries(inherited.skuRows.map(row=>[row.fields.variationSku,row.fields.stock])),{'BLUE-M':'21','RED-S':'32'});
+  quoteRows=[{...first,preview:imageB},{...second,preview:imageA}];
+  await assert.rejects(copyMother(copy,store,mother,extra),/不一致|预览图|图片/);
+  rows=[first,{...second,specs:['S','']}];
+  await assert.rejects(readMother(source,store),/规格|颜色|组合/);
+  rows=[first,{...second,specs:first.specs}];
+  await assert.rejects(readMother(source,store),/重复|相同|组合/);
+  rows=[first,{...second,fields:{...second.fields,variationSku:first.fields.variationSku}}];
+  await assert.rejects(readMother(source,store),/SKU.*重复|重复.*SKU/i);
+  rows=[first,{...second,preview:''}];
+  await assert.rejects(readMother(source,store),/预览图/);
+
+  rows=[first,second];
+  adjustTable=table=>'<div role="grid" aria-rowcount="20">'+table+'</div>';
+  await assert.rejects(readMother(source,store),/SKU 表未完整显示/);
+  adjustTable=table=>table;enabled=[{kind:'',values:['无法识别']}];
+  await assert.rejects(readMother(source,store),/规格名称|规格名/);
+  enabled=[...variants,{kind:'包装数量',values:['两件装']}];
+  rows=[first,second].map(row=>({...row,specs:[...row.specs,'两件装']}));
+  const threeDimensions=await readMother(source,store);
+  assert.deepEqual(threeDimensions.mother.skuRows.map(row=>row.specs.map(spec=>spec.value)),[['M','蓝','两件装'],['S','红','两件装']]);
+  enabled=[{kind:'容量',values:['250 ml']},{kind:'',values:[]}];rows=[{...first,specs:['250 ml','']}];
+  const single=await readMother(source,store);
+  assert.deepEqual(single.mother.skuRows[0].specs,[{kind:'容量',value:'250 ml'}]);
+
+  enabled=[{kind:'尺寸',values:['M']},variants[1]];
+  rows=[first,{...second,specs:['M','红'],preview:imageA}];
+  adjustTable=table=>table.replace('<td data-spec>M</td>','<td rowspan="2" data-spec>M</td>')
+    .replace('<td data-spec>M</td>','')
+    .replace('<td><div class="sku-image">','<td rowspan="2"><div class="sku-image">')
+    .replace('<td><div class="sku-image"><img src="'+imageA+'"></div></td>','');
+  const merged=await readMother(source,store);
+  assert.deepEqual(merged.mother.skuRows.map(row=>[row.specs.map(spec=>spec.value),row.previewImages]),
+    [[['M','蓝'],[imageA]],[['M','红'],[imageA]]]);
+  adjustTable=table=>table;enabled=[];rows=[{...first,specs:[]}];
+  await assert.rejects(readMother(source,store),/未读取到销售规格|规格区/);
+  modeField='<div class="ant-form-item"><label class="ant-form-item-label">销售规格</label><span class="ant-select-selection-item">无规格</span></div>';
+  const unvaried=await readMother(source,store);
+  assert.deepEqual(unvaried.mother.skuRows[0].specs,[]);
 });
 
 test('H01：同一单 SKU 母稿只更换预览图域名，字段、原图和副本均通过校验', async t => {

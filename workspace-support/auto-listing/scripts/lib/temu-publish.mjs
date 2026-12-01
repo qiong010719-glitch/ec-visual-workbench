@@ -5,6 +5,49 @@ import {connection,connect,pageById,poll} from './bit-cdp.mjs';
 const publishPath=/^\/api\/popTemuProduct\/batchPublish[^/]*\.json$/;
 const exactId=value=>typeof value==='string'?value:typeof value==='number'&&Number.isSafeInteger(value)?String(value):'';
 const identity=x=>exactId(typeof x==='object'&&x?(x.idStr??x.dxmProductIdStr??x.id):x);
+// 此函数在浏览器里执行。列表只露出部分 SKU 时，不能据此判断编码可用。
+export function readPendingSkuPage({previous=[],targetId}={}){
+  const visible=el=>el.getClientRects().length>0;
+  const elements=[...document.querySelectorAll('tr[rowid]')].filter(el=>visible(el)&&(!targetId||el.getAttribute('rowid')===targetId));
+  if(previous.length&&(!elements.length||elements.some(el=>previous.includes(el.getAttribute('rowid')))))return null;
+  const rows=elements.map(el=>{
+    const text=el.innerText,id=el.getAttribute('rowid');
+    const cells=[...el.cells].filter(cell=>visible(cell)&&cell.innerText.trim());
+    const column=cell=>{
+      const localHeader=cell.closest('table')?.tHead?.rows[0]?.cells[cell.cellIndex];
+      // vxe-table 的表头可能在独立的固定表格里，colid 对应同一业务列。
+      const id=cell.getAttribute('colid'),grid=cell.closest('.vxe-table');
+      const header=localHeader||id&&grid&&[...grid.querySelectorAll('th[colid]')].find(th=>th.getAttribute('colid')===id);
+      return [header?.textContent,cell.className,cell.getAttribute('data-field')].filter(Boolean).join(' ');
+    };
+    let skuCells=cells.filter(cell=>/sku|商家编码/i.test(column(cell))&&!/数量|库存|价格|图片|count|price|stock|image/i.test(column(cell)));
+    if(!skuCells.length){
+      skuCells=cells.filter(cell=>!/(?:标题|商品名称|title|name)/i.test(column(cell))&&/^(?:SKU|商家编码)\s*[：:]/i.test(cell.innerText.trim()));
+      if(!skuCells.length){
+        // 旧列表把编码与店铺合并成一个单元格，操作按钮在其他列。
+        const content=cells.filter(cell=>!cell.querySelector('button,a,[role="button"]'));
+        if(content.length!==1||/(?:标题|商品名称|title|name)/i.test(column(content[0])))throw new Error('待发布草稿 '+id+' 无法定位 SKU 列，请核对列表显示设置');
+        skuCells=content;
+      }
+    }
+    const tokens=[];
+    for(const cell of skuCells){
+      const data=cell.innerText.replace(/「[^」]*」/g,' ').trim();
+      const collapsed=/(?:^|[\s,，;；、])\+\s*\d+(?:[\s,，;；、]|$)|…|\.\.\.|展开|更多|查看全部/.test(data)||cell.querySelector('[aria-expanded="false"]')
+        ||[...cell.querySelectorAll('[title],[aria-label]')].some(node=>visible(node)&&/展开.*(?:SKU|规格)|更多\s*SKU/i.test([node.title,node.getAttribute('aria-label')].join(' ')));
+      if(collapsed)throw new Error('待发布草稿 '+id+' 的 SKU 显示不完整，请展开全部 SKU 后核对');
+      const countHint=data.match(/(?:共|合计)\s*(\d+)\s*(?:个|条|行)?\s*SKU|SKU\s*数量\s*[：:]?\s*(\d+)/i);
+      const declared=Number(cell.getAttribute('data-sku-count')||countHint?.[1]||countHint?.[2]||0);
+      const codes=data.replace(countHint?.[0]||'','').replace(/^(?:SKU|商家编码)\s*[：:]/i,'').split(/[\s,，;；、:：]+/).filter(Boolean);
+      if(declared>0&&new Set(codes).size!==declared)
+        throw new Error('待发布草稿 '+id+' 的 SKU 数量与显示的编码不一致');
+      tokens.push(...codes);
+    }
+    if(!tokens.length)throw new Error('待发布草稿 '+id+' 未显示 SKU 编码');
+    return {id,text,tokens};
+  });
+  return {rows,total:Number(document.body.innerText.match(/共\s*(\d+)\s*条记录/)?.[1])};
+}
 // JSON numbers can contain 18-digit ERP IDs. Preserve the source digits before rounding.
 export const parseErpResponse=text=>JSON.parse(text,(_key,value,context)=>typeof value==='number'&&Number.isInteger(value)&&!Number.isSafeInteger(value)?context?.source??null:value);
 export function publicationReceipt(body,id){
@@ -70,16 +113,19 @@ export async function publishDraftOnPage(page,{store,row,onProgress=()=>{},evide
       const preflight=capture(page,p=>p==='/api/popTemuProduct/pageList.json',()=>null);
       try{await openList(page,'offline',()=>preflight.loaded);}finally{await preflight.close();}
       if(!await locateDraft(page,row.draftId))throw new Error('待发布列表未找到该草稿，请先在店小秘核对其状态');
+      const {rows:matched}=await page.evaluate(readPendingSkuPage,{targetId:row.draftId});
+      const codes=row.skuCodes||[row.sku];
+      if(matched.length!==1||!codes.length||!codes.every(code=>matched[0].tokens.includes(code)))throw new Error('待发布商品未显示与草稿完全匹配的全部 SKU，请在店小秘核对');
       // Select this draft only; never use the bulk toolbar or another visible row.
-      await page.evaluate(({id,sku,name,site,account})=>{
+      await page.evaluate(({id,verifiedText,name,site,account})=>{
         if(location.pathname!=='/web/popTemu/pageList/offline')throw new Error('不在待发布页面');
         if(account&&document.querySelector('.btn-user .user-name')?.textContent.trim()!==account)throw new Error('店小秘账号不匹配');
         const rows=[...document.querySelectorAll('tr[rowid]')].filter(e=>e.getAttribute('rowid')===id&&e.getClientRects().length);
-        if(rows.length!==1||!rows[0].innerText.split(/\s+/).includes(sku)||!rows[0].innerText.includes('「'+name+'」')||!rows[0].innerText.includes(site.replace(/站$/,'')))throw new Error('当前页未找到与草稿 ID、SKU、店铺和站点完全匹配的商品，请在店小秘核对');
+        if(rows.length!==1||rows[0].innerText!==verifiedText||!verifiedText.includes('「'+name+'」')||!verifiedText.includes(site.replace(/站$/,'')))throw new Error('当前页未找到与草稿 ID、全部 SKU、店铺和站点完全匹配的商品，请在店小秘核对');
         const buttons=[...rows[0].querySelectorAll('button.ant-dropdown-trigger')].filter(e=>e.textContent.trim()==='发布');
         if(buttons.length!==1)throw new Error('未找到该草稿的发布入口');
         buttons[0].dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));buttons[0].dispatchEvent(new MouseEvent('mouseenter',{bubbles:false}));
-      },{id:row.draftId,sku:row.sku,name:store.expectedStore,site:store.expectedSite,account:store.erpConnection?.expectedAccount});
+      },{id:row.draftId,verifiedText:matched[0].text,name:store.expectedStore,site:store.expectedSite,account:store.erpConnection?.expectedAccount});
       await poll(()=>page.evaluate(()=>[...document.querySelectorAll('[role="menuitem"]')].filter(e=>e.getClientRects().length&&e.innerText.trim()==='发布').length===1),{timeout:10000});
       listing=capture(page,p=>p==='/api/popTemuProduct/pageList.json',body=>{const result=listingPublication(body,row.draftId);return result&&['submitted','listed','online','reviewing','pending-launch','failed'].includes(result.publicationStatus)?result:null;});
       onProgress('publishing',{publicationAttemptedAt:new Date().toISOString()});

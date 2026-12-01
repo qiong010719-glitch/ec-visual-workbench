@@ -10,7 +10,7 @@ import {erpProviderFor,requireListingProvider} from './erp-providers.mjs';
 import {marketLanguage,validateMarketTitle} from './market-language.mjs';
 import {prepareTemuUploadImage} from './temu.mjs';
 import {isDeepStrictEqual} from 'node:util';
-export const ERP_AUTOMATION_REVISION='temu-mother-sku-rows-20261130';
+export const ERP_AUTOMATION_REVISION='temu-mother-variant-rows-20261201';
 
 const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const fail=(message,status=409)=>Object.assign(new Error(message),{status});
@@ -219,7 +219,7 @@ export function createErpService({directory,mediaDirectory,store,multisets,adapt
     try{
       const runner=await engine(b.store.erpConnection,b.store.platform);
       if(checkNotSaved){
-        const result=await runner.checkRejectedDraft({row,browserConfig:b.browserConfig||preferences.browser(b.browserKey),evidenceDirectory:path.join(directory,'runs',b.id,row.productCode)});
+        const result=await runner.checkRejectedDraft({store:row.mother||b.store,row,browserConfig:b.browserConfig||preferences.browser(b.browserKey),evidenceDirectory:path.join(directory,'runs',b.id,row.productCode)});
         if(result.confirmedNotSaved!==true)throw fail('未获得足够证据确认保存失败');
         Object.assign(row,{status:'failed',error:result.reason,saveRejection:result});b.status='failed';b.error=result.reason;
         b.events.push({at:new Date().toISOString(),productCode:row.productCode,phase:'confirmed-not-saved'});save();return publicBatch(b);

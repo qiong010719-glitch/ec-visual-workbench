@@ -26,6 +26,7 @@ try{
   assert.deepEqual((await savedTemplates()).map(t=>t.draftId),[firstId,secondId]);
 
   await page.reload();await page.locator('[data-store-edit="merchant-ca"]').click();
+  assert.match(await page.locator('[data-template="1"] [data-template-status]').textContent(),/尺寸 · 1 行 SKU/);
   // A restored/autofilled field can differ from the last input event's value.
   await field(1,'draftId').evaluate((el,value)=>{
     el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));

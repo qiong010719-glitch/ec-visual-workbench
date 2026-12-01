@@ -38,6 +38,7 @@ export function domAction({ locator, action = 'inspect', value }) {
   if(['ready','tryClick','hoverPoint'].includes(action)&&(el.disabled||el.getAttribute('aria-disabled')==='true'))return null;
   if(action==='ready')return true;
   if (action === 'fill') {
+    if (locator.expectedValue !== undefined && el.value !== locator.expectedValue) throw new Error('商品行已变化，停止填写，请核对副本规格');
     const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value);
     el.dispatchEvent(new Event('input', { bubbles: true }));

@@ -6,8 +6,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import sharp from 'sharp';
 import {chromium} from 'playwright';
-import {reconcileDraft,runDraft} from '../../scripts/lib/temu-runner.mjs';
-import {createDraftSession} from '../../scripts/lib/draft-session.mjs';
+import {reconcileDraft,runDraft} from '../workspace-support/auto-listing/scripts/lib/temu-runner.mjs';
+import {createDraftSession} from '../workspace-support/auto-listing/scripts/lib/draft-session.mjs';
+import {variantControls,variantTable} from './fixtures/temu-variant-form.mjs';
 import {createErpService} from '../src/erp.mjs';
 import {createSettings} from '../src/settings.mjs';
 
@@ -53,10 +54,10 @@ async function runnerFixture(t){
     </style><div class="btn-user"><span class="user-name">fixture</span></div>
     ${field('店铺账号',selection('店铺1'))}${field('经营站点',selection('加拿大站'))}${field('产品分类',selection('太阳镜'))}${field('承诺发货时效',selection('2天'))}${field('运费模板',selection('加拿大'))}
     ${field('产品标题',`<input id="title" value="${data.title}">`)}${field('英文标题',`<input id="englishTitle" value="${data.englishTitle}">`)}${field('产品货号',`<input id="code" value="${data.code}">`)}
-    <div><span>${selection('风格')}</span><div><div class="theme-value-add"></div><span class="theme-value-text">A</span></div></div><div><span>${selection('颜色')}</span><div><div class="theme-value-add"></div></div></div>
+    ${variantControls(data.variants||[{kind:'风格',values:['A']},{kind:'颜色',values:[]}])}
     <div class="in-selector ant-select-multiple ant-select-allow-clear">${selection('加拿大仓')}</div>
-    ${['variationSku','price','skuLength','skuWidth','skuHeight','weight','stock','identifierCode'].map(n=>`<input name="${n}" value="${n==='variationSku'?data.sku:n==='price'?data.price:n==='stock'&&quoted?'':'10'}">`).join('')}
-    <div class="sku-image">${img(data.skuPreview)}</div>
+    ${data.variantRows?variantTable(data.variants,data.variantRows.map(row=>({...row,fields:{...row.fields,stock:quoted?'':row.fields.stock}}))):
+      ['variationSku','price','skuLength','skuWidth','skuHeight','weight','stock','identifierCode'].map(n=>`<input name="${n}" value="${n==='variationSku'?data.sku:n==='price'?data.price:n==='stock'&&quoted?'':'10'}">`).join('')+'<div class="sku-image">'+img(data.skuPreview)+'</div>'}
     <div class="mainImage"><div class="upload-trigger"><button>选择图片</button><div class="popup" role="menuitem" onclick="chooseFile()">本地图片</div></div><div class="img-list">${data.main.map(u=>`<div>${img(u)}<a class="icon_delete" onclick="this.parentElement.remove()">删除</a></div>`).join('')}</div></div>
     <div id="wirelessDescBox"><div id="baiduStatisticsSmtNewEditorEditClickNum"><button onclick="openEditor()">编辑描述</button></div><div id="wirelessDescContentBox">${data.details.map(img).join('')}</div></div>
     <button onclick="saveProduct()">保存</button>
@@ -72,7 +73,16 @@ async function runnerFixture(t){
     function confirmPicker(){document.querySelector('.batch-smt-image-content .img-list').innerHTML=images(urls('.selected-box img'));document.querySelector('.picker').remove();}
     function confirmBatch(){document.querySelector('.desc-img-box').innerHTML=images(urls('.batch-smt-image-content .img-list img'));document.querySelector('.batch-smt-image-content').remove();document.querySelector('#confirm-batch').remove();}
     function saveDescription(){document.querySelector('#wirelessDescContentBox').innerHTML=images(urls('.desc-img-box img'));document.querySelector('.editor').remove();}
-    async function saveProduct(){const data={title:document.querySelector('#title').value,englishTitle:document.querySelector('#englishTitle').value,code:document.querySelector('#code').value,sku:document.querySelector('[name=variationSku]').value,price:document.querySelector('[name=price]').value,skuPreview:document.querySelector('.sku-image img').src,main:urls('.mainImage .img-list img'),details:urls('#wirelessDescContentBox img')};const id=await window.fixtureSave(data);const modal=document.createElement('div');modal.className='ant-modal';modal.innerHTML='您的产品已保存到「待发布」<button>继续编辑</button>';modal.querySelector('button').onclick=()=>location.href='/web/popTemu/edit?id='+id;document.body.appendChild(modal);}
+    async function saveProduct(){const data={title:document.querySelector('#title').value,englishTitle:document.querySelector('#englishTitle').value,code:document.querySelector('#code').value,sku:document.querySelector('[name=variationSku]').value,price:document.querySelector('[name=price]').value,skuPreview:document.querySelector('.sku-image img').src,main:urls('.mainImage .img-list img'),details:urls('#wirelessDescContentBox img')};
+      if(document.querySelector('#skuMatrix')){
+        data.variants=${JSON.stringify(data.variants||[])};
+        data.variantRows=[...document.querySelectorAll('#skuMatrix tbody tr')].map(tr=>({
+          specs:[...tr.querySelectorAll('[data-spec]')].map(td=>td.textContent),
+          fields:Object.fromEntries([...tr.querySelectorAll('input')].map(el=>[el.name,el.value])),
+          preview:tr.querySelector('.sku-image img').src
+        }));
+      }
+      const id=await window.fixtureSave(data);const modal=document.createElement('div');modal.className='ant-modal';modal.innerHTML='您的产品已保存到「待发布」<button>继续编辑</button>';modal.querySelector('button').onclick=()=>location.href='/web/popTemu/edit?id='+id;document.body.appendChild(modal);}
     </script>`;
   await context.route('**/*',async route=>{
     const u=new URL(route.request().url());assert.equal(route.request().method(),'GET');
@@ -80,7 +90,7 @@ async function runnerFixture(t){
     assert.equal(u.hostname,'www.dianxiaomi.com');
     navigations.push({page:route.request().frame().page(),path:u.pathname,id:u.searchParams.get('id')});
     if(u.pathname.endsWith('/offline')){
-      const rows=[...saved].map(([id,d])=>`<tr rowid="${scenario.pendingDraftId||id}"><td>${d.sku}</td></tr>`);
+      const rows=[...saved].map(([id,d])=>`<tr rowid="${scenario.pendingDraftId||id}"><td>${d.variantRows?d.variantRows.map(row=>row.fields.variationSku).join(' '):d.sku}</td></tr>`);
       if(scenario.duplicateSku)rows.push(`<tr rowid="98765432"><td>${scenario.duplicateSku}</td></tr>`);
       return route.fulfill({contentType:'text/html; charset=utf-8',body:`<meta charset="utf-8"><div class="btn-user"><span class="user-name">fixture</span></div>共 ${rows.length} 条记录<table>${rows.join('')}</table>`});
     }
@@ -125,6 +135,44 @@ async function waitForBatch(service,id){
   }
   return service.get(id);
 }
+
+test('两行 SKU 的执行和恢复逐组合校验，次行重复或数据错配均不能通过',async t=>{
+  const f=await runnerFixture(t);
+  const variants=[{kind:'材质',values:['棉','羊毛']},{kind:'尺码',values:['S','L']}];
+  const dimensions={skuLength:'10',skuWidth:'8',skuHeight:'4',weight:'0.5',identifierCode:'0358'};
+  f.mother.variants=variants;
+  f.mother.variantRows=[
+    {specs:['棉','S'],fields:{...dimensions,variationSku:'COTTON',stock:'10',price:'25'},preview:f.skuPreview},
+    {specs:['羊毛','L'],fields:{...dimensions,variationSku:'WOOL',stock:'30',price:'45'},preview:f.imageHost+'wool.png'}
+  ];
+  const draftSession=await createDraftSession({},f.transport);
+  t.after(()=>draftSession.close());
+  function operation(productCode) {
+    const row={productCode,sku:productCode+'-SKU1',title:'两种衣料',englishTitle:'Two fabrics',images:[{file:f.imageFile,name:'image.png',sha256:crypto.createHash('sha256').update(f.bytes).digest('hex')}]};
+    return {row,store:f.store,browserKey:'fixture',browserConfig:f.browserConfig,draftSession,
+      evidenceDirectory:path.join(f.directory,'runs','batch',productCode),onProgress:(_phase,detail)=>Object.assign(row,detail)};
+  }
+  const args=operation('FABRIC');
+  const completed=await runDraft(args);
+  const saved=f.saved.get(completed.draftId);
+  assert.ok(saved);
+  assert.deepEqual(saved.variantRows,f.mother.variantRows.map((source,i)=>({...source,fields:{...source.fields,variationSku:'FABRIC-SKU'+(i+1)}})));
+  assert.equal(completed.checks.uniquePendingSku,true);
+  const recover=()=>reconcileDraft({...args,draftId:completed.draftId});
+  f.scenario.duplicateSku='FABRIC-SKU2';
+  await assert.rejects(recover(),/SKU|货号/);
+  f.scenario.duplicateSku=null;
+  [saved.variantRows[0].specs,saved.variantRows[1].specs]=[saved.variantRows[1].specs,saved.variantRows[0].specs];
+  await assert.rejects(recover(),/规格|SKU|草稿/);
+  [saved.variantRows[0].specs,saved.variantRows[1].specs]=[saved.variantRows[1].specs,saved.variantRows[0].specs];
+  saved.variantRows.reverse();
+  assert.equal((await recover()).reconciled,true);
+  f.scenario.duplicateSku='「店铺」 OTHER-SKU,SECOND-SKU2';
+  await assert.rejects(runDraft(operation('SECOND')),/SKU|货号/);
+  f.scenario.duplicateSku='OTHER-SKU +1';
+  await assert.rejects(runDraft(operation('THIRD')),/SKU|展开/);
+  assert.deepEqual(f.saves,['FABRIC-SKU1']);
+});
 
 for(const fault of ['待发布列表 SKU 重复','母稿价格由 18 变为 99']){
   test('H03：'+fault+'时核对已有草稿仍待核对，修正后可只读恢复',async t=>{

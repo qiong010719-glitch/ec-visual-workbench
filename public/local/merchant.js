@@ -338,7 +338,10 @@
   function templateState(t){
     const result=templateChecks.get(checkKey(t)),saved=savedTemplate(t),proof=result?.valid?result:saved;
     if(result&&!result.valid)return {label:'需要处理',tone:'error',detail:result.issues.join('；')};
-    if(proof)return {label:saved?'已校验':'已校验 · 待保存',tone:'success',detail:`${proof.actualStore||storeContext().expectedStore} · ${proof.actualSite||storeContext().expectedSite} · ${proof.category||'类目已核对'} · 运费：${proof.shippingTemplate||'已填写'}${proof.sourceTitle?' · 商品：'+proof.sourceTitle:''}${saved?'':'。点击“保存店铺”后生效。'}`};
+    if(proof){
+      const specs=proof.skuCount?` · ${proof.variantKinds?.length?proof.variantKinds.join('、')+' · ':''}${proof.skuCount} 行 SKU`:'';
+      return {label:saved?'已校验':'已校验 · 待保存',tone:'success',detail:`${proof.actualStore||storeContext().expectedStore} · ${proof.actualSite||storeContext().expectedSite} · ${proof.category||'类目已核对'}${specs} · 运费：${proof.shippingTemplate||'已填写'}${proof.sourceTitle?' · 商品：'+proof.sourceTitle:''}${saved?'':'。点击“保存店铺”后生效。'}`};
+    }
     return {label:'待校验',tone:'',detail:'直接读取链接对应的商品。开始裂变前会重新检查店铺、站点、规格、库存和运费。'};
   }
   function paintTemplateStatus(){

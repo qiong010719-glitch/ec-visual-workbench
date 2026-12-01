@@ -12,17 +12,66 @@ import {createDraftSession} from './draft-session.mjs';
 import {navigateAndWait,navigating,readAutomationState} from './erp-page-state.mjs';
 export {createDraftSession} from './draft-session.mjs';
 export {publishDraft,checkPublication} from './temu-publish.mjs';
+import {readPendingSkuPage} from './temu-publish.mjs';
 export {validateMother,openMotherSource} from './temu-mothers.mjs';
-import {readMother,copyMother} from './temu-mothers.mjs';
-import {fill,click,menu,setPreservedSkuPreview,
+import {readMother,copyMother,skuSpecKey} from './temu-mothers.mjs';
+import {fill,click,menu,
   clearInheritedDescription,clearInheritedMainImages,fillEmptyDescriptionFromMainImages} from './draft-ui.mjs';
 
 const equal=(a,b,label)=>assert.deepEqual(a,b,label);
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
-const stable=s=>({store:s.store,site:s.site,items:s.items,variantFields:s.variantFields,media:s.media,
-  warehouseContext:s.warehouseContext.map(t=>t.replaceAll('内计共含','共计内含'))});
 const selected=(s,label)=>s.items.find(i=>i.label===label);
 const value=(s,label)=>selected(s,label)?.controls[0]?.value;
+
+function skuDetails(rows){
+  const keyed=new Map();
+  for(const {specs,fields,previewImages} of rows){
+    const key=skuSpecKey(specs);
+    if(keyed.has(key))throw new Error('母稿存在相同规格组合的多行 SKU，无法确认对应关系');
+    keyed.set(key,{fields,previewImages});
+  }
+  return keyed;
+}
+
+function assignedSkus(mother,row){
+  const count=mother.variantFields.variationSku.length;
+  if(!count||(!mother.skuRows&&count!==1))throw new Error('缺少可核对的母稿 SKU 行快照');
+  const codes=Array.from({length:count},(_,i)=>i===0?row.sku:row.productCode+'-SKU'+(i+1));
+  if(!row.sku||new Set(codes).size!==count)throw new Error('本条商品的 SKU 编码无效或重复');
+  return codes;
+}
+
+function verifyPreparedSkus(mother,prepared,codes){
+  if(prepared.skuCoverageIssue)throw new Error(prepared.skuCoverageIssue);
+  if(!mother.skuRows){
+    equal(prepared.variantFields.variationSku,codes,'保存前快照的 SKU 与本条商品不一致');
+    return;
+  }
+  equal(prepared.variants,mother.variants,'新稿的销售规格与母稿不同');
+  equal(prepared.explicitlyUnvaried,mother.explicitlyUnvaried,'新稿的无规格状态与母稿不同');
+  const expected=mother.skuRows.map((r,i)=>({...r,fields:{...r.fields,variationSku:codes[i]}}));
+  equal(skuDetails(prepared.skuRows),skuDetails(expected),'新稿规格与 SKU、价格、库存、包装或预览图的对应关系不符');
+  equal([...prepared.variantFields.variationSku].sort(),[...codes].sort(),'保存前快照的 SKU 与本条商品不一致');
+}
+
+function stable(s,expected){
+  const state={store:s.store,site:s.site,items:s.items,variantFields:s.variantFields,media:s.media,
+    warehouseContext:s.warehouseContext.map(t=>t.replaceAll('内计共含','共计内含'))};
+  // 历史单 SKU 快照没有按行数据，仍核对原来保存的全部字段。
+  if(expected.skuRows){
+    state.variants=s.variants;
+    state.explicitlyUnvaried=s.explicitlyUnvaried;
+    state.skuRows=skuDetails(s.skuRows);
+    if(expected.skuRows.length>1){
+      // 店小秘可以重排表格行。行内值靠上面的规格组合核对，独立字段仍需完全相同。
+      state.items=s.items.map(item=>({...item,controls:item.controls.filter(control=>!Object.hasOwn(s.variantFields,control.name))}));
+      state.variantFields=Object.fromEntries(Object.entries(s.variantFields).map(([name,entries])=>[name,[...entries].sort()]));
+      state.media={...s.media,skuPreviewImages:[...s.media.skuPreviewImages].sort()};
+      if(expected.canonicalWarehouseContext)state.warehouseContext=s.canonicalWarehouseContext;
+    }
+  }
+  return state;
+}
 
 export async function checkConnection(browserConfig=config,erpConfig={}){
   const info=await connection(browserConfig);const targets=await info.targets();
@@ -50,7 +99,7 @@ export async function reconcileDraft({store,row,draftId,browserConfig,evidenceDi
   const prepared=JSON.parse(fs.readFileSync(preparedFile,'utf8'));
   const {mother}=JSON.parse(fs.readFileSync(motherFile,'utf8'));
   if(!mother||mother.draftId!==store.draftId)throw new Error('执行前的母稿快照与本条绑定的母稿编号不一致');
-  equal(prepared?.variantFields?.variationSku,[row.sku],'保存前快照的 SKU 与本条商品不一致');
+  verifyPreparedSkus(mother,prepared,assignedSkus(mother,row));
   const session=draftSession||await createDraftSession(browserConfig);
   try{
     const {page}=await session.page('inspector');
@@ -68,12 +117,13 @@ export async function checkRejectedDraft({store,row,browserConfig,evidenceDirect
   try{
     if(!row.targetId)throw new Error('缺少原编辑窗口，无法确认未保存');
     original=await pageById(info,row.targetId);
-    const form=await original.evaluate(()=>({host:location.hostname,path:location.pathname,id:new URL(location.href).searchParams.get('id'),sku:document.querySelector('[name="variationSku"]')?.value,count:document.querySelectorAll('.mainImage .img-list img').length,rules:document.querySelector('.mainImage')?.innerText||''}));
+    const codes=row.skuCodes||[row.sku];
+    const form=await original.evaluate(()=>({host:location.hostname,path:location.pathname,id:new URL(location.href).searchParams.get('id'),skus:[...document.getElementsByName('variationSku')].filter(el=>el.getClientRects().length).map(el=>el.value),count:document.querySelectorAll('.mainImage .img-list img').length,rules:document.querySelector('.mainImage')?.innerText||''}));
     const limits=mainImageLimits(form.rules);
-    if(!['www.dianxiaomi.com','dianxiaomi.com'].includes(form.host)||!((form.path==='/web/popTemu/add'&&!form.id)||(form.path==='/web/popTemu/quoteEdit'&&form.id===store?.draftId))||form.sku!==row.sku||limits.minimum===null||form.count>=limits.minimum)throw new Error('没有确认图片数量校验阻止了保存，请继续核对现有草稿');
+    if(!['www.dianxiaomi.com','dianxiaomi.com'].includes(form.host)||!((form.path==='/web/popTemu/add'&&!form.id)||(form.path==='/web/popTemu/quoteEdit'&&form.id===store?.draftId))||!isDeepStrictEqual(form.skus.sort(),[...codes].sort())||limits.minimum===null||form.count>=limits.minimum)throw new Error('没有确认图片数量校验阻止了保存，请继续核对现有草稿');
     ({targetId}=await browser.send('Target.createTarget',{url:'about:blank'}));page=await pageById(info,targetId);
     const pending=await pendingList(page);
-    if(pending.rows.some(r=>r.text.split(/\s+/).includes(row.sku)))throw new Error('待发布已存在该 SKU，请使用草稿链接回读核对');
+    if(pending.rows.some(r=>r.tokens.some(token=>codes.includes(token))))throw new Error('待发布已存在本条商品的 SKU，请使用草稿链接回读核对');
     const result={confirmedNotSaved:true,checkedAt:new Date().toISOString(),reason:`至少需要 ${limits.minimum} 张主图，当前只有 ${form.count} 张；原页面仍未保存，待发布中不存在该 SKU。`};
     fs.writeFileSync(path.join(evidenceDirectory,'rejected-save-verification.json'),JSON.stringify({result,form,pending},null,2));
     return result;
@@ -81,30 +131,29 @@ export async function checkRejectedDraft({store,row,browserConfig,evidenceDirect
 }
 
 async function readDraft(page,store,id,expected){
-  const expectedState=stable(expected);
-  await navigateAndWait(page,'https://www.dianxiaomi.com/web/popTemu/edit?id='+id,id=>location.pathname==='/web/popTemu/edit'&&new URL(location.href).searchParams.get('id')===id
-    &&document.querySelectorAll('.theme-value-add').length===2&&document.getElementsByName('variationSku').length>0
-    &&document.querySelector('.sku-image img[src]')
-    &&document.querySelectorAll('input[name="stock"]').length>0,id,{label:'核验页完整加载'});
+  const expectedState=stable(expected,expected);
+  await navigateAndWait(page,'https://www.dianxiaomi.com/web/popTemu/edit?id='+id,({id,count})=>location.pathname==='/web/popTemu/edit'&&new URL(location.href).searchParams.get('id')===id
+    &&[...document.getElementsByName('variationSku')].filter(el=>el.getClientRects().length).length===count
+    &&document.getElementsByName('stock').length>0,{id,count:expected.variantFields.variationSku.length},{label:'核验页完整加载'});
   await checkAccount(page,store);
   return poll(()=>navigating(async()=>{
     const actual=await page.evaluate(readPage,{...store,draftId:id});
-    if(!actual.media.skuPreviewImages.length)return null;
-    return isDeepStrictEqual(stable(actual),expectedState)?actual:null;
+    if(actual.skuCoverageIssue)throw new Error(actual.skuCoverageIssue);
+    return isDeepStrictEqual(stable(actual,expected),expectedState)?actual:null;
   }),{timeout:30000,label:id===store.draftId?'母稿内容与执行前快照一致':'新草稿内容与保存前快照一致（含 SKU 预览图）'});
 }
 
 async function pendingList(page){
   await navigateAndWait(page,'https://www.dianxiaomi.com/web/popTemu/pageList/offline',()=>/共\s*\d+\s*条记录/.test(document.body?.innerText||''),undefined,{label:'待发布列表加载'});
   // Only a complete inventory may be used for duplicate checks.
-  const list=await page.evaluate(()=>({rows:[...document.querySelectorAll('tr[rowid]')].map(el=>({id:el.getAttribute('rowid'),text:el.innerText})),
-    total:Number(document.body.innerText.match(/共\s*(\d+)\s*条记录/)?.[1])}));
+  const list=await page.evaluate(readPendingSkuPage);
   while(list.rows.length<list.total){
     const previous=list.rows.map(r=>r.id);
     const moved=await page.evaluate(()=>{const next=document.querySelector('.ant-pagination-next:not(.ant-pagination-disabled)');if(!next||next.getAttribute('aria-disabled')==='true')return false;next.click();return true;});
     if(!moved)break;
-    const rows=await poll(()=>page.evaluate(ids=>{const rows=[...document.querySelectorAll('tr[rowid]')].map(el=>({id:el.getAttribute('rowid'),text:el.innerText}));return rows.length&&rows.every(r=>!ids.includes(r.id))?rows:null;},previous),{timeout:30000,label:'待发布列表下一页加载'});
-    list.rows.push(...rows);
+    const next=await poll(()=>page.evaluate(readPendingSkuPage,{previous}),{timeout:30000,label:'待发布列表下一页加载'});
+    if(next.total!==list.total)throw new Error('核对期间待发布记录数量已变化，请重新核对');
+    list.rows.push(...next.rows);
     if(list.rows.length>10000)throw new Error('待发布数据过多，请先清理历史草稿或按店铺筛选后核对');
   }
   if(list.total!==list.rows.length)throw new Error('待发布列表存在分页或筛选，当前无法完整核对重复商品；未创建新稿。');
@@ -114,16 +163,19 @@ async function pendingList(page){
 // 首次保存和恢复都必须在同一次核对中确认草稿、原母稿和完整待发布列表。
 async function verifySavedDraft({page,store,row,draftId,prepared,mother,progress=()=>{}}){
   const readback=await readDraft(page,store,draftId,prepared);
-  equal(readback.variantFields.variationSku,[row.sku],'草稿 SKU 不匹配');
+  const codes=assignedSkus(mother,row);
+  verifyPreparedSkus(mother,readback,codes);
   progress('checking-mother','核验母稿未变');
   const motherAfter=await readDraft(page,store,store.draftId,mother);
   progress('checking-saved-sku','核验待发布 SKU 唯一');
   const pending=await pendingList(page);
-  const matches=pending.rows.filter(record=>record.text.split(/\s+/).includes(row.sku));
-  if(!matches.length)throw new Error('待发布列表未找到本条商品的 SKU');
-  equal(matches.length,1,'待发布 SKU 重复');
-  equal(matches[0].id,draftId,'待发布 SKU 所属草稿编号与本次核对的草稿不一致');
-  const result={draftId,url:'https://www.dianxiaomi.com/web/popTemu/edit?id='+draftId,verifiedAt:new Date().toISOString(),published:false,sourceUnchanged:true,
+  for(const code of codes){
+    const matches=pending.rows.filter(record=>record.tokens.includes(code));
+    if(!matches.length)throw new Error('待发布列表未找到本条商品的 SKU：'+code);
+    equal(matches.length,1,'待发布 SKU 重复：'+code);
+    equal(matches[0].id,draftId,'待发布 SKU 所属草稿编号与本次核对的草稿不一致');
+  }
+  const result={draftId,skuCodes:codes,url:'https://www.dianxiaomi.com/web/popTemu/edit?id='+draftId,verifiedAt:new Date().toISOString(),published:false,sourceUnchanged:true,
     checks:{store:true,site:true,mainAndDetail:true,skuPreview:true,serverPersistence:true,uniquePendingSku:true},
     limitations:['沿用母稿的类目、规格、价格、库存与运费设置；本步骤不验证正式发布条件']};
   return {result,readback,motherAfter,pending};
@@ -132,15 +184,18 @@ async function verifySavedDraft({page,store,row,draftId,prepared,mother,progress
 export async function uploadMainImages(page,images,identity,{timeout=60000}={}){
   const read=async()=>{
     let state;
-    try{state=await page.evaluate(({motherId,attemptToken,sku})=>({
+    try{state=await page.evaluate(({motherId,attemptToken,sku,skuCodes})=>{
+      const codes=[...document.getElementsByName('variationSku')].filter(el=>el.getClientRects().length).map(el=>el.value);
+      return {
       same:['www.dianxiaomi.com','dianxiaomi.com'].includes(location.hostname)
         &&location.pathname==='/web/popTemu/quoteEdit'&&new URL(location.href).searchParams.get('id')===motherId
         &&document.documentElement.dataset.workbenchMotherId===motherId
         &&document.documentElement.dataset.workbenchAttempt===attemptToken
         &&document.documentElement.dataset.workbenchAttemptSku===sku
-        &&document.querySelector('[name="variationSku"]')?.value===sku,
+        &&codes.length===skuCodes.length&&skuCodes.every(code=>codes.includes(code)),
       urls:[...document.querySelectorAll('.mainImage .img-list img')].map(e=>e.src)
-    }),identity);}catch(e){if(!/Execution context was destroyed|Cannot find context|Inspected target navigated|Cannot find default execution context/i.test(e.message))throw e;}
+      };
+    },{...identity,skuCodes:identity.skuCodes||[identity.sku]});}catch(e){if(!/Execution context was destroyed|Cannot find context|Inspected target navigated|Cannot find default execution context/i.test(e.message))throw e;}
     if(!state?.same)throw Object.assign(new Error('编辑页在上传期间刷新或发生变化，已停止；尚未提交保存，请核对失败页后继续。'),{code:'ERP_EDITOR_RESET'});
     return state.urls;
   };
@@ -189,38 +244,41 @@ export async function runDraft({store,row,browserKey,browserConfig=config,onProg
     const inspector=await session.page('inspector');page=inspector.page;targetId=inspector.targetId;
     progress('checking-duplicates','核对待发布列表中的重复 SKU');
     const initial=await pendingList(page);evidence('pending-before',initial);
-    if(initial.rows.some(r=>r.text.split(/\s+/).includes(row.sku)))throw new Error('店小秘已有相同 SKU，请先核对现有商品：'+row.sku);
     progress('reading-mother','读取母稿');const {mother,extra}=await readMother(page,store);
+    const codes=assignedSkus(mother,row);
+    const existing=new Set(initial.rows.flatMap(r=>r.tokens));
+    const duplicate=codes.find(code=>existing.has(code));
+    if(duplicate)throw new Error('店小秘已有相同 SKU，请先核对现有商品：'+duplicate);
     evidence('mother-before',{mother,extra});
     ({page,targetId}=await session.page('editor'));
     progress('building','引用母稿创建副本',{targetId,attemptToken:null});
-    await copyMother(page,store,mother,extra);
+    const copy=await copyMother(page,store,mother,extra);
     const attemptToken=await session.claim(page,store,row);claimed=true;
     progress('filling','填写商品字段',{targetId,attemptToken});
     validateMainImageCount(row.images.length,await page.evaluate(()=>document.querySelector('.mainImage')?.innerText||''));
     await fill(page,{formLabel:'产品标题',descendant:'input:not([type=hidden]),textarea'},row.title);
     await fill(page,{formLabel:'英文标题',descendant:'input:not([type=hidden]),textarea'},row.englishTitle);
     await fill(page,{formLabel:'产品货号',descendant:'input'},row.productCode);
-    await fill(page,{selector:'input[name="variationSku"]'},row.sku);
-    for(const name of ['price','skuLength','skuWidth','skuHeight','weight','identifierCode']){
-      const v=mother.variantFields[name];if(v.length!==1)throw new Error('母稿缺少字段：'+name);await fill(page,{selector:`input[name="${name}"]`},v[0]);
+    // 副本的价格、库存、包装和预览图已经按规格核对。只填写本条商品的新 SKU。
+    const codesBySpec=new Map(mother.skuRows.map((variant,index)=>[skuSpecKey(variant.specs),codes[index]]));
+    for(const [index,variant] of copy.skuRows.entries()){
+      const code=codesBySpec.get(skuSpecKey(variant.specs));
+      if(!code)throw new Error('引用副本的规格组合与母稿不一致');
+      await fill(page,{selector:'input[name="variationSku"]',index,expectedValue:variant.fields.variationSku},code);
     }
-    await poll(()=>page.evaluate(()=>document.getElementsByName('stock').length===1),{label:'副本库存字段加载'});
-    for(const name of ['stock','skuCategoryNum','numberOfPiecesNew'])if(mother.variantFields[name].length===1)
-      await fill(page,{selector:`input[name="${name}"]`},mother.variantFields[name][0]);
-    await setPreservedSkuPreview(page,mother.media.skuPreviewImages[0]);
     progress('clearing-description','清空副本继承的旧详情');await clearInheritedDescription(page,extra.description);
     progress('clearing-images','清空副本继承的旧主图');
     await clearInheritedMainImages(page,mother.media.mainImages);
-    progress('uploading','上传新主图');const urls=await uploadMainImages(page,row.images,{motherId:store.draftId,attemptToken,sku:row.sku});
+    progress('uploading','上传新主图');const urls=await uploadMainImages(page,row.images,{motherId:store.draftId,attemptToken,sku:row.sku,skuCodes:codes});
     progress('description','将主图写入详情');await fillEmptyDescriptionFromMainImages(page);
     const prepared=await page.evaluate(readPage,{...store,isNew:true,quoteSourceId:store.draftId});
     equal(value(prepared,'产品标题'),row.title);equal(value(prepared,'英文标题'),row.englishTitle);equal(value(prepared,'产品货号'),row.productCode);
-    equal(prepared.media,{mainImages:urls,detailImages:urls,skuPreviewImages:mother.media.skuPreviewImages});
-    equal(prepared.variantFields,{...mother.variantFields,variationSku:[row.sku]},'SKU 规格字段与母稿不同');
+    equal(prepared.media.mainImages,urls);equal(prepared.media.detailImages,urls);
+    equal([...prepared.media.skuPreviewImages].sort(),[...mother.media.skuPreviewImages].sort(),'SKU 预览图与母稿不同');
+    verifyPreparedSkus(mother,prepared,codes);
     evidence('prepared',prepared);
     // Journal before the one irreversible-in-this-run save attempt. No automatic replay on ambiguity.
-    progress('saving','保存到待发布');await click(page,{selector:'button',text:'保存',index:0});
+    progress('saving','保存到待发布',{skuCodes:codes});await click(page,{selector:'button',text:'保存',index:0});
     await poll(()=>page.evaluate(()=>[...document.querySelectorAll('.ant-modal')].some(e=>e.getClientRects().length&&e.innerText.includes('您的产品已保存到「待发布」'))),{timeout:45000,label:'店小秘保存成功回执'});
     await click(page,{selector:'.ant-modal button',text:'继续编辑'});
     const draftId=await poll(()=>navigating(()=>page.evaluate(()=>location.pathname==='/web/popTemu/edit'?new URL(location.href).searchParams.get('id'):null)),{timeout:30000,label:'保存后的新草稿 ID'});

@@ -193,6 +193,11 @@ test('template measurements retain their source and convert grams to KG, but unk
   assert.throws(()=>defaultsFromMother({...args,units:{dimension:'cm',weight:null}}),/单位/);
   assert.throws(()=>validatePackageDefaults({...packageDefaults,weightKg:0}),/大于0/);
   assert.throws(()=>defaultsFromMother({...args,extra:{warehouses:['A','B']}}),/不唯一/);
+  const variantFields={variationSku:['A','B'],skuLength:['50','50.0'],skuWidth:['40','40'],skuHeight:['3','3'],weight:['1250','1250']};
+  const multi={...args,mother:{...mother,variantFields}};
+  assert.deepEqual(defaultsFromMother(multi).packageDefaults,packageDefaults);
+  variantFields.weight[1]='1300';assert.throws(()=>defaultsFromMother(multi),/各行 SKU 的重量不同/);
+  variantFields.weight.pop();assert.throws(()=>defaultsFromMother(multi),/并非每行 SKU 都有有效的重量/);
 });
 
 test('broad source category or same title cannot silently become a platform leaf category',()=>{
