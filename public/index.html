@@ -273,11 +273,11 @@
 
                 <!-- 表单 -->
                 <div class="flex flex-col gap-2.5">
-                    <label class="text-[10px] uppercase" style="color:var(--text-3);letter-spacing:0.12em;font-weight:600;">邮箱 Email</label>
-                    <input type="email" id="terminalEmail" class="sheikah-input text-base py-3" placeholder="your@email.com" autocomplete="email">
+                    <label for="terminalEmail" class="text-[10px] uppercase" style="color:var(--text-3);letter-spacing:0.12em;font-weight:600;"><span data-required-label="true">邮箱 Email</span></label>
+                    <input type="email" id="terminalEmail" aria-required="true" class="sheikah-input text-base py-3" placeholder="your@email.com" autocomplete="email">
 
-                    <label class="text-[10px] uppercase mt-2" style="color:var(--text-3);letter-spacing:0.12em;font-weight:600;">密码 Password</label>
-                    <input type="password" id="terminalPwd" onkeypress="if(event.key==='Enter') authenticateTerminal()" class="sheikah-input text-base tracking-[0.2em] py-3" placeholder="至少 6 位" autocomplete="current-password">
+                    <label for="terminalPwd" class="text-[10px] uppercase mt-2" style="color:var(--text-3);letter-spacing:0.12em;font-weight:600;"><span data-required-label="true">密码 Password</span></label>
+                    <input type="password" id="terminalPwd" aria-required="true" onkeypress="if(event.key==='Enter') authenticateTerminal()" class="sheikah-input text-base tracking-[0.2em] py-3" placeholder="至少 6 位" autocomplete="current-password">
 
                     <p id="authPwdHint" class="text-[11px] text-zonai-yellow/85 font-mono mt-1 hidden leading-relaxed">📧 <strong>注册后会发送验证邮件</strong>，请到邮箱点击链接确认；如未收到请检查垃圾邮件。</p>
 
@@ -392,7 +392,7 @@
                     <div class="text-sm" style="color:#f0fdf4;">🟢 <strong>可选：</strong>标签/成分表清晰图（用于瓶身局部特写）</div>
                 </div>
                 <div class="mb-4" style="background:var(--fill-1); border:1px solid var(--separator); border-radius:0.9rem; padding:1rem;">
-                    <p class="text-xs font-mono mb-3" style="color:var(--text-2);">🎛️ 图片配额（总数须 = 7）</p>
+                    <p class="text-xs font-mono mb-3" style="color:var(--text-2);">🎛️ <span data-required-label="true">图片配额</span>（总数须 = 7）</p>
                     <div class="grid gap-2" style="grid-template-columns: 1fr 1fr;">
                         <label class="flex items-center justify-between gap-2 text-sm" style="color:#e2e8f0;"><span>A 全身英雄</span><input type="number" id="allocA" min="0" max="7" value="2" oninput="recalcAllocation()" class="sheikah-input text-center font-mono font-bold" style="width:60px;"></label>
                         <label class="flex items-center justify-between gap-2 text-sm" style="color:#e2e8f0;"><span>B 局部特写</span><input type="number" id="allocB" min="0" max="7" value="2" oninput="recalcAllocation()" class="sheikah-input text-center font-mono font-bold" style="width:60px;"></label>
@@ -429,7 +429,7 @@
                     <textarea id="structureNotes" rows="2" placeholder="例：5轮星形底座 / 2个固定扶手 / 单节气压升降杆 / 网布靠背" class="sheikah-input w-full text-sm font-mono custom-scrollbar" style="color:#38bdf8; border-color:rgba(56,189,248,0.35); background:rgba(0,0,0,0.6); resize:vertical;"></textarea>
                 </div>
                 <div class="mb-4" style="background:rgba(0,0,0,0.3); border:1px solid rgba(56,189,248,0.2); border-radius:0.8rem; padding:1rem;">
-                    <p class="text-xs font-mono mb-3" style="color:#38bdf8; opacity:0.8;">🎛️ 图片配额（总数须 = 7）</p>
+                    <p class="text-xs font-mono mb-3" style="color:#38bdf8; opacity:0.8;">🎛️ <span data-required-label="true">图片配额</span>（总数须 = 7）</p>
                     <div class="grid gap-2" style="grid-template-columns: 1fr 1fr;">
                         <label class="flex items-center justify-between gap-2 text-sm" style="color:#e2e8f0;"><span>A 全身英雄<span style="opacity:0.5;font-size:0.75em;">·锁视角</span></span><input type="number" id="stAllocA" min="0" max="7" value="2" oninput="recalcStructAllocation()" class="sheikah-input text-center font-mono font-bold" style="width:60px; color:#38bdf8; border-color:rgba(56,189,248,0.35); background:rgba(0,0,0,0.6);"></label>
                         <label class="flex items-center justify-between gap-2 text-sm" style="color:#e2e8f0;"><span>B 结构细节特写<span style="opacity:0.5;font-size:0.75em;">·最安全</span></span><input type="number" id="stAllocB" min="0" max="7" value="2" oninput="recalcStructAllocation()" class="sheikah-input text-center font-mono font-bold" style="width:60px; color:#38bdf8; border-color:rgba(56,189,248,0.35); background:rgba(0,0,0,0.6);"></label>
@@ -471,7 +471,7 @@
 
                 <!-- 数量配置 -->
                 <div class="mb-4" style="background:rgba(192,132,252,0.06); border:1px solid rgba(192,132,252,0.25); border-radius:0.8rem; padding:1rem;">
-                    <p class="text-xs font-mono mb-3" style="color:#c084fc; opacity:0.85;">📐 图片数量（主图可为 0；改动数量后下方逐张卡片自动刷新）</p>
+                    <p class="text-xs font-mono mb-3" style="color:#c084fc; opacity:0.85;">📐 <span data-required-label="true">图片数量</span>（主图可为 0；改动数量后下方逐张卡片自动刷新）</p>
                     <div class="grid gap-2" style="grid-template-columns: 1fr 1fr;">
                         <label class="flex items-center justify-between gap-2 text-sm" style="color:#e2e8f0;">
                             <span>主图</span>
@@ -601,8 +601,9 @@
 
                 <div class="flex gap-4 h-[60vh]">
                     <div class="relative flex-grow bg-black/50 border border-zonai-yellow/30 rounded-xl overflow-hidden flex justify-center items-center" id="canvasContainer">
+                        <span id="inpaintAreaLabel" class="absolute top-2 left-2 z-10 pointer-events-none text-xs" data-required-label="true">待重绘区域</span>
                         <img id="inpaintBaseImg" src="" crossorigin="anonymous" class="absolute max-w-full max-h-full object-contain pointer-events-none" />
-                        <canvas id="inpaintCanvas" class="absolute cursor-crosshair touch-none"></canvas>
+                        <canvas aria-labelledby="inpaintAreaLabel" id="inpaintCanvas" class="absolute cursor-crosshair touch-none"></canvas>
                     </div>
 
                     <div class="w-80 flex flex-col gap-4">
@@ -626,9 +627,9 @@
                         </div>
 
                         <div class="p-4 bg-black/40 border border-sheikah-blue/30 rounded-xl flex-grow flex flex-col">
-                            <label class="text-xs text-sheikah-blue font-mono tracking-widest block mb-2">重绘指令 / NEW PROMPT</label>
+                            <label for="inpaintPrompt" class="text-xs text-sheikah-blue font-mono tracking-widest block mb-2"><span data-required-label="true">重绘指令 / NEW PROMPT</span></label>
                             <button onclick="fillSizeFixPrompt('inpaintPrompt')" class="text-left text-[10px] text-zonai-yellow/90 hover:text-zonai-yellow bg-zonai-yellow/10 border border-zonai-yellow/30 rounded-lg px-2 py-1.5 mb-2 leading-relaxed font-['PingFang SC'] transition" title="点击自动填入产品大小修正指令">📏 <strong>产品大小不对？</strong>红笔圈住产品 → 青绿色笔画一个目标大小的圈 → 点我填入修正指令</button>
-                            <textarea id="inpaintPrompt" class="flex-grow sheikah-input resize-none text-sm custom-scrollbar" placeholder="例如：把红圈里的项链换成纯金材质，保持高光..."></textarea>
+                            <textarea id="inpaintPrompt" aria-required="true" class="flex-grow sheikah-input resize-none text-sm custom-scrollbar" placeholder="例如：把红圈里的项链换成纯金材质，保持高光..."></textarea>
                         </div>
                     </div>
                 </div>
@@ -725,7 +726,7 @@
                         <h3 class="text-[10px] text-gray-500 font-mono tracking-widest mt-4 mb-2 pl-1 border-l-2 border-[#ff3366]">GENERATION MODE</h3>
 
                         <!-- 隐藏的原生 select，供 JS 读值用 -->
-                        <select id="generationMode" class="hidden">
+                        <select id="generationMode" aria-required="true" class="hidden">
                             <option value="ultra_fast">极速飙车模式</option>
                             <option value="fast" selected>快速设计模式</option>
                             <option value="master">大师设计模式</option>
@@ -737,6 +738,7 @@
 
                         <!-- 模式选择器 v2：快速 / 大师 为主（分段控件），极速飙车降级为小按钮 + 铺货警示 -->
                         <div id="modeSelectorUI" class="mode-selector mb-1">
+                            <span class="text-xs font-mono" data-required-label="true">设计模式</span>
                             <div class="mode-seg" id="modeSeg">
                                 <span class="mode-thumb" id="modeThumb" aria-hidden="true"></span>
                                 <button type="button" onclick="setModeUI('fast')" id="modeBtn_fast" class="mode-btn" data-mode="fast">
@@ -760,7 +762,8 @@
 
                         <div id="modeDescription" class="text-[10px] text-gray-400 mb-4 px-2 leading-relaxed">一次性成型超级快速，2-3分钟出图</div>
 
-                            <select id="designScope" class="sheikah-input text-sm font-mono font-bold custom-scrollbar shrink-0" onchange="handleScopeChange()">
+                            <label class="text-xs font-mono" for="designScope"><span data-required-label="true">图文输出范围</span></label>
+                            <select id="designScope" aria-required="true" class="sheikah-input text-sm font-mono font-bold custom-scrollbar shrink-0" onchange="handleScopeChange()">
                                 <option value="" disabled selected>请选择图文输出范围…</option>
                                 <option value="main_and_6">主幅图7张</option>
                                 <option value="main_6_old_aplus">主幅图7张 + 5张老A+</option>
@@ -772,8 +775,8 @@
                             </select>
                             <button id="customEditBtn" onclick="openCustomModal()" style="display:none; color:#c084fc; border:1px dashed rgba(192,132,252,0.45); background:rgba(192,132,252,0.08); border-radius:0.6rem; padding:6px 10px;" class="text-xs font-mono font-bold shrink-0">🎛️ 编辑自定义方案（数量/要求/参考图）</button>
                             <label id="mainImageCountControl" for="mainImageCount" hidden class="text-xs font-mono shrink-0">
-                                每套主图张数
-                                <select id="mainImageCount" class="sheikah-input text-sm font-mono font-bold" onchange="handleMainImageCountChange()" style="width:100%;margin-top:6px">
+                                <span class="required-label-text">每套主图张数</span>
+                                <select id="mainImageCount" aria-required="true" class="sheikah-input text-sm font-mono font-bold" onchange="handleMainImageCountChange()" style="width:100%;margin-top:6px">
                                     <option value="1">1 张</option><option value="2">2 张</option><option value="3">3 张</option><option value="4">4 张</option><option value="5">5 张</option><option value="6">6 张</option><option value="7" selected>7 张</option><option value="8">8 张</option><option value="9">9 张</option><option value="10">10 张</option>
                                 </select>
                                 <span>详情页复用同组图片，SKU 预览图保留母稿原图。</span>
@@ -781,7 +784,8 @@
                             <div id="scopeCostDisplay" class="text-xs font-mono mt-1 text-zonai-yellow hidden px-1"></div>
 
                             <!-- ★ 5 控制旋钮（从 YIMU 内部版移植） -->
-                            <select id="modelChoice" class="sheikah-input text-sm font-mono font-bold custom-scrollbar shrink-0" onchange="saveAppState()" title="快速模式与大师模式通用：选择底层生图模型">
+                            <label for="modelChoice" class="text-xs font-mono"><span data-required-label="true">生图模型</span></label>
+                            <select id="modelChoice" aria-required="true" class="sheikah-input text-sm font-mono font-bold custom-scrollbar shrink-0" onchange="saveAppState()" title="快速模式与大师模式通用：选择底层生图模型">
                                 <option value="gpt-image-2" selected>模型 · GPT Image 2</option>
                                 <option value="gpt-image-2.5-sunburst">模型 · GPT Image 2.5 Sunburst</option>
                             </select>
@@ -810,7 +814,8 @@
                                 <option value="structural_product">产品类型 · 结构件 / 支架 / 家具</option>
                             </select>
 
-                            <select id="targetMarket" class="sheikah-input text-sm font-mono font-bold custom-scrollbar shrink-0" onchange="saveAppState()">
+                            <label for="targetMarket" class="text-xs font-mono"><span data-required-label="true">目标市场</span></label>
+                            <select id="targetMarket" aria-required="true" class="sheikah-input text-sm font-mono font-bold custom-scrollbar shrink-0" onchange="saveAppState()">
                                 <optgroup label="🌎 北美及拉美战区 (Americas)">
                                     <option value='{"market":"美国", "lang":"English"}'>🇺🇸 美国 (US / English)</option>
                                     <option value='{"market":"加拿大", "lang":"English"}'>🇨🇦 加拿大 (CA / English)</option>
@@ -849,8 +854,10 @@
                                 <option value="mixed">模特人种 · 多元混合</option>
                             </select>
 
-                            <input type="text" id="prodName" class="sheikah-input text-sm shrink-0 fe-field" placeholder="产品名称及物理特征 · 点击展开填写" oninput="saveAppState()" readonly onclick="openFieldEditor('prodName')">
-                            <textarea id="prodDesc" class="flex-grow sheikah-input resize-none leading-relaxed text-sm min-h-[80px] fe-field" placeholder="详细核心卖点描述 · 点击展开填写" oninput="saveAppState()" readonly onclick="openFieldEditor('prodDesc')"></textarea>
+                            <label class="text-xs font-mono" for="prodName"><span data-required-label="true">产品名称及物理特征</span></label>
+                            <input type="text" id="prodName" aria-required="true" class="sheikah-input text-sm shrink-0 fe-field" placeholder="产品名称及物理特征 · 点击展开填写" oninput="saveAppState()" readonly onclick="openFieldEditor('prodName')">
+                            <label class="text-xs font-mono" for="prodDesc"><span data-required-label="true">核心卖点与产品资料</span></label>
+                            <textarea id="prodDesc" aria-required="true" class="flex-grow sheikah-input resize-none leading-relaxed text-sm min-h-[80px] fe-field" placeholder="详细核心卖点描述 · 点击展开填写" oninput="saveAppState()" readonly onclick="openFieldEditor('prodDesc')"></textarea>
                             
                             <p class="text-[10px] text-red-400/80 mb-1 font-mono tracking-wider shrink-0 mt-2">⚠️ 如果有强制要求请写在此处，模型会绝对优先执行该权重：</p>
                             <textarea id="strictReq" class="h-16 shrink-0 sheikah-input resize-none leading-relaxed text-sm border-red-500/50 focus:border-red-500 fe-field" placeholder="[选填] 强制设计要求 · 点击展开填写" oninput="saveAppState()" readonly onclick="openFieldEditor('strictReq')"></textarea>
@@ -903,7 +910,7 @@
                         
                         <div class="ref-grid">
                             <div onclick="openUploader('产品主体图')" ondragover="preventDefaults(event); this.classList.add('bg-zonai-teal/30', 'border-zonai-teal')" ondragleave="this.classList.remove('bg-zonai-teal/30', 'border-zonai-teal')" ondrop="handleDirectDrop(event, '产品主体图'); this.classList.remove('bg-zonai-teal/30', 'border-zonai-teal')" class="group relative border border-dashed border-white/20 hover:border-zonai-teal bg-black/40 hover:bg-zonai-teal/10 rounded-lg h-14 flex justify-center items-center cursor-pointer transition overflow-hidden">
-                                <span class="text-[13px] font-black text-gray-200 group-hover:opacity-0 transition-opacity tracking-wide"><span class="cat-dot" style="background:#30D158;"></span>产品主体图</span>
+                                <span class="text-[13px] font-black text-gray-200 group-hover:opacity-0 transition-opacity tracking-wide"><span class="cat-dot" style="background:#30D158;"></span><span data-required-label="true">产品主体图</span></span>
                                 <div class="absolute inset-0 bg-black/95 px-3 hidden group-hover:flex items-center justify-center text-[11px] text-zonai-teal text-center z-10 leading-relaxed font-mono">
                                     展示产品主体，有多角度更好，不要把细节图和配件之类的弄进来
                                 </div>
@@ -956,8 +963,8 @@
                     </div>
 
                     <div class="panel-glass h-full hidden">
-                        <h3 class="text-sm text-zonai-teal mb-3 italic game-title uppercase tracking-widest shrink-0">3 · 设计指令</h3>
-                        <textarea id="sopText" class="scroll-container sheikah-input border-none bg-black/40 resize-none leading-relaxed text-[11px] font-mono" placeholder="等待 AI 生成设计指令，或手动填写…" oninput="saveAppState()"></textarea>
+                        <h3 class="text-sm text-zonai-teal mb-3 italic game-title uppercase tracking-widest shrink-0">3 · <span data-required-label="true">设计指令</span></h3>
+                        <textarea id="sopText" aria-label="设计指令" aria-required="true" class="scroll-container sheikah-input border-none bg-black/40 resize-none leading-relaxed text-[11px] font-mono" placeholder="等待 AI 生成设计指令，或手动填写…" oninput="saveAppState()"></textarea>
                     </div>
                 </div>
 
@@ -1091,6 +1098,7 @@
                 <div id="editMainRow" class="flex-grow flex gap-8 min-h-0 z-10">
                 <!-- 左：底图（仅产品替换模式） -->
                 <div id="editReplaceCol" class="edit-base-col flex flex-col gap-4">
+                    <span class="text-xs font-mono" data-required-label="true">底图或产品素材图（至少一张）</span>
                     <div>
                     </div>
                     <div class="relative flex-grow bg-black/50 border border-zonai-yellow/30 rounded-xl overflow-hidden flex justify-center items-center min-h-0">
@@ -1110,7 +1118,7 @@
                 <!-- 右：素材 + 指令 + 结果 -->
                 <div class="flex-grow flex flex-col gap-4 z-10 overflow-y-auto custom-scrollbar pr-2">
                     <div class="p-4 bg-black/40 border border-zonai-yellow/40 rounded-xl">
-                        <label id="editMatLabel" class="text-xs text-zonai-yellow font-mono tracking-widest block mb-2">① 产品素材图 / MATERIALS <span class="text-white/40">(最多4张，产品替换必备)</span></label>
+                        <label for="editMatInput" id="editMatLabel" class="text-xs text-zonai-yellow font-mono tracking-widest block mb-2">① 产品素材图 / MATERIALS <span class="text-white/40">(最多4张，产品替换必备)</span></label>
                         <div id="editMatList" class="flex flex-wrap gap-2 mb-2"></div>
                         <button id="editMatAddBtn" onclick="document.getElementById('editMatInput').click()" class="action-mini-btn w-full py-2">📎 添加正确的产品素材图（多角度更稳）</button>
                         <input type="file" id="editMatInput" accept="image/*" multiple class="hidden" onchange="editHandleMaterials(this.files)">
@@ -1118,14 +1126,14 @@
 
                     <div class="p-4 bg-black/40 border border-sheikah-blue/30 rounded-xl flex flex-col">
                         <div class="flex items-center justify-between mb-2">
-                            <label class="text-xs text-sheikah-blue font-mono tracking-widest">② 编辑指令 / DIRECTIVE</label>
+                            <label class="text-xs text-sheikah-blue font-mono tracking-widest"><span id="editPromptCaption" data-required-label="true">② 编辑指令 / DIRECTIVE</span></label>
                             <div class="flex gap-2">
                                 <button id="editPresetBtn" onclick="editFillReplacePreset()" class="action-mini-btn text-zonai-yellow border-zonai-yellow text-[10px]">🔄 产品替换预设</button>
                                 <button onclick="fillSizeFixPrompt('editPrompt')" class="action-mini-btn text-sheikah-blue border-sheikah-blue text-[10px]" title="先圈注：红笔圈住产品、青绿色笔画目标大小的圈，再点我填入修正指令">📏 大小修正</button>
                                 <button onclick="document.getElementById('editPrompt').value=''" class="action-mini-btn text-[10px]">清空</button>
                             </div>
                         </div>
-                        <textarea id="editPrompt" rows="6" class="sheikah-input resize-none text-sm custom-scrollbar" placeholder="点右上「🔄 产品替换预设」自动填入替换指令；也可以完全自己写：有底图 = 在底图上改；只有素材图 = 按你的提示词自由生成。"></textarea>
+                        <textarea aria-labelledby="editPromptCaption" aria-required="true" id="editPrompt" rows="6" class="sheikah-input resize-none text-sm custom-scrollbar" placeholder="点右上「🔄 产品替换预设」自动填入替换指令；也可以完全自己写：有底图 = 在底图上改；只有素材图 = 按你的提示词自由生成。"></textarea>
                     </div>
 
                     <div class="p-4 bg-black/40 border border-white/20 rounded-xl">
@@ -1173,10 +1181,10 @@
                          ondragover="preventDefaults(event); this.classList.add('bg-zonai-teal/10')"
                          ondragleave="this.classList.remove('bg-zonai-teal/10')"
                          ondrop="preventDefaults(event); this.classList.remove('bg-zonai-teal/10'); qmAddFiles(event.dataTransfer.files)">
-                        <div class="text-zonai-teal text-sm font-bold font-['PingFang SC']">📥 把要改成手机版的 A+ 图全部拖进来（或点击选择，可多选）</div>
+                        <div class="text-zonai-teal text-sm font-bold font-['PingFang SC']">📥 <span data-required-label="true">手机版 A+ 的原图</span>（拖入或点击选择，可多选）</div>
                         <div class="text-[11px] text-white/40 mt-2 font-['PingFang SC']">每张图生成一张对应的 1200×900 手机版，一次最多 20 张；图拖进来就会先上传，刷新页面也不会丢</div>
                     </div>
-                    <input type="file" id="qmInput" accept="image/*" multiple class="hidden" onchange="qmAddFiles(this.files); this.value=''">
+                    <input type="file" id="qmInput" aria-label="手机版 A+ 的原图" aria-required="true" accept="image/*" multiple class="hidden" onchange="qmAddFiles(this.files); this.value=''">
                     <div class="flex gap-2 flex-wrap">
                         <button onclick="qmImportCurrent()" class="action-mini-btn flex-1 py-2" title="把当前生成结果里的高级 A+ 图一键加入列表">⤵️ 导入本次任务的高级 A+ 图</button>
                         <button onclick="qmClearAll()" class="action-mini-btn flex-1 py-2">🗑️ 清空列表</button>
@@ -1305,7 +1313,7 @@
 
 <div id="fieldEditorModal" class="fe-overlay">
     <div class="fe-box" id="feBox">
-        <div class="fe-title" id="feTitle"></div>
+        <label class="fe-title" id="feTitle" for="feTextarea"></label>
         <div class="fe-hint" id="feHint"></div>
         <textarea id="feTextarea" class="fe-textarea custom-scrollbar"></textarea>
         <div class="fe-count" id="feCount"></div>

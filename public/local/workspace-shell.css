@@ -1,3 +1,5 @@
+@import url("./required-fields.css");
+
 /* Commerce workspace: one quiet frame around every existing tool. */
 html.workspace-shell-enabled {
   --shell-left:248px; --workbench-header-height:0px;

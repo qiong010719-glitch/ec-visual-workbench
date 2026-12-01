@@ -129,10 +129,10 @@
     updateListingEntry();setInterval(updateListingEntry,1000);
     // Keep the existing plan field and its save handler, but make it reachable in Temu.
     const plan=$('sopText'),review=document.createElement('details');review.id='singlePlanReview';review.className='single-plan-review';
-    review.innerHTML='<summary>查看并修改本套设计方案</summary><p>构思完成后，可在这里核对每张图的内容，再开始生成。</p>';
+    review.innerHTML='<summary>查看并修改本套设计方案</summary><p>构思完成后，可在这里核对每张图的内容，再开始生成。</p><label for="sopText" data-required-label="true">设计指令</label>';
     document.querySelector('.workspace-grid').after(review);review.append(plan);
     const control=document.createElement('label');control.className='text-xs font-mono';control.style.color='#b9c4d9';control.htmlFor='imageRatio';
-    control.innerHTML='图片尺寸<select id="imageRatio" class="sheikah-input text-sm font-mono font-bold custom-scrollbar shrink-0" style="width:100%;margin-top:6px"><option value="1:1">1:1 · 1024 × 1024 · ≤2 MB</option></select>';
+    control.innerHTML='<span class="required-label-text">图片尺寸</span><select aria-required="true" id="imageRatio" class="sheikah-input text-sm font-mono font-bold custom-scrollbar shrink-0" style="width:100%;margin-top:6px"><option value="1:1">1:1 · 1024 × 1024 · ≤2 MB</option></select>';
     $('modeDescription').after(control);$('imageRatio').value='1:1';$('imageRatio').disabled=true;
     $('imageRatio').onchange=()=>{settings.ratio=ratio();persist();lastAgentTaskId=null;window._lastAgentTaskId=null;$('mainBtn').disabled=true;$('localPlanLabel').textContent='尺寸已改变，请重新构思';};
     for(const title of document.querySelectorAll('.mac-title'))title.textContent='商品视觉工作台 · Temu';

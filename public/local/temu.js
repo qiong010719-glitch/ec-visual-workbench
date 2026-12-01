@@ -151,7 +151,7 @@
   }
   function editImage(slot) {
     const image=state.results[slot];if(active() || !image?.imageUrl)return;
-    openDialog('修改商品图',`<p>在当前图片上修改，保持商品身份和 ${escape(state.resultPayload.image_ratio)} 比例。提交后调用图片服务。</p><textarea class="edit-prompt" id="editPrompt" aria-label="图片修改要求" placeholder="例如：背景改为明亮客厅，商品本身保持不变"></textarea><div class="dialog-actions"><button class="primary" id="runEdit" type="button">提交图片修改</button></div>`);
+    openDialog('修改商品图',`<p>在当前图片上修改，保持商品身份和 ${escape(state.resultPayload.image_ratio)} 比例。提交后调用图片服务。</p><label for="editPrompt"><span data-required-label="true">图片修改要求</span></label><textarea class="edit-prompt" id="editPrompt" aria-required="true" aria-label="图片修改要求" placeholder="例如：背景改为明亮客厅，商品本身保持不变"></textarea><div class="dialog-actions"><button class="primary" id="runEdit" type="button">提交图片修改</button></div>`);
     $('runEdit').onclick=async()=>{
       const prompt=$('editPrompt').value.trim();if(!prompt)return;
       $('dialog').close();submitting=true;controls();

@@ -21,13 +21,13 @@
       <form id="singleListingForm">
         <fieldset>
           <div class="single-listing-fields">
-            <label>ERP 连接<select id="singleListingErp" name="erpKey" required></select></label>
-            <label>绑定店铺<select id="singleListingStore" name="storeKey" required></select></label>
-            <label>商品母稿<select id="singleListingMother" name="templateKey" required></select></label>
-            <label>执行方式<select id="singleListingMode" name="executionMode"><option value="publish">保存并发布</option><option value="draft">仅保存到待发布</option></select></label>
-            <label>货号<input name="productCode" required maxlength="60" pattern="[A-Za-z0-9][A-Za-z0-9_\\-]{0,59}" value="${escape(saved.productCode||row.productCode)}"></label>
-            <label><span id="singleListingTitleLabel">上架标题</span><input name="title" required maxlength="250" value="${escape(saved.title||row.title)}"></label>
-            <label class="single-listing-wide">英文标题<input name="englishTitle" required maxlength="250" value="${escape(saved.englishTitle||row.englishTitle||'')}" placeholder="填写商品英文标题"></label>
+            <label><span class="required-label-text">ERP 连接</span><select id="singleListingErp" name="erpKey" required></select></label>
+            <label><span class="required-label-text">绑定店铺</span><select id="singleListingStore" name="storeKey" required></select></label>
+            <label><span class="required-label-text">商品母稿</span><select id="singleListingMother" name="templateKey" required></select></label>
+            <label><span class="required-label-text">执行方式</span><select id="singleListingMode" name="executionMode" aria-required="true"><option value="publish">保存并发布</option><option value="draft">仅保存到待发布</option></select></label>
+            <label><span class="required-label-text">货号</span><input name="productCode" required maxlength="60" pattern="[A-Za-z0-9][A-Za-z0-9_\\-]{0,59}" value="${escape(saved.productCode||row.productCode)}"></label>
+            <label><span id="singleListingTitleLabel" class="required-label-text">上架标题</span><input name="title" required maxlength="250" value="${escape(saved.title||row.title)}"></label>
+            <label class="single-listing-wide"><span class="required-label-text">英文标题</span><input name="englishTitle" required maxlength="250" value="${escape(saved.englishTitle||row.englishTitle||'')}" placeholder="填写商品英文标题"></label>
           </div>
           <p id="singleListingBinding" class="local-muted"></p>
           <div class="local-row"><button type="button" id="singleListingRefresh">刷新店铺</button><button type="button" id="singleListingCheck">检查连接</button><a href="/settings" target="_blank" rel="noopener">管理 ERP、店铺与母稿</a></div>

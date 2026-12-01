@@ -37,7 +37,11 @@
     window.openFieldEditor = function (id) {
         const cfg = FE_CONFIG[id]; if (!cfg) return;
         feTarget = document.getElementById(id);
-        document.getElementById('feTitle').textContent = cfg.title;
+        const title = document.getElementById('feTitle');
+        title.textContent = cfg.title;
+        const required = feTarget.getAttribute('aria-required') === 'true';
+        title.dataset.requiredLabel = String(required);
+        ta.setAttribute('aria-required', String(required));
         document.getElementById('feHint').innerHTML = cfg.hint;
         box.classList.toggle('warn', cfg.warn);
         ta.value = feTarget.value;

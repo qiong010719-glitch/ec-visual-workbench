@@ -30,6 +30,9 @@ const save=async()=>{
 let newestId;
 try{
   await page.goto(base+'/sourcing/listing?mode=template');await idle();
+  const marked=selector=>page.locator(selector).evaluate(input=>getComputedStyle(input.closest('label').querySelector('.required-label-text'),'::after').content.includes('*'));
+  assert.equal(await marked('#templateInventoryQuantity'),true);
+  assert.equal(await marked('#templatePackageWidth'),false);
   assert.equal(await page.locator('#templateCategoryMode').inputValue(),'replace');
   assert.equal(await page.locator('#templateInventoryMode').inputValue(),'fixed');
   assert.equal(await page.locator('#templateInventoryQuantity').inputValue(),'10000');
@@ -46,6 +49,7 @@ try{
   assert.match(await page.locator('#templateSummary').innerText(),/每个 SKU 10000/);
 
   await page.locator('#templatePackageLength').fill('60');
+  assert.equal(await marked('#templatePackageWidth'),true);
   const priorRequests=saveRequests;
   await page.locator('#saveTemplate').click();
   await page.locator('#workflowNotice.error').waitFor();
@@ -60,7 +64,9 @@ try{
   const enriched=await api('listing-templates',{...saved,rules:{...saved.rules,futureRule:{retain:'yes'}},storeBindings:[{key:'store-a',storeName:'测试店铺',site:'加拿大站',overrides:{inventory:{mode:'preserve'}}}]});
   await page.reload();await page.locator('#editTemplate:not([disabled])').click();await idle();
   await page.locator('#clearPackageDefaults').click();
+  assert.equal(await marked('#templatePackageLength'),false);
   await page.locator('#templateInventoryMode').selectOption('preserve');
+  assert.equal(await marked('#templateInventoryQuantity'),false);
   assert.equal(await page.locator('#templateInventoryQuantity').isDisabled(),true);
   saved=await save();assert.equal(saved.version,enriched.version+1);assert.equal(saved.rules.packageDefaults,undefined);
   assert.deepEqual(saved.rules.inventory,{mode:'preserve'});assert.deepEqual(saved.rules.futureRule,{retain:'yes'});

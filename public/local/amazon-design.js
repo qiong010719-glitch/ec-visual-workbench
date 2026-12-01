@@ -158,7 +158,7 @@
   function setup(){
     if(platform==='amazon'){
       const plan=$('sopText'),review=document.createElement('details');review.id='singlePlanReview';review.className='single-plan-review';
-      review.innerHTML='<summary>查看并修改本套设计方案</summary><p>构思完成后，可核对主图、副图和 A+ 的逐张要求。</p>';
+      review.innerHTML='<summary>查看并修改本套设计方案</summary><p>构思完成后，可核对主图、副图和 A+ 的逐张要求。</p><label for="sopText" data-required-label="true">设计指令</label>';
       document.querySelector('.workspace-grid').after(review);review.append(plan);
       const dimensions=document.createElement('p');dimensions.id='amazonImageDimensions';dimensions.className='local-muted';
       dimensions.textContent='Amazon 输出：主副图 1024 × 1024；老 A+ 970 × 600；高级 A+ 1464 × 600；手机版 A+ 1200 × 900。按比例留白适配，保留原始成图。';

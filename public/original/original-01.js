@@ -3345,8 +3345,10 @@ if (response.status === 402) { triggerError('点数不足', '剩余点数不够�
                 ? '不区分底图和素材：把图<strong class="text-white">随便扔进来（1 张也行，最多 8 张）</strong>，编辑指令完全自己写——合成、改风格、换背景、抽元素重组，想怎么生成都行。全部图片会一视同仁喂给模型。📏 <strong class="text-white">产品大小不对？</strong>点缩略图上的 🖊 圈注：红笔圈产品、青绿色笔画目标大小的圈，再点指令区「📏 大小修正」。生成使用图片服务额度；本地测试点数仅用于流程记录。'
                 : '风格、排版都满意，但产品画错/漂移了？把那张图放这里当底图，再喂正确的产品素材图——<strong class="text-white">只换产品，其他全保留</strong>。📏 <strong class="text-white">只是大小不对？</strong>点「🖊️ 圈注底图」：红笔圈产品、青绿色笔画目标大小的圈，再点指令区「📏 大小修正」。想随便扔图自由生成？切「🎨 自由编辑」。';
             document.getElementById('editMatLabel').innerHTML = isFree
-                ? '① 图片素材 / IMAGES <span class="text-white/40">(1 张起步，最多 8 张，不分底图素材)</span>'
+                ? '<span data-required-label="true">① 图片素材 / IMAGES</span> <span class="text-white/40">(1 张起步，最多 8 张，不分底图素材)</span>'
                 : '① 产品素材图 / MATERIALS <span class="text-white/40">(最多4张，产品替换必备)</span>';
+            document.getElementById('editMatInput').setAttribute('aria-required', String(isFree));
+            updateEditPromptRequirement();
             document.getElementById('editMatAddBtn').textContent = isFree
                 ? '📎 添加图片（想放几张放几张）'
                 : '📎 添加正确的产品素材图（多角度更稳）';
@@ -3679,8 +3681,16 @@ if (response.status === 402) { triggerError('点数不足', '剩余点数不够�
             switchView('edit-studio', document.getElementById('nav-edit'));
         }
 
+        // 替换模式同时提供底图和素材时会自动填入编辑指令。
+        function updateEditPromptRequirement() {
+            const required = editStudioMode === 'free' || !editBase || !editMaterials.length;
+            document.getElementById('editPrompt').setAttribute('aria-required', String(required));
+            document.getElementById('editPromptCaption').dataset.requiredLabel = String(required);
+        }
+
         function editSetBase(base) {
             editBase = base;
+            updateEditPromptRequirement();
             const img = document.getElementById('editBaseImg');
             img.src = base.dataUrl || base.url;
             img.classList.remove('hidden');
@@ -3732,6 +3742,7 @@ if (response.status === 402) { triggerError('点数不足', '剩余点数不够�
         }
 
         function renderEditMaterials() {
+            updateEditPromptRequirement();
             document.getElementById('editMatList').innerHTML = editMaterials.map((m, i) =>
                 `<div class="relative w-16 h-16 rounded-lg overflow-hidden border border-zonai-yellow/50">
                     <img src="${m.dataUrl || m.url}" class="w-full h-full object-cover">

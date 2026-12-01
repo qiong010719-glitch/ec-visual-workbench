@@ -37,43 +37,43 @@
 
   <section class="panel workflow-mode-panel" aria-labelledby="workflowModeTitle">
     <div class="section-title"><div><h2 id="workflowModeTitle">本次处理方式</h2><p class="muted small">分类对应来源类别，店小秘已有售价保持不变；普通属性空项使用各平台表单的可用默认值。</p></div><a href="/settings#collectionStores">管理采集箱店铺 →</a></div>
-    <label>处理方式<select id="listingMode"><option value="required-fields">自动补齐必填项，转入待发布</option><option value="template">使用已有固定模板</option></select></label>
-    <div id="destinationSetup"><label>目标平台与站点<select id="destinationGroup"><option value="">正在读取已绑定店铺</option></select></label><p id="destinationHint" class="small muted">同一任务使用同一账号、平台和站点；不同目的地可分别建立任务。</p></div>
+    <label><span class="required-label-text">处理方式</span><select id="listingMode" aria-required="true"><option value="required-fields">自动补齐必填项，转入待发布</option><option value="template">使用已有固定模板</option></select></label>
+    <div id="destinationSetup"><label><span class="required-label-text">目标平台与站点</span><select id="destinationGroup" aria-required="true"><option value="">正在读取已绑定店铺</option></select></label><p id="destinationHint" class="small muted">同一任务使用同一账号、平台和站点；不同目的地可分别建立任务。</p></div>
   </section>
 
   <section id="templateLibrary" class="panel template-library" aria-labelledby="templateLibraryTitle" hidden>
     <div class="section-title"><div><h2 id="templateLibraryTitle">固定上架模板</h2><p class="muted small">首次配置后长期复用。修改模板用于后续新任务，已有任务保留当时的设置。</p></div><button id="newTemplate" type="button">新建模板</button></div>
     <p class="muted small">店小秘的认领分配模板决定商品送到哪些店铺采集箱；这里的固定上架模板保存入箱后的填写规则。尚未认领的商品需先完成认领。</p>
     <p class="muted small">当前执行支持Temu半托管。TikTok可保存模板配置，固定模板执行尚未接入。</p>
-    <div class="template-picker"><label>本次使用的模板<select id="activeTemplate"><option value="">正在读取模板</option></select></label><div class="actions"><button id="editTemplate" type="button" disabled>编辑模板</button><button id="copyTemplate" type="button" disabled>复制另存</button></div></div>
+    <div class="template-picker"><label><span class="required-label-text">本次使用的模板</span><select id="activeTemplate" aria-required="true"><option value="">正在读取模板</option></select></label><div class="actions"><button id="editTemplate" type="button" disabled>编辑模板</button><button id="copyTemplate" type="button" disabled>复制另存</button></div></div>
     <div id="templateSummary" class="muted" aria-live="polite"></div>
     <details id="templateEditor">
       <summary><span id="templateEditorTitle">首次配置模板</span><span id="templateDirty" class="small muted"></span></summary>
       <form id="templateForm">
         <div class="fields template-fields">
-          <label>模板名称<input id="templateName" maxlength="160" required placeholder="例如：Temu半托管·加拿大·帆布画"></label>
-          <label>店小秘账号<select id="templateErp" required></select></label>
-          <label>目标平台<select id="templatePlatform"><option value="temu">Temu半托管</option><option value="tiktok">TikTok（仅保存配置）</option></select></label>
+          <label><span class="required-label-text">模板名称</span><input id="templateName" maxlength="160" required placeholder="例如：Temu半托管·加拿大·帆布画"></label>
+          <label><span class="required-label-text">店小秘账号</span><select id="templateErp" required></select></label>
+          <label><span class="required-label-text">目标平台</span><select id="templatePlatform" aria-required="true"><option value="temu">Temu半托管</option><option value="tiktok">TikTok（仅保存配置）</option></select></label>
           <label>业务类型<input id="templateBusiness" maxlength="100" placeholder="例如：半托管"></label>
           <label>销售站点<input id="templateSite" maxlength="160" placeholder="例如：加拿大站"></label>
           <label>适用商品类型<input id="templateProductType" maxlength="160" placeholder="例如：带框帆布画"></label>
         </div>
         <label>商品完整分类路径<input id="templateCategory" maxlength="1200" placeholder="一级分类 > 二级分类 > 末级分类"><small class="muted">填写已在目标平台确认的分类。尚未确认的设置可以先留空保存。</small></label>
-        <label>分类应用方式<select id="templateCategoryMode"><option value="replace">本批商品统一使用模板分类</option><option value="match">仅补空分类，已有分类须与模板一致</option></select><small class="muted">统一分类会替换本批商品已有的分类；不同商品类型请分别建立批次。</small></label>
+        <label><span class="required-label-text">分类应用方式</span><select id="templateCategoryMode" aria-required="true"><option value="replace">本批商品统一使用模板分类</option><option value="match">仅补空分类，已有分类须与模板一致</option></select><small class="muted">统一分类会替换本批商品已有的分类；不同商品类型请分别建立批次。</small></label>
         <div class="section-title"><h3>共用属性</h3><button id="addAttribute" type="button">添加属性</button></div>
         <p class="muted small">只填写适用于这一类商品的共用属性。包装参数和库存可在下方统一设置。</p>
         <div id="attributeRows"></div>
         <fieldset class="bulk-defaults"><legend>统一包装与库存</legend>
           <div class="section-title"><p class="muted small">包装长、宽、高和重量需一起填写；全部留空时保留商品原值。</p><button id="clearPackageDefaults" type="button">保留原包装参数</button></div>
           <div class="fields package-fields">
-            <label>包装长（cm）<input id="templatePackageLength" type="number" min="0" step="any" inputmode="decimal" placeholder="留空保留原值"></label>
-            <label>包装宽（cm）<input id="templatePackageWidth" type="number" min="0" step="any" inputmode="decimal" placeholder="留空保留原值"></label>
-            <label>包装高（cm）<input id="templatePackageHeight" type="number" min="0" step="any" inputmode="decimal" placeholder="留空保留原值"></label>
-            <label>包装重量（kg）<input id="templatePackageWeight" type="number" min="0" step="any" inputmode="decimal" placeholder="留空保留原值"></label>
+            <label><span class="required-label-text">包装长（cm）</span><input id="templatePackageLength" type="number" min="0" step="any" inputmode="decimal" placeholder="留空保留原值"></label>
+            <label><span class="required-label-text">包装宽（cm）</span><input id="templatePackageWidth" type="number" min="0" step="any" inputmode="decimal" placeholder="留空保留原值"></label>
+            <label><span class="required-label-text">包装高（cm）</span><input id="templatePackageHeight" type="number" min="0" step="any" inputmode="decimal" placeholder="留空保留原值"></label>
+            <label><span class="required-label-text">包装重量（kg）</span><input id="templatePackageWeight" type="number" min="0" step="any" inputmode="decimal" placeholder="留空保留原值"></label>
           </div>
-          <div class="fields inventory-fields"><label>库存应用方式<select id="templateInventoryMode"><option value="fixed">每个 SKU 统一库存</option><option value="preserve">保留每个 SKU 原库存</option></select></label><label>每个 SKU 库存<input id="templateInventoryQuantity" type="number" min="0" max="9007199254740991" step="1" inputmode="numeric" value="10000"></label></div>
+          <div class="fields inventory-fields"><label><span class="required-label-text">库存应用方式</span><select id="templateInventoryMode" aria-required="true"><option value="fixed">每个 SKU 统一库存</option><option value="preserve">保留每个 SKU 原库存</option></select></label><label><span class="required-label-text">每个 SKU 库存</span><input id="templateInventoryQuantity" type="number" min="0" max="9007199254740991" step="1" inputmode="numeric" value="10000"></label></div>
           <p class="muted small">统一值会应用到本批每个 SKU。填写后可在店小秘调整个别规格的包装参数，正式发布前使用实际包装数据。</p>
-          <label>填写后的保存方式<select id="templateSaveMode"><option value="draft">包装待补时先保存草稿</option><option value="ready">资料完整后保存</option></select><small class="muted">分类、属性、标题、价格、库存和物流需先补齐；包装尺寸和重量可保存后修改，再点击任务中的“核对包装修改”回读实际值。</small></label>
+          <label><span class="required-label-text">填写后的保存方式</span><select id="templateSaveMode" aria-required="true"><option value="draft">包装待补时先保存草稿</option><option value="ready">资料完整后保存</option></select><small class="muted">分类、属性、标题、价格、库存和物流需先补齐；包装尺寸和重量可保存后修改，再点击任务中的“核对包装修改”回读实际值。</small></label>
         </fieldset>
         <div class="rule-summary"><span>标题：<strong id="titleRuleSummary">保留商品原内容</strong></span><span>价格：<strong id="priceRuleSummary">保留商品原值</strong></span></div>
         <div class="section-title binding-title"><h3>适用店铺与各店设置</h3><button id="addStoreBinding" type="button">添加店铺</button></div>
@@ -89,11 +89,11 @@
     <section class="panel" aria-labelledby="batchSelectionTitle">
       <h2 id="batchSelectionTitle">本次处理范围</h2>
       <form id="listingJobForm">
-        <label>已采集批次<select id="sourceBatch" required><option value="">正在读取批次</option></select></label>
+        <label><span class="required-label-text">已采集批次</span><select id="sourceBatch" required><option value="">正在读取批次</option></select></label>
         <p id="sourceBatchSummary" class="muted small"></p>
-        <div class="section-title"><h3>本批商品</h3><label class="inline-choice"><input type="checkbox" id="selectBatchGoods">选择已确认入箱的商品</label></div>
+        <div class="section-title"><h3 data-required-label="true">本批商品</h3><label class="inline-choice"><input type="checkbox" id="selectBatchGoods">选择已确认入箱的商品</label></div>
         <div id="batchGoods" class="batch-goods"><p class="empty">选择一个采集批次。</p></div>
-        <fieldset class="listing-store-picker"><legend>本次处理店铺</legend><div id="runStoreChoices"><p class="muted">正在读取采集箱店铺。</p></div></fieldset>
+        <fieldset class="listing-store-picker"><legend data-required-label="true">本次处理店铺</legend><div id="runStoreChoices"><p class="muted">正在读取采集箱店铺。</p></div></fieldset>
         <p id="executionSummary" class="muted" role="status"></p>
         <button id="createListingJob" class="primary full" type="submit" disabled>建立本批补全任务</button>
         <p id="createListingHint" class="muted small">先领取到所选店铺；核对分类并保留店小秘已有售价，普通属性空项按平台表单补齐。</p>

@@ -171,7 +171,7 @@
   }
   function skuRow(sku={code:'',name:'',price:'',stock:''}) {
     const row=document.createElement('div');row.className='local-sku';
-    row.innerHTML=`<input aria-label="SKU 编码" placeholder="编码" data-sku="code" value="${escape(sku.code)}"><input aria-label="SKU 名称" placeholder="规格名称" data-sku="name" value="${escape(sku.name)}"><input aria-label="SKU 价格" placeholder="价格" min="0" step="0.01" type="number" data-sku="price" value="${escape(sku.price)}"><input aria-label="SKU 库存" placeholder="库存" min="0" step="1" type="number" data-sku="stock" value="${escape(sku.stock)}"><button type="button" aria-label="移除此 SKU">×</button>`;
+    row.innerHTML=`<label><span class="required-label-text">编码</span><input aria-required="true" aria-label="SKU 编码" placeholder="编码" data-sku="code" value="${escape(sku.code)}"></label><label><span class="required-label-text">名称</span><input aria-required="true" aria-label="SKU 名称" placeholder="规格名称" data-sku="name" value="${escape(sku.name)}"></label><label><span class="required-label-text">价格</span><input aria-required="true" aria-label="SKU 价格" placeholder="价格" min="0" step="0.01" type="number" data-sku="price" value="${escape(sku.price)}"></label><label><span class="required-label-text">库存</span><input aria-required="true" aria-label="SKU 库存" placeholder="库存" min="0" step="1" type="number" data-sku="stock" value="${escape(sku.stock)}"></label><button type="button" aria-label="移除此 SKU">×</button>`;
     row.querySelector('button').onclick=()=>row.remove();return row;
   }
   async function openDraftEditor(draft) {
@@ -180,7 +180,7 @@
     const images=draft?.images || currentImages();
     const dialog=modal('localDraftEditor',`<div class="local-head"><h2>${draft?'编辑':'保存'}商品草稿</h2><button data-close>关闭</button></div>
       <p class="local-muted">保存到本机；资料包可交给店铺上架流程。平台必填字段仍需按实际类目匹配。</p>
-      <form id="draftForm"><label>商品标题<input id="draftTitle" required maxlength="160" value="${escape(draft?.title || $('prodName').value)}"></label>
+      <form id="draftForm"><label><span class="required-label-text">商品标题</span><input id="draftTitle" required maxlength="160" value="${escape(draft?.title || $('prodName').value)}"></label>
       <div class="local-grid"><label>目标平台<select id="draftPlatform"><option>通用</option><option>淘宝</option><option>抖店</option><option>Amazon</option></select></label><label>状态<input value="草稿 · 未发布" readonly></label></div>
       <label>商品说明<textarea id="draftDescription" rows="3">${escape(draft?.description || $('prodDesc').value)}</textarea></label>
       <h3>SKU</h3><div id="draftSkus"></div><button type="button" id="draftAddSku">＋ 添加 SKU</button>

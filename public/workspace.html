@@ -57,7 +57,7 @@
         <div class="ws-panel-heading"><h2 id="contextTitle">本次制作对象</h2><span id="contextSaveStatus" class="ws-muted">与工作台其他板块共用</span></div>
         <div class="ws-context-fields">
           <label>当前商品<select id="contentProduct"><option value="">请选择商品</option></select></label>
-          <label>制作平台<select id="contentPlatform"><option value="amazon">Amazon 亚马逊</option><option value="temu">Temu</option></select></label>
+          <label><span class="required-label-text">制作平台</span><select id="contentPlatform" aria-required="true"><option value="amazon">Amazon 亚马逊</option><option value="temu">Temu</option></select></label>
           <label>关联店铺<select id="contentStore"><option value="">暂不关联店铺</option></select></label>
         </div>
         <p id="contentStoreHint" class="ws-field-hint"></p>
@@ -104,7 +104,7 @@
   <dialog id="productDialog" class="ws-dialog" aria-labelledby="productDialogTitle">
     <form id="productForm">
       <div class="ws-dialog-heading"><div><p class="ws-eyebrow">工作台共用商品资料</p><h2 id="productDialogTitle">新建商品</h2></div><button type="button" class="ws-icon-button" data-close="productDialog" aria-label="关闭商品编辑">×</button></div>
-      <label>商品名称 <span class="ws-required">*</span><input id="editProductName" name="name" required maxlength="300" placeholder="例如：实木相框 8 × 10 英寸"></label>
+      <label><span class="required-label-text">商品名称</span><input id="editProductName" name="name" required maxlength="300" placeholder="例如：实木相框 8 × 10 英寸"></label>
       <label>商品资料<textarea id="editProductDescription" name="description" rows="5" maxlength="30000" placeholder="填写材质、尺寸、数量、卖点和需要保留的商品事实"></textarea></label>
       <div class="ws-panel-heading ws-image-heading"><div><h3>商品原图</h3><p class="ws-field-hint">首张作为产品主体图。支持 PNG、JPG、WebP、AVIF；每张不超过 25 MB。</p></div><label class="ws-button ws-upload-button">添加图片<input id="productImageFiles" type="file" accept="image/png,image/jpeg,image/webp,image/avif" multiple></label></div>
       <div id="editProductImages" class="ws-editor-images"></div>
@@ -117,7 +117,7 @@
     <form id="importForm">
       <div class="ws-dialog-heading"><div><p class="ws-eyebrow">读取本机商品原图</p><h2 id="importDialogTitle">导入本地素材</h2></div><button type="button" class="ws-icon-button" data-close="importDialog" aria-label="关闭素材导入">×</button></div>
       <p class="ws-muted">选择单个商品的图片文件夹，或包含多个商品子文件夹的上一级目录。图片与商品资料会一起进入商品库。</p>
-      <label for="importFolder">素材文件夹路径</label><div class="ws-input-row"><input id="importFolder" required placeholder="粘贴本机文件夹的完整路径" autocomplete="off"><button id="browseImportFolder" type="button" class="ws-button">浏览</button></div>
+      <label for="importFolder"><span data-required-label="true">素材文件夹路径</span></label><div class="ws-input-row"><input id="importFolder" required placeholder="粘贴本机文件夹的完整路径" autocomplete="off"><button id="browseImportFolder" type="button" class="ws-button">浏览</button></div>
       <p class="ws-field-hint">单个商品 1—8 张原图，单批最多 20 个商品；支持商品资料.txt 或 Excel。生成结果目录会自动跳过。</p>
       <label for="importOutput">后续生成结果保存位置 <span class="ws-muted">（可选）</span></label><div class="ws-input-row"><input id="importOutput" placeholder="默认使用素材目录中的 _工作台生成结果" autocomplete="off"><button id="browseImportOutput" type="button" class="ws-button">浏览</button></div>
       <p id="importFormError" class="ws-form-error" role="alert" hidden></p>

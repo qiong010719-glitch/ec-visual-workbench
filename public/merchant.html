@@ -110,9 +110,9 @@
   <form id="browserForm">
     <input name="key" type="hidden"><input name="type" type="hidden" value="chrome">
     <div class="chrome-editor-heading"><h3 id="chromeEditorTitle">窗口连接设置</h3><span id="chromeDraftStatus" class="binding-badge">正在读取</span></div>
-    <label>连接方式<select name="connectionMode" id="chromeConnectionMode"><option value="existing">使用已打开的 Chrome（复用登录和插件）</option><option value="dedicated">使用独立 Chrome 配置窗口</option></select></label>
+    <label><span class="required-label-text">连接方式</span><select name="connectionMode" id="chromeConnectionMode" required><option value="existing">使用已打开的 Chrome（复用登录和插件）</option><option value="dedicated">使用独立 Chrome 配置窗口</option></select></label>
     <p id="chromeExistingHelp" class="muted">在已登录店小秘、装好采集插件的 Chrome 用户资料中保留一个店小秘页面，再打开 <code>chrome://inspect/#remote-debugging</code>，启用远程调试。点击“检查登录”或“打开登录”时，在 Chrome 弹窗选择 Allow（允许）。工作台会在同一用户资料中新开工作窗口，沿用登录和插件；连接失败时暂停并提示处理。此功能需要 Chrome 144 或更新版本。</p>
-    <div class="fields chrome-connection-fields"><label>连接名称<input name="name" id="chromeConnectionName" required maxlength="160" placeholder="例如：店小秘主账号窗口"></label><label id="chromePortField">Chrome 连接端口<input name="debugPort" id="chromeDebugPort" type="number" min="1024" max="65535" step="1" inputmode="numeric" placeholder="例如：9232"></label></div>
+    <div class="fields chrome-connection-fields"><label><span class="required-label-text">连接名称</span><input name="name" id="chromeConnectionName" required maxlength="160" placeholder="例如：店小秘主账号窗口"></label><label id="chromePortField"><span class="required-label-text">Chrome 连接端口</span><input name="debugPort" id="chromeDebugPort" type="number" min="1024" max="65535" step="1" inputmode="numeric" placeholder="例如：9232"></label></div>
     <div class="chrome-port-actions"><button type="button" id="inspectChromePort">检查当前 Chrome</button><button type="button" id="suggestChromePort" hidden>选择空闲端口</button><span id="chromeInspectHelp">只读取当前可发现的 Chrome 连接，不打开窗口、不请求授权。</span></div>
     <p id="chromePortStatus" class="chrome-port-status" role="status" aria-live="polite">选择一个已保存连接，或新增浏览器连接。</p>
     <details class="chrome-executable" id="browserAdvanced"><summary>Chrome 程序路径（可选）</summary><label>程序路径<input name="executable" placeholder="留空自动查找已安装的 Chrome"></label></details>
@@ -135,8 +135,8 @@
           <form id="erpForm">
             <input name="key" type="hidden">
             <div class="fields erp-main-fields">
-              <label>ERP 类型<select name="provider" required><option value="dianxiaomi">店小秘</option><option value="miaoshou">妙手 ERP</option></select></label>
-              <label>账号显示名<input name="expectedAccount" placeholder="填写店小秘页面显示的用户名" aria-describedby="erpAccountHelp"></label>
+              <label><span class="required-label-text">ERP 类型</span><select name="provider" required><option value="dianxiaomi">店小秘</option><option value="miaoshou">妙手 ERP</option></select></label>
+              <label><span class="required-label-text">账号显示名</span><input name="expectedAccount" placeholder="填写店小秘页面显示的用户名" aria-describedby="erpAccountHelp"></label>
             </div>
             <p id="erpAccountHelp" class="field-help">用于核对是否登录了正确账号。密码和验证码直接在 ERP 登录页面输入。</p>
             <p id="erpProviderHint" class="muted"></p>
@@ -144,7 +144,7 @@
               <summary>连接名称与浏览器（通常保持默认）</summary>
               <div class="fields">
                 <label>连接名称（选填）<input name="name" placeholder="留空使用账号显示名"></label>
-                <label>登录谷歌浏览器<select name="browserKey" required></select></label>
+                <label><span class="required-label-text">登录谷歌浏览器</span><select name="browserKey" required></select></label>
                 <label>官方入口<input id="erpLoginUrl" value="https://www.dianxiaomi.com/" readonly></label>
               </div>
             </details>
@@ -184,10 +184,10 @@
             <input name="key" type="hidden">
             <div class="store-editor-heading"><h4 id="collectionStoreEditorTitle">绑定采集箱店铺</h4><button type="button" id="cancelCollectionStore">收起编辑</button></div>
             <div class="fields">
-              <label>店小秘账号<select name="erpKey" required></select></label>
-              <label>目标平台<select name="platform"><option value="shein">SHEIN 希音</option><option value="temu">Temu 半托管</option><option value="tiktok">TikTok</option></select></label>
-              <label>店小秘中的店铺名称<input name="storeName" maxlength="240" required placeholder="填写完整店铺名称"></label>
-              <label>经营站点<input name="site" maxlength="160" placeholder="例如：加拿大站"></label>
+              <label><span class="required-label-text">店小秘账号</span><select name="erpKey" required></select></label>
+              <label><span class="required-label-text">目标平台</span><select name="platform" required><option value="shein">SHEIN 希音</option><option value="temu">Temu 半托管</option><option value="tiktok">TikTok</option></select></label>
+              <label><span class="required-label-text">店小秘中的店铺名称</span><input name="storeName" maxlength="240" required placeholder="填写完整店铺名称"></label>
+              <label><span class="required-label-text">经营站点</span><input name="site" maxlength="160" placeholder="例如：加拿大站"></label>
               <label>店小秘店铺 ID（高级选填）<input name="storeId" maxlength="100" placeholder="不清楚可留空，请勿填写商品 ID 或猜测编号"></label>
             </div>
             <p id="collectionStoreSiteHint" class="muted"></p>
@@ -210,10 +210,10 @@
               <section id="storeDetails" aria-labelledby="storeDetailsTitle">
                 <h4 id="storeDetailsTitle">1. 填写店铺信息</h4>
                 <div class="fields">
-                  <label>平台<select name="platform"><option value="temu">Temu 半托管</option><option value="amazon">Amazon 亚马逊</option></select></label>
-                  <label>店小秘中的店铺名称<input name="expectedStore" placeholder="填写要新增的店铺名称" required></label>
-                  <label>经营站点<input name="expectedSite" placeholder="例如：加拿大站（请填写）" required></label>
-                  <label>使用的 ERP 连接<select name="erpKey" required></select></label>
+                  <label><span class="required-label-text">平台</span><select name="platform" required><option value="temu">Temu 半托管</option><option value="amazon">Amazon 亚马逊</option></select></label>
+                  <label><span class="required-label-text">店小秘中的店铺名称</span><input name="expectedStore" placeholder="填写要新增的店铺名称" required></label>
+                  <label><span class="required-label-text">经营站点</span><input name="expectedSite" placeholder="例如：加拿大站（请填写）" required></label>
+                  <label><span class="required-label-text">使用的 ERP 连接</span><select name="erpKey" required></select></label>
                 </div>
                 <p class="muted store-details-hint">店铺名称和站点请按店小秘填写，程序会通过商品母稿核对。一个 ERP 账号可以关联多家店铺。</p>
                 <button type="button" class="primary" id="continueStore">下一步：添加该店铺的母稿</button>

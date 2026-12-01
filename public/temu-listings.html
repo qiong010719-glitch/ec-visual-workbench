@@ -31,12 +31,12 @@
   <h1>店铺与母稿</h1><p class="muted">一批素材对应一家店铺。</p>
   <label for="platform">平台</label><select id="platform" disabled><option>Temu 半托管</option></select>
   <label for="erp">上架渠道</label><select id="erp" disabled><option>店小秘</option></select>
-  <label for="erpConnection">ERP 连接</label><select id="erpConnection" aria-describedby="erpBinding"><option value="">读取配置中…</option></select>
+  <label for="erpConnection" data-required-label="true">ERP 连接</label><select id="erpConnection" aria-required="true" aria-describedby="erpBinding"><option value="">读取配置中…</option></select>
   <button id="checkConnection" type="button" class="full-width">检查 ERP 环境</button><p id="connectionState" role="status" class="hint">选择已保存的 ERP 连接，再检查登录状态。</p><p id="erpBinding" class="hint"></p>
-  <label for="targetStore">目标店铺</label><select id="targetStore"><option value="">请选择店铺</option></select>
+  <label for="targetStore" data-required-label="true">目标店铺</label><select id="targetStore" aria-required="true"><option value="">请选择店铺</option></select>
   <p id="storeSyncStatus" class="hint" role="status" hidden></p>
   <a id="addStoreLink" class="settings-link" href="/settings?newStore=1#storeSettings">＋ 新增店铺</a>
-  <label for="batchMother">本批使用母稿</label><select id="batchMother" aria-describedby="batchMotherHint" disabled><option value="">请先选择店铺</option></select>
+  <label for="batchMother" data-required-label="true">本批使用母稿</label><select id="batchMother" aria-required="true" aria-describedby="batchMotherHint" disabled><option value="">请先选择店铺</option></select>
   <p id="batchMotherHint" class="hint">选择后应用于本批全部商品，也可在商品内单独调整。</p>
   <div id="motherInfo" class="mother-info"><p class="muted">选择店铺后，使用对应的母稿。</p></div>
   <label for="executionMode">执行方式</label><select id="executionMode"><option value="draft">仅保存草稿</option><option value="publish">保存并发布</option></select><p id="modeHint" class="hint">保存到店小秘待发布。</p>
@@ -47,22 +47,22 @@
   <div class="work-heading"><div><h2>店铺上架</h2><p class="muted">选择店铺，导入商品素材，完成裂变与核对后保存到待发布。</p></div><div class="work-heading-actions"><span class="destination-label">保存到待发布</span><button id="newBatch" type="button">新建批次</button></div></div>
   <section id="sourcePanel" class="source-panel" aria-labelledby="sourceHeading"><h2 id="sourceHeading">本批素材</h2>
     <div class="source-tabs" role="group" aria-label="素材来源"><button id="rawTab" type="button" aria-pressed="true">原图裂变并上架</button><button id="folderTab" type="button" aria-pressed="false">成品图片直接上架</button><button id="generatedTab" type="button" aria-pressed="false">工作台已有图片</button></div>
-    <div id="folderSource"><label for="folderPath">素材文件夹路径</label><div class="input-action"><input id="folderPath" placeholder="选择单个产品的图片文件夹，或多个产品的上一级目录"><button id="browseFolder" type="button">浏览</button><button id="importFolder" class="primary" type="button">读取素材</button></div>
+    <div id="folderSource"><label for="folderPath" data-required-label="true">素材文件夹路径</label><div class="input-action"><input id="folderPath" aria-required="true" placeholder="选择单个产品的图片文件夹，或多个产品的上一级目录"><button id="browseFolder" type="button">浏览</button><button id="importFolder" class="primary" type="button">读取素材</button></div>
       <p id="folderHint" class="hint">单个产品可直接选择图片文件夹；多个产品选择上一级目录。每个产品 1—8 张原图，生成结果目录自动跳过。</p>
       <div id="outputOptions"><label for="outputParent">生成结果保存位置</label><div class="input-action"><input id="outputParent" placeholder="默认保存在素材目录的 _工作台生成结果 文件夹"><button id="browseOutput" type="button">浏览</button></div><p class="hint">生成后自动创建本批结果文件夹、商品.xlsx 和各货号图片子文件夹，再供程序读取。</p></div>
       <details id="workbookOptions" hidden><summary>指定 Excel 路径（文件夹中有多份表格时）</summary><input id="workbookPath" aria-label="Excel 完整路径" placeholder="填写该文件夹中的 Excel 完整路径"></details>
     </div>
-    <div id="generatedSource" hidden><label for="generatedChoice">已完成的裂变批次或已保存的图片草稿</label><div class="input-action"><select id="generatedChoice"><option value="">读取中…</option></select><button id="refreshSources" type="button">刷新</button><button id="importGenerated" class="primary" type="button">载入图片</button></div><p class="hint">图片直接进入下方核对区。补全货号、中英文标题后即可创建商品草稿。</p></div>
+    <div id="generatedSource" hidden><label for="generatedChoice" data-required-label="true">已完成的裂变批次或已保存的图片草稿</label><div class="input-action"><select id="generatedChoice" aria-required="true"><option value="">读取中…</option></select><button id="refreshSources" type="button">刷新</button><button id="importGenerated" class="primary" type="button">载入图片</button></div><p class="hint">图片直接进入下方核对区。补全货号、中英文标题后即可创建商品草稿。</p></div>
   </section>
   <section id="pathSummary" class="source-panel" hidden><h2>本批文件位置</h2><p>原始素材：<span id="sourceLocation"></span></p><p>生成结果：<span id="resultLocation"></span></p><p>商品表格：<span id="workbookLocation"></span></p><p class="hint">每行货号对应同名图片子文件夹；程序从结果文件包读取标题与图片。</p>
-    <details id="savedOutputEditor" hidden><summary>修改本批结果保存位置</summary><label for="savedOutputParent">生成结果保存位置</label><div class="input-action"><input id="savedOutputParent" placeholder="选择本机保存结果的文件夹"><button id="browseSavedOutput" type="button">浏览</button><button id="saveOutputParent" type="button">保存位置并同步已有结果</button></div><p class="hint">已生成的图片和 Excel 会复制到所选位置；不会重新生图。原文件和执行记录保留。</p></details>
+    <details id="savedOutputEditor" hidden><summary>修改本批结果保存位置</summary><label for="savedOutputParent" data-required-label="true">生成结果保存位置</label><div class="input-action"><input id="savedOutputParent" aria-required="true" placeholder="选择本机保存结果的文件夹"><button id="browseSavedOutput" type="button">浏览</button><button id="saveOutputParent" type="button">保存位置并同步已有结果</button></div><p class="hint">已生成的图片和 Excel 会复制到所选位置；不会重新生图。原文件和执行记录保留。</p></details>
   </section>
   <div id="listingNotice" class="notice" role="status" aria-live="polite" hidden></div>
 
   <div id="generationWorkspace" class="generation-workspace">
     <section id="intake" class="source-panel generation-intake" aria-labelledby="intakeHeading">
       <h2 id="intakeHeading">商品资料与裂变设置</h2>
-      <div class="fields"><label>批次名称<input id="batchName" value="商品裂变批次" maxlength="150"></label><label>每套主图<select id="imageCount"></select></label><label>图片比例<select id="ratio" disabled><option value="1:1">1:1 · 方图</option></select></label><label>设计方式<select id="mode"><option value="master">大师设计</option><option value="fast">快速设计</option></select></label><label>图片模型<select id="imageModel"><option value="gpt-image-2">GPT Image 2</option><option value="gpt-image-2.5-sunburst">GPT Image 2.5 Sunburst</option></select></label></div>
+      <div class="fields"><label>批次名称<input id="batchName" value="商品裂变批次" maxlength="150"></label><label><span class="required-label-text">每套主图</span><select id="imageCount" aria-required="true"></select></label><label>图片比例<select id="ratio" disabled><option value="1:1">1:1 · 方图</option></select></label><label><span class="required-label-text">设计方式</span><select id="mode" aria-required="true"><option value="master">大师设计</option><option value="fast">快速设计</option></select></label><label>图片模型<select id="imageModel"><option value="gpt-image-2">GPT Image 2</option><option value="gpt-image-2.5-sunburst">GPT Image 2.5 Sunburst</option></select></label></div>
       <p class="hint">每套采用完整单品设计：结合商品用途安排人物情境、细节特写、多场景图文与选购信息；裂变改变视觉风格，首图突出完整商品。</p>
       <div id="productInputs"></div><div class="toolbar"><span id="estimate"></span><button id="createBatch" class="primary" type="button" disabled>保存本批商品</button></div>
     </section>

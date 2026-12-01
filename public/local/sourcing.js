@@ -251,7 +251,12 @@
     }).join('')}</ul></article>`).join('')||'<p class="muted">尚无采集批次。</p>';
   }
   async function refresh({background=false}={}){
-    state=await api('sourcing');$('connectionState').textContent=state.configured?'极鲸云已配置':'待连接极鲸云';$('keyStatus').textContent=state.configured?' · 已保存':' · 未保存';
+    state=await api('sourcing');$('connectionState').textContent=state.configured?'极鲸云已配置':'待连接极鲸云';
+    for(const field of $('credentialForm').querySelectorAll('input[name]')){
+      const configured=settings?.models?.[field.name+'Configured']??state.configured;
+      field.setAttribute('aria-required',String(!configured));
+    }
+    $('keyStatus').textContent=state.configured?' · 已保存':' · 未保存';
     $('searchHistory').innerHTML='<option value="">选择历史记录</option>'+state.searches.map(s=>`<option value="${s.id}">${esc(date(s.createdAt))} · ${esc(s.filters.keywords.join(' / ')||'类目选品')} · ${s.count}件</option>`).join('');
     try{
       const uncertain=pendingSubmission?.status==='uncertain'?pendingSubmission:null,found=uncertain&&state[uncertain.kind]?.find(record=>record.id===uncertain.id);
