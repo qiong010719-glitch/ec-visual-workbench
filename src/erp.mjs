@@ -10,7 +10,7 @@ import {erpProviderFor,requireListingProvider} from './erp-providers.mjs';
 import {marketLanguage,validateMarketTitle} from './market-language.mjs';
 import {prepareTemuUploadImage} from './temu.mjs';
 import {isDeepStrictEqual} from 'node:util';
-export const ERP_AUTOMATION_REVISION='temu-generated-set-code-20261204';
+export const ERP_AUTOMATION_REVISION='temu-batch-title-fingerprint-20261204';
 
 const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const fail=(message,status=409)=>Object.assign(new Error(message),{status});
@@ -21,13 +21,27 @@ const load=file=>JSON.parse(fs.readFileSync(file,'utf8'));
 const imageExt=/\.(png|jpe?g|webp|avif)$/i;
 const publicationDone=['submitted','listed','online','reviewing','pending-launch'];
 const done=(b,r)=>b.executionMode==='publish'?publicationDone.includes(r.status):r.status==='verified';
+const hasExecutionRecord=row=>!!row.draftId||['verified','saving','needs-review','running','publishing','publication-unknown',...publicationDone].includes(row.status);
+
+function batchFingerprint({store,browserConfig,browserKey,executionMode='draft',rows}){
+  // 只用清单保存时的绑定和实际行内容。缺少绑定快照的历史清单不能自动复用。
+  if(!store?.erpConnection||!browserConfig)return null;
+  return hash(JSON.stringify({
+    executionMode,storeKey:store.key,site:store.expectedSite,storeName:store.expectedStore,
+    erpConnection:store.erpConnection,browserConfig,browserKey,
+    rows:rows.map(row=>[row.productCode,row.title,row.englishTitle,(row.mother||store).draftId,row.images.map(image=>image.sha256)])
+  }));
+}
 
 export function createErpService({directory,mediaDirectory,store,multisets,adapter,configuration={},preferences}) {
   preferences??=createSettings({directory:path.join(directory,'preferences'),configuration,legacyDirectory:path.join(project,'config')});
   const stateFile=path.join(directory,'state.json');
   fs.mkdirSync(directory,{recursive:true});
   const state=fs.existsSync(stateFile)?load(stateFile):{previews:{},batches:{}};
-  for(const batch of Object.values(state.batches))batch.cleaningUp=false;
+  for(const batch of Object.values(state.batches)){
+    batch.cleaningUp=false;
+    batch.fingerprint=batchFingerprint(batch);
+  }
   const save=()=>{fs.writeFileSync(stateFile+'.tmp',JSON.stringify(state,null,2));fs.renameSync(stateFile+'.tmp',stateFile);};
   // Never replay a potentially submitted save after an application restart.
   for(const batch of Object.values(state.batches))if(batch.status==='running'){
@@ -188,7 +202,7 @@ export function createErpService({directory,mediaDirectory,store,multisets,adapt
       if(batch.id===ownBatchId||batch.store.key!==storeKey)continue;
       const previous=state.previews[batch.previewId];
       for(const row of batch.rows){
-        if(!row.draftId&&!['verified','saving','needs-review','running','publishing','publication-unknown',...publicationDone].includes(row.status))continue;
+        if(!hasExecutionRecord(row))continue;
         if(codes.has(row.productCode))throw fail(`货号 ${row.productCode} 已有执行记录，请从历史批次查看结果`);
         // 新旧预览对同一套图可能给出不同默认货号，仍应沿用同店的首次执行记录。
         if(defaultSets.has(row.rowId)&&previous?.source?.groupId===groupId&&usesDefault(previous,row)){
@@ -218,11 +232,15 @@ export function createErpService({directory,mediaDirectory,store,multisets,adapt
       if(target.templates&&!template)throw fail('商品母稿不存在，请重新选择');
       return {rowId:r.rowId,productCode:r.productCode,title:r.title.trim(),englishTitle:r.englishTitle.trim(),sku:r.productCode+'-SKU1',folder:folder.name,images,templateKey:template?.key,mother:template?{...target,...template,key:target.key}:target,status:'pending'};
     });
-    const fingerprint=hash(JSON.stringify({executionMode,storeKey:target.key,site:target.expectedSite,storeName:target.expectedStore,erpConnection:target.erpConnection,browserConfig:binding.browserConfig,browserKey,rows:rows.map(r=>[r.productCode,r.title,r.englishTitle,r.mother.draftId,r.images.map(i=>i.sha256)])}));
-    const existing=Object.values(state.batches).find(b=>b.fingerprint===fingerprint);if(existing)return publicBatch(existing);
+    const snapshot={executionMode,store:target,browserConfig:binding.browserConfig,browserKey,rows};
+    const fingerprint=batchFingerprint(snapshot);
+    const matches=Object.values(state.batches).filter(b=>b.fingerprint===fingerprint);
+    // 如果旧版本已留下重复清单，优先返回有执行记录的编号，保留历史回执。
+    const existing=matches.find(b=>b.rows.some(hasExecutionRecord))||matches[0];
+    if(existing)return publicBatch(existing);
     checkExecutionHistory(target.key,preview,rows);
-    const batch={id:crypto.randomUUID(),fingerprint,previewId:preview.id,label:preview.label,store:target,browserKey,
-      browserConfig:binding.browserConfig,createdAt:new Date().toISOString(),status:'ready',executionMode,destination:executionMode==='publish'?'submit-publication':'pending-draft',published:false,rows,events:[]};
+    const batch={...snapshot,id:crypto.randomUUID(),fingerprint,previewId:preview.id,label:preview.label,
+      createdAt:new Date().toISOString(),status:'ready',destination:executionMode==='publish'?'submit-publication':'pending-draft',published:false,events:[]};
     state.batches[batch.id]=batch;save();return publicBatch(batch);
   }
   const publicBatch=b=>{const titles=chineseTitles(state.previews[b.previewId]);return {...b,rows:b.rows.map(r=>({...r,...(titles.has(r.productCode)?{chineseTitle:titles.get(r.productCode)}:{}),images:r.images.map(({file,...i})=>({...i,url:`/api/temu/erp/images/${b.previewId}/${i.id}`}))}))};};
@@ -264,11 +282,15 @@ export function createErpService({directory,mediaDirectory,store,multisets,adapt
   function updatePendingTitles(previewId,updates){
     const affected=Object.values(state.batches).filter(b=>b.previewId===previewId);
     if(affected.some(b=>b.status==='running'))throw fail('上架清单正在执行，不能更新标题');
-    for(const b of affected)for(const row of b.rows){
-      const update=updates.find(u=>u.productCode===row.productCode);
-      if(!update||row.draftId||!['pending','failed'].includes(row.status)||row.reviewTargetId)continue;
-      row.title=update.title;row.englishTitle=update.englishTitle;
-      b.events.push({at:new Date().toISOString(),productCode:row.productCode,phase:'titles-updated'});
+    for(const batch of affected){
+      for(const row of batch.rows){
+        const update=updates.find(u=>u.productCode===row.productCode);
+        if(!update||row.draftId||!['pending','failed'].includes(row.status)||row.reviewTargetId)continue;
+        if(update.title===row.title&&update.englishTitle===row.englishTitle)continue;
+        row.title=update.title;row.englishTitle=update.englishTitle;
+        batch.events.push({at:new Date().toISOString(),productCode:row.productCode,phase:'titles-updated'});
+      }
+      batch.fingerprint=batchFingerprint(batch);
     }
     save();
   }

@@ -111,6 +111,40 @@ test('both model transports receive the actual original images instead of design
   assert.equal(requests.length,2,'missing images must not silently submit only vague product notes');
 });
 
+test('M08：按新标题重新准备复用原清单，按旧标题重新准备返回旧内容',async t=>{
+  let title='Canvas Wall Art';
+  const f=await merchantFixture({titlePlanner:async group=>group.sets.map((set,i)=>({
+    setId:set.id,title:title+' '+(i+1),englishTitle:title+' Print '+(i+1)
+  }))});
+  t.after(f.close);
+  const imported=await f.api('/api/products/import-folder',{folder:f.input});
+  const batch=await f.api('/api/products',{requestId:'title-reuse-001',storeKey:'merchant-ca',
+    sourceFolder:f.input,products:[imported.products[0]],imageCount:1,ratio:'1:1',mode:'fast'});
+  const productRoute='/api/products/'+batch.id;
+  await f.api(productRoute+'/plan',{});await f.wait(productRoute,b=>b.phase==='ready');
+  await f.api(productRoute+'/generate',{});await f.wait(productRoute,b=>b.phase==='completed');
+  const {previewId}=await f.api(productRoute+'/prepare',{});
+  const original=f.app.erp.previews().find(p=>p.id===previewId).rows;
+  const prepare=rows=>f.api('/api/temu/erp/prepare',{previewId,storeKey:'merchant-ca',browserKey:'merchant-browser',rows});
+  const job=await prepare(original);
+  title='Snowy Street Canvas';
+  await f.api(productRoute+'/regenerate-titles',{});
+  const updated=original.map((row,i)=>({...row,title:title+' '+(i+1),englishTitle:title+' Print '+(i+1)}));
+  const titles=rows=>rows.map(row=>[row.title,row.englishTitle]);
+  const repeat=await prepare(updated);
+  assert.equal(repeat.id,job.id);
+  assert.equal(repeat.status,'ready');
+  assert.deepEqual(titles(repeat.rows),titles(updated));
+  assert.equal(f.app.erp.list().length,1);
+  const previous=await prepare(original);
+  assert.notEqual(previous.id,job.id);
+  assert.deepEqual(titles(previous.rows),titles(original));
+  assert.equal((await prepare(original)).id,previous.id);
+  assert.equal((await prepare(updated)).id,job.id);
+  assert.equal(f.app.erp.list().length,2);
+  assert.deepEqual(f.writes,[]);
+});
+
 test('title-only rewriting preserves images and receipts, exports local-language titles and updates only pending rows',async t=>{
   let revision=0,calls=0,f,job;const writes=[];
   f=await merchantFixture({titlePlanner:async g=>{calls++;return g.sets.map((s,i)=>({setId:s.id,title:(revision?'Snowy Street Canvas Wall Art ':'Canvas Wall Art ')+(i+1),englishTitle:(revision?'Snowy Street Canvas Wall Art ':'Canvas Wall Art ')+(i+1)}));},erpAdapter:{runDraft:async({row})=>{writes.push(row.productCode);f.app.erp.stop(job.id);return {draftId:'SAVED-001',verifiedAt:new Date().toISOString()};}}});t.after(f.close);
@@ -130,6 +164,8 @@ test('title-only rewriting preserves images and receipts, exports local-language
   const book=readWorkbook(b.resultPackage.workbook);assert.ok(book.rows.every(r=>r.title.startsWith('Snowy Street')));
   assert.equal(writes.length,writeCount);job=await f.api('/api/temu/erp/batches/'+job.id);
   for(const row of job.rows){const old=before.rows.find(r=>r.rowId===row.rowId);if(old.draftId)assert.deepEqual(row,old);else assert.match(row.title,/Snowy Street/);}
+  const reused=await f.api('/api/temu/erp/prepare',{previewId:prep.previewId,storeKey:'merchant-ca',browserKey:'merchant-browser',rows:job.rows});
+  assert.equal(reused.id,job.id);assert.deepEqual(reused.rows,job.rows);assert.equal(writes.length,writeCount);
   await assert.rejects(f.api(route+'/prepare',{}),/已有|回执/);
 });
 

@@ -147,6 +147,40 @@ test('ERP refuses unknown stores, missing English titles, folder mismatches and 
   p.rows[0].englishTitle='Art';p.rows[0].folder='wrong';assert.throws(()=>f.service.prepare(p),/文件夹/);
   p.rows[0].folder=f.payload.rows[0].folder;p.rows[0].imageIds=['other'];assert.throws(()=>f.service.prepare(p),/不属于/);
 });
+test('M08：重启后按实际标题识别旧清单，保留同内容清单的执行回执',async t=>{
+  const writes=[];
+  const f=await fixture(t,{runDraft:async({row})=>{writes.push(row.productCode);return {draftId:'987654321'};}});
+  const original=f.payload,updated=structuredClone(original);
+  updated.rows[0].englishTitle='Revised canvas art';
+  const old=f.service.prepare(original);
+  const file=path.join(f.options.directory,'state.json');
+  const saved=JSON.parse(fs.readFileSync(file,'utf8'));
+  // 模拟旧版落盘：行标题已改，摘要仍来自原英文标题。
+  saved.batches[old.id].rows[0].englishTitle=updated.rows[0].englishTitle;
+  fs.writeFileSync(file,JSON.stringify(saved));
+  const restored=createErpService(f.options);
+  assert.equal(restored.prepare(updated).id,old.id);
+  assert.equal(restored.list().length,1);
+  const first=restored.prepare(original);
+  assert.notEqual(first.id,old.id);
+  assert.equal(first.rows[0].englishTitle,original.rows[0].englishTitle);
+
+  // 旧版曾创建相同内容的第二份清单，并留下了店铺回执。
+  const duplicated=JSON.parse(fs.readFileSync(file,'utf8'));
+  const recorded=duplicated.batches[first.id];
+  recorded.rows[0].englishTitle=updated.rows[0].englishTitle;
+  Object.assign(recorded.rows[0],{draftId:'987654321',status:'verified'});
+  recorded.status='completed';
+  fs.writeFileSync(file,JSON.stringify(duplicated));
+  const restarted=createErpService(f.options);
+  const matched=restarted.prepare(updated);
+  assert.equal(matched.id,first.id);
+  assert.equal(matched.rows[0].draftId,'987654321');
+  restarted.start(matched.id);
+  assert.deepEqual(writes,[]);
+  assert.throws(()=>restarted.prepare(original),/已有执行记录/);
+});
+
 test('identical prepare/start and restart do not duplicate an already verified draft',async t=>{
   let calls=0;const f=await fixture(t,{runDraft:async()=>{calls++;await new Promise(r=>setTimeout(r,25));return {draftId:'123',url:'https://www.dianxiaomi.com/web/popTemu/edit?id=123'};}});
   const b=f.service.prepare(f.payload);assert.equal(f.service.prepare(f.payload).id,b.id);
