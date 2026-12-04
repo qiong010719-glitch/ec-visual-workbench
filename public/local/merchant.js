@@ -340,7 +340,7 @@
   }
   function templateState(t){
     const result=templateChecks.get(checkKey(t)),saved=savedTemplate(t),proof=result?.valid?result:saved;
-    if(result&&!result.valid)return {label:'需要处理',tone:'error',detail:result.issues.join('；')};
+    if(result&&!result.valid)return {label:'需要处理',tone:'error',detail:result.issues.join('\n')};
     if(proof){
       const specs=proof.skuCount?` · ${proof.variantKinds?.length?proof.variantKinds.join('、')+' · ':''}${proof.skuCount} 行 SKU`:'';
       return {label:saved?'已校验':'已校验 · 待保存',tone:'success',detail:`${proof.actualStore||storeContext().expectedStore} · ${proof.actualSite||storeContext().expectedSite} · ${proof.category||'类目已核对'}${specs} · 运费：${proof.shippingTemplate||'已填写'}${proof.sourceTitle?' · 商品：'+proof.sourceTitle:''}${saved?'':'。点击“保存店铺”后生效。'}`};
@@ -390,7 +390,7 @@
       if(!current||checkKey(current)!==requestKey){paintTemplateStatus();notice('母稿或店铺输入已变化，请重新读取当前链接。');return;}
       templateChecks.set(requestKey,result);
       if(result.valid){if(!current.name.trim())current.name=result.sourceTitle||'母稿 '+result.draftId;templateSteps.set(current.key,'closed');}
-      paintTemplates();notice(result.valid?'已按链接校验这份母稿。点击“保存店铺”后生效。':result.issues.join('；'),!result.valid);
+      paintTemplates();notice(result.valid?'已按链接校验这份母稿。点击“保存店铺”后生效。':result.issues.join('\n'),!result.valid);
     });
   };
   function clearCatalog(){templateChecks.clear();}

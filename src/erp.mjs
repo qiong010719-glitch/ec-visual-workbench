@@ -10,7 +10,7 @@ import {erpProviderFor,requireListingProvider} from './erp-providers.mjs';
 import {marketLanguage,validateMarketTitle} from './market-language.mjs';
 import {prepareTemuUploadImage} from './temu.mjs';
 import {isDeepStrictEqual} from 'node:util';
-export const ERP_AUTOMATION_REVISION='temu-rejected-draft-check-20261204';
+export const ERP_AUTOMATION_REVISION='temu-mother-sku-diagnostics-20261204';
 
 const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const fail=(message,status=409)=>Object.assign(new Error(message),{status});
@@ -107,7 +107,12 @@ export function createErpService({directory,mediaDirectory,store,multisets,adapt
         else templateChecks.clear();
       }
       return result;
-    }catch(error){if(kind==='validate'){templateChecks.clear();return {valid:false,issues:[error.message],checkedAt:new Date().toISOString()};}throw error;}
+    }catch(error){
+      if(kind!=='validate')throw error;
+      templateChecks.clear();
+      const issues=Array.isArray(error.issues)&&error.issues.length?error.issues:[error.message];
+      return {valid:false,issues,checkedAt:new Date().toISOString()};
+    }
     finally{active=null;}
   }
   async function verifyStoreTemplates(target,{templateKeys,connectionSettings,cached=true}={}){
@@ -115,7 +120,7 @@ export function createErpService({directory,mediaDirectory,store,multisets,adapt
     const checks=[],issues=[];
     for(const template of target.templates.filter(t=>!templateKeys||templateKeys.includes(t.key))){
       const result=await templateOperation('validate',{...target,...template},{cached,connectionSettings});
-      if(!result.valid)issues.push(`${template.name||template.templateName}：${(result.issues||['校验失败']).join('；')}`);
+      if(!result.valid)issues.push(`${template.name||template.templateName}：${(result.issues||['校验失败']).join('\n')}`);
       else checks.push({key:template.key,...result});
     }
     if(issues.length)throw fail('母稿校验未通过，请在连接设置处理后继续：\n'+issues.join('\n'));

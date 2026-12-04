@@ -137,12 +137,16 @@ export function readPage(expected) {
       || /is--virtual|virtual--|virtual-scroll/.test(wrapper.className);
     const inputs = skuInputs.filter(input=>input.closest('table')===table);
     const declared = table.closest('[aria-rowcount]')?.getAttribute('aria-rowcount');
-    const count = inputs.length + (table.tHead?.rows.length||0);
+    const headerCount = table.tHead?.rows.length || 0;
+    const declaredCount = Number(declared) - headerCount;
     const hidden = [...table.querySelectorAll('[name="variationSku"]')].some(el=>!visible(el));
-    if (subset || hidden || (declared!=null && Number(declared)!==count)) {
-      skuCoverageIssue = 'SKU 表未完整显示，检测到分页、虚拟滚动、隐藏行或行数不符，请展开全部 SKU 后重读';
-      break;
-    }
+    if (declared != null && declaredCount !== inputs.length) {
+      skuCoverageIssue = declared.trim() && Number.isSafeInteger(declaredCount) && declaredCount >= 0
+        ? `SKU 表未完整显示：SKU 行数不符，页面标明 ${declaredCount} 行，实际读取到 ${inputs.length} 行，请展开全部 SKU 后重读`
+        : 'SKU 表未完整显示：无法核对页面标明的 SKU 行数，请展开全部 SKU 后重读';
+    } else if (hidden) skuCoverageIssue = 'SKU 表未完整显示：部分 SKU 行已隐藏，请展开全部 SKU 后重读';
+    else if (subset) skuCoverageIssue = 'SKU 表未完整显示：检测到分页或虚拟滚动，请展开全部 SKU 后重读';
+    if (skuCoverageIssue) break;
   }
   // 展开真实表格的合并单元格，使同一颜色或预览图跨多行时仍归属于正确的 SKU。
   function tableGrid(table) {

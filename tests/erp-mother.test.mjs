@@ -277,6 +277,79 @@ test('动态母稿只读取表格中实际出现的 SKU 组合，副本按组合
   assert.deepEqual(unvaried.mother.skuRows[0].specs,[]);
 });
 
+test('L01：母稿分别指出空货号、SKU 行数不符和未识别的预览图', async t=>{
+  const context=await isolatedMotherContext(t,'erp-mother-l01-');
+  const source=await cdp(await context.newPage());
+  const editUrl='https://www.dianxiaomi.com/web/popTemu/edit?id='+store.draftId;
+  const image='https://'+imageHost+'/mother.jpg';
+  const alternateImage='https://img.cdnfe.com/preview.jpg';
+  const unknownImage='https://img.cdnfe.com.example.org/preview.jpg';
+  const jpeg=await sharp({create:{width:800,height:800,channels:3,background:'#eee'}}).jpeg().toBuffer();
+  const singleVariant=[{kind:'风格',values:['日系']}];
+  const multipleVariants=[{kind:'风格',values:['日系','简约']},{kind:'颜色',values:['蓝','红']}];
+  const fields={variationSku:'SKU-A',price:'10',skuLength:'10',skuWidth:'10',skuHeight:'10',weight:'10',stock:'10'};
+  const first={specs:['日系'],fields,preview:image};
+  const sparseRows=[
+    {...first,specs:['日系','蓝']},
+    {specs:['简约','红'],fields:{...fields,variationSku:'SKU-B'},preview:alternateImage}
+  ];
+  let html;
+  await context.route('**/*',route=>{
+    const request=route.request();
+    assert.equal(request.method(),'GET');
+    if(request.url()===editUrl)return route.fulfill({contentType:'text/html; charset=utf-8',body:html});
+    if([image,alternateImage,unknownImage].includes(request.url())){
+      return route.fulfill({contentType:'image/jpeg',headers:{'access-control-allow-origin':'*'},body:jpeg});
+    }
+    return route.abort();
+  });
+  function read(rows,variants=singleVariant,declaredRows){
+    const table=variantTable(variants,rows);
+    html=motherForm({variants,mainImage:image,detailImage:image,
+      table:declaredRows===undefined?table:`<div role="grid" aria-rowcount="${declaredRows}">${table}</div>`});
+    return readMother(source,store);
+  }
+  const emptySku={...first,fields:{...first.fields,variationSku:'  '}};
+  const emptyCodeIssue=/第\s*1\s*行[^；]*SKU[^；]*货号[^；]*为空/;
+  const unrecognizedPreviewIssue=/SKU[^；]*预览图[^；]*(?:识别|读取)到\s*0\s*张/;
+  const rowCountIssue=/SKU[^；]*行数[^；]*3[^；]*2/;
+  assert.deepEqual((await read([first])).mother.variantFields.variationSku,['SKU-A']);
+  const sparse=await read(sparseRows,multipleVariants,3);
+  assert.deepEqual(sparse.mother.skuRows.map(row=>row.specs.map(spec=>spec.value)),[['日系','蓝'],['简约','红']]);
+
+  await t.test('只提示第 1 行 SKU 货号为空',async()=>{
+    await assert.rejects(read([emptySku]),error=>{
+      assert.equal(error.issues.length,1);
+      assert.match(error.issues[0],emptyCodeIssue);
+      return true;
+    });
+  });
+  await t.test('表格声明有 3 行但只读到 2 行',async()=>{
+    await assert.rejects(read(sparseRows,multipleVariants,4),error=>{
+      assert.equal(error.issues.length,1);
+      assert.match(error.issues[0],rowCountIssue);
+      return true;
+    });
+  });
+  await t.test('图片存在但域名未识别时明确提示读到 0 张',async()=>{
+    await assert.rejects(read([{...first,preview:unknownImage}]),error=>{
+      assert.equal(error.issues.length,1);
+      assert.match(error.issues[0],unrecognizedPreviewIssue);
+      return true;
+    });
+  });
+  await t.test('同时空货号和读到 0 张时返回两条明细',async()=>{
+    await assert.rejects(read([{...emptySku,preview:unknownImage}]),error=>{
+      const {issues}=error;
+      assert.equal(issues.length,2);
+      assert.ok(issues.some(issue=>emptyCodeIssue.test(issue)),error.message);
+      assert.ok(issues.some(issue=>unrecognizedPreviewIssue.test(issue)),error.message);
+      assert.equal(error.message,issues.join('；'));
+      return true;
+    });
+  });
+});
+
 test('产品轮播图按原稿勾选的图片和顺序核对引用副本', async t => {
   const context = await isolatedMotherContext(t,'erp-mother-carousel-');
   const sourcePage = await context.newPage();

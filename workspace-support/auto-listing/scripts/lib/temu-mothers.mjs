@@ -8,6 +8,7 @@ const field=(s,label)=>s.items.find(i=>i.label===label);
 const values=i=>i&&({selections:i.selections,checked:i.checked,controls:i.controls});
 const numericFields={price:'价格',skuLength:'包裹长度',skuWidth:'包裹宽度',skuHeight:'包裹高度',weight:'重量',stock:'库存'};
 const fieldLabels={...numericFields,variationSku:'SKU 货号',identifierCode:'识别码'};
+const validationError=issues=>Object.assign(new Error(issues.join('；')),{issues});
 export const skuSpecKey=specs=>JSON.stringify(specs.map(({kind,value})=>[kind,value]).sort(([a],[b])=>a<b?-1:a>b?1:0));
 export const readMotherExtras=readPage;
 export function checkMother(mother,extra){
@@ -25,8 +26,13 @@ export function checkMother(mother,extra){
   if(!variants.length&&!mother.explicitlyUnvaried)issues.push('未读取到销售规格控件，也未找到无规格选项，请核对母稿规格区');
   if(variants.some(v=>!v.kind||v.values.some(value=>!value)||new Set(v.values).size!==v.values.length)
     ||new Set(variants.map(v=>v.kind)).size!==variants.length)issues.push('母稿有空白或重复的销售规格名称或规格值，请核对规格区');
-  if(fields.variationSku.some(sku=>!sku.trim()))issues.push('母稿存在货号为空的 SKU 行');
-  if(new Set(fields.variationSku.map(sku=>sku.trim())).size!==skuCount)issues.push('母稿存在重复的 SKU 货号');
+  const filledSkus=[];
+  for(const [index,input] of fields.variationSku.entries()){
+    const sku=input.trim();
+    if(sku)filledSkus.push(sku);
+    else issues.push(`第 ${index+1} 行 SKU 货号为空`);
+  }
+  if(new Set(filledSkus).size!==filledSkus.length)issues.push('母稿存在重复的 SKU 货号');
   const active=variants.filter(v=>v.values.length);
   if(mother.skuRows){
     const keys=new Set();
@@ -38,7 +44,7 @@ export function checkMother(mother,extra){
       else if(keys.has(skuSpecKey(row.specs)))issues.push(label+' 的规格组合重复，请核对 SKU 表');
       keys.add(skuSpecKey(row.specs));
       if(row.fields.variationSku!==fields.variationSku[index])issues.push(label+' 的货号控件无法定位');
-      if(row.previewImages.length!==1)issues.push(label+' 需要一张 SKU 预览图');
+      if(row.previewImages.length!==1)issues.push(`${label} 需要一张 SKU 预览图，实际读取到 ${row.previewImages.length} 张`);
       if(skuCount>1){
         for(const [name,entries] of Object.entries(fields))if(entries.length&&!Object.hasOwn(row.fields,name))
           issues.push(label+' 无法对应'+(fieldLabels[name]||name));
@@ -46,8 +52,10 @@ export function checkMother(mother,extra){
     }
     const assigned=new Set(mother.skuRows.flatMap(row=>row.previewImages));
     if(mother.media.skuPreviewImages.some(url=>!assigned.has(url)))issues.push('存在未能对应 SKU 行的预览图，请核对 SKU 表');
-  }else if(skuCount!==1||active.some(v=>v.values.length!==1))issues.push('旧快照仅能确认单 SKU 的规格，请重新读取母稿');
-  else if(mother.media.skuPreviewImages.length!==1)issues.push('母稿需要一张 SKU 预览图');
+  }else{
+    if(skuCount!==1||active.some(v=>v.values.length!==1))issues.push('旧快照仅能确认单 SKU 的规格，请重新读取母稿');
+    if(mother.media.skuPreviewImages.length!==1)issues.push(`母稿需要一张 SKU 预览图，实际读取到 ${mother.media.skuPreviewImages.length} 张`);
+  }
   for(const [name,label] of Object.entries(numericFields)){
     const numbers=Array.isArray(fields[name])?fields[name].map(Number):[];
     if(numbers.length!==skuCount)issues.push(`母稿${label}读取到 ${numbers.length} 个值，与 ${skuCount} 行 SKU 不一致`);
@@ -135,7 +143,7 @@ export async function readMother(page,store){
   if(!extra.account)throw new Error('请先登录关联的店小秘账号');
   if(store.erpConnection?.expectedAccount&&store.erpConnection.expectedAccount!==extra.account)throw new Error('母稿所在店小秘登录账号与绑定账号不一致');
   const mother=await page.evaluate(readPage,store),issues=checkMother(mother,extra);
-  if(issues.length)throw new Error(issues.join('；'));
+  if(issues.length)throw validationError(issues);
   const policy=motherSkuPreviewPolicy(mother);
   if(policy){
     const checked=new Map();
@@ -201,7 +209,7 @@ export async function copyMother(page,store,mother,extra){
     throw error;
   }
   const copy=await page.evaluate(readPage,expected),issues=checkMotherCopy(mother,copy,extra,await page.evaluate(readMotherExtras));
-  if(issues.length)throw new Error(issues.join('；'));
+  if(issues.length)throw validationError(issues);
   return copy;
 }
 export async function validateMother({store,browserConfig}){

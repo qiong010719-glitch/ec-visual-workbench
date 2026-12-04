@@ -110,6 +110,7 @@
 .settings-view .store-list-heading{margin:16px 0 10px}
 .settings-view .store-list-heading h3{font-size:14px;color:var(--ui-text);font-weight:600}
 .settings-view #storeForm{border-top:1px solid var(--ui-border);margin-top:18px;padding-top:18px}
+.settings-view #storeSaveStatus{white-space:pre-wrap;overflow-wrap:anywhere}
 .settings-view .store-editor-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:20px}
 .settings-view .store-editor-heading>div{min-width:0}
 .settings-view .store-editor-heading h3{font-size:17px;overflow-wrap:anywhere}
