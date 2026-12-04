@@ -489,10 +489,7 @@ export function createWorkbench({dataDirectory = path.join(root, 'data'), config
           if(id==='import-folder')return json(response,200,await products.importFolder(payload));
           if(!id)return json(response,200,products.create(payload));
           const fn={plan:'plan',generate:'generate',stop:'stop',titles:'editTitles','chinese-titles':'addChineseTitles',mothers:'setMothers','regenerate-titles':'regenerateTitles',prepare:'prepare',export:'exportFolder',materialize:'materialize',output:'setOutput'}[action];
-          if(fn){
-            if(['plan','generate'].includes(action))await erp.verifyProductTemplates(products.get(id));
-            return json(response,200,await products[fn](id,payload));
-          }
+          if(fn)return json(response,200,await products[fn](id,payload));
         }
         throw fail(404,'商品批次接口不存在');
       }

@@ -159,6 +159,86 @@ test('M07：两个商品的首套成品可用默认货号分别存入同店，�
   assert.equal(f.writes.length,2);
 });
 
+test('M09：同批货号只差大小写时拒绝建批，改成不同货号后可生图并完整导出',async t=>{
+  const calls={titles:0,images:0};
+  const f=await merchantFixture({
+    titlePlanner:async group=>{
+      calls.titles++;
+      return group.sets.map(set=>({setId:set.id,title:group.source.product_name+' Canvas Wall Art',
+        englishTitle:group.source.product_name+' Canvas Wall Art'}));
+    },
+    provider:async()=>{
+      calls.images++;
+      return fs.readFileSync(path.join(f.input,'CANVAS-A','01.png'));
+    }
+  });
+  t.after(async()=>{await f.close();assert.equal(fs.existsSync(f.dir),false);});
+  const imported=await f.api('/api/products/import-folder',{folder:f.input});
+  const exportParent=path.join(f.dir,'验收导出');
+  fs.mkdirSync(exportParent);
+  const payload={requestId:'merchant-m09',platform:'temu',storeKey:'merchant-ca',
+    sourceFolder:imported.sourceFolder,outputParent:imported.outputParent,imageCount:1,ratio:'1:1',mode:'fast',
+    products:imported.products.map((product,index)=>({...product,productCode:index?'sku-a':'SKU-A',count:1}))};
+  await assert.rejects(f.api('/api/products',payload),error=>{
+    assert.match(error.message,/大小写/);
+    assert.ok(error.message.includes('SKU-A')&&error.message.includes('sku-a'));
+    return true;
+  });
+  assert.deepEqual(await f.api('/api/products'),[]);
+  assert.deepEqual(calls,{titles:0,images:0});
+  assert.deepEqual(f.templateReads,[]);
+  assert.equal(fs.existsSync(imported.outputParent),false);
+  assert.deepEqual(fs.readdirSync(exportParent),[]);
+
+  payload.products[1].productCode='SKU-B';
+  const batch=await f.api('/api/products',payload),route='/api/products/'+batch.id;
+  await f.api(route+'/plan',{});
+  assert.equal((await f.wait(route,b=>b.phase!=='planning')).phase,'ready');
+  await f.api(route+'/generate',{});
+  const generated=await f.wait(route,b=>b.phase!=='generating');
+  assert.equal(generated.phase,'completed',generated.error);
+  assert.deepEqual(calls,{titles:2,images:2});
+  const exported=await f.api(route+'/export',{folder:exportParent});
+  const rows=readWorkbook(path.join(exported.folder,'商品.xlsx')).rows;
+  assert.equal(rows.length,2);
+  assert.match(rows[0].productCode,/^SKU-A-/);
+  assert.match(rows[1].productCode,/^SKU-B-/);
+  for(const row of rows){
+    const imageFolder=path.join(exported.folder,row.productCode);
+    assert.deepEqual(fs.readdirSync(imageFolder),['01.png']);
+    assert.ok(fs.statSync(path.join(imageFolder,'01.png')).size>0);
+  }
+  assert.equal(f.writes.length,0);
+});
+
+test('M09：历史批次的货号大小写冲突在构思、生图和导出前拦截',async t=>{
+  const calls={titles:0,images:0};
+  const f=await merchantFixture({
+    titlePlanner:async()=>{calls.titles++;throw new Error('不应调用标题模型');},
+    provider:async()=>{calls.images++;throw new Error('不应调用图片模型');}
+  });
+  t.after(async()=>{await f.close();assert.equal(fs.existsSync(f.dir),false);});
+  const imported=await f.api('/api/products/import-folder',{folder:f.input});
+  const batch=await f.api('/api/products',{requestId:'merchant-m09-legacy',platform:'temu',storeKey:'merchant-ca',
+    sourceFolder:imported.sourceFolder,outputParent:imported.outputParent,imageCount:1,ratio:'1:1',mode:'fast',
+    products:imported.products.map((product,index)=>({...product,productCode:index?'SKU-B':'SKU-A',count:1}))});
+  const route='/api/products/'+batch.id,exportParent=path.join(f.dir,'历史批次导出');
+  fs.mkdirSync(exportParent);
+  // 模拟旧版已建批的数据，其中两个货号仅大小写不同。
+  f.app.store.state.productBatches[batch.id].products[1].productCode='sku-a';
+  f.app.store.save();
+  const original=await f.api(route);
+  for(const [action,options] of [['plan',{}],['generate',{}],['export',{folder:exportParent}]]){
+    await assert.rejects(f.api(route+'/'+action,options),/大小写/);
+  }
+  assert.deepEqual(await f.api(route),original);
+  assert.deepEqual(calls,{titles:0,images:0});
+  assert.deepEqual(f.templateReads,[]);
+  assert.deepEqual(fs.readdirSync(exportParent),[]);
+  assert.equal(fs.existsSync(imported.outputParent),false);
+  assert.deepEqual(f.writes,[]);
+});
+
 test('Responses transport reaches image planning, creative directions and separate listing titles',async t=>{
   const payload={platform:'temu',design_scope:'temu_main',image_count:2,image_ratio:'1:1',generation_mode:'fast',product_name:'Canvas',product_desc:'无框帆布画 50×100cm',target_market:'加拿大站',visual_style:'scene_advertising'};
   const group={source:payload,count:2,variation:'both',sets:[{id:'a',direction:{name:'A'}},{id:'b',direction:{name:'B'}}]},paths=[];

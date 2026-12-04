@@ -16,6 +16,19 @@ const code=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,35}$/.test(v);
 const imageExt=/\.(png|jpe?g|webp|avif)$/i;
 const busy=g=>['recommending','planning','generating'].includes(g.phase);
 const inside=(root,file)=>{const r=path.relative(root,file);return r&&!r.startsWith('..'+path.sep)&&r!=='..'&&!path.isAbsolute(r);};
+
+function validateProductCodes(products){
+  const seen=new Map();
+  for(const product of products){
+    const productCode=product?.productCode;
+    if(!code(productCode))throw fail('产品货号须使用不超过 36 位字母、数字、横线或下划线，并以字母或数字开头');
+    // 导出以货号命名目录，Windows 文件系统通常不区分大小写。
+    const key=productCode.toLowerCase();
+    if(seen.has(key))throw fail(`产品货号「${seen.get(key)}」与「${productCode}」重复（不区分大小写），请修改后重新创建批次`);
+    seen.set(key,productCode);
+  }
+}
+
 export function createProductBatches({store,mediaDirectory,saveImage,downloadImage,getWorkspaceProduct,multisets,erp,preferences,configuration,titlePlanner=generateListingTitles,chineseTranslator=translateChineseTitles,productRecognizer=recognizeProduct,imageAvailable=()=>!!configuration.SUANZHOU_IMAGE_API_KEY}){
   store.state.productBatches??={};store.state.listingTitles??={};
   const batches=store.state.productBatches;
@@ -188,9 +201,8 @@ export function createProductBatches({store,mediaDirectory,saveImage,downloadIma
     if(!Array.isArray(payload.products)||!payload.products.length||payload.products.length>platform.maxProducts)throw fail('请选择 1—20 个产品');
     if(payload.ratio!=='1:1')throw fail('新生成的商品图统一使用 1:1 方图，请重新选择');
     if(!['fast','master'].includes(payload.mode)||!Number.isInteger(payload.imageCount)||payload.imageCount<1||payload.imageCount>platform.maxImages)throw fail('请选择有效的模式和主图张数');
-    const seen=new Set();
+    validateProductCodes(payload.products);
     const products=payload.products.map(p=>{
-      if(!code(p.productCode)||seen.has(p.productCode))throw fail('产品货号须唯一，使用不超过 36 位字母、数字、横线或下划线');seen.add(p.productCode);
       if(typeof p.name!=='string'||!p.name.trim())throw fail('请填写每个产品的名称');
       const description=p.description??'';
       if(typeof description!=='string'||description.length>30000)throw fail('商品卖点须为文字，且不超过 30000 字');
@@ -216,8 +228,11 @@ export function createProductBatches({store,mediaDirectory,saveImage,downloadIma
     active.add(b.id);b.phase=phase;b.error=null;b.stopRequested=false;save(b);
     Promise.resolve().then(work).catch(e=>{b.phase='attention';b.error=String(e.message).slice(0,700);}).finally(()=>{active.delete(b.id);save(b);});return view(b);
   }
-  function plan(id){
-    const b=find(id);if(active.has(id))return view(b);
+  async function plan(id){
+    const b=find(id);
+    validateProductCodes(b.products);
+    await erp.verifyProductTemplates(b);
+    if(active.has(id))return view(b);
     if(titlePlanner===generateListingTitles&&!configuration.PLANNER_API_KEY)throw fail('请先在连接设置中填写文本模型密钥');
     return launch(b,'planning',async()=>{
       for(const p of b.products){
@@ -301,23 +316,29 @@ export function createProductBatches({store,mediaDirectory,saveImage,downloadIma
     finally{active.delete(id);b.titlesRegenerating=false;save(b);}
     return view(b);
   }
-  const outputRows=b=>b.products.flatMap(p=>{
-    const group=multisets.get(p.groupId),titles=store.state.listingTitles[p.groupId];
-    return group.sets.map((s,i)=>{
-      if(!s.images.length||s.images.some(im=>im.task?.status!=='completed'))throw fail('尚有图片未完成');
-      const title=titles?.find(t=>t.setId===s.id);if(!title)throw fail('尚有商品标题未完成');
-      const productCode=p.productCode+'-'+b.id.slice(-8)+'-'+String(i+1).padStart(2,'0');
-      return {rowId:s.id,productCode,...title,templateKey:p.templateKey,folder:productCode,files:s.images.map(im=>path.join(mediaDirectory,path.basename(im.task.imageUrl)))};
+  function outputRows(b){
+    validateProductCodes(b.products);
+    return b.products.flatMap(p=>{
+      const group=multisets.get(p.groupId),titles=store.state.listingTitles[p.groupId];
+      return group.sets.map((s,i)=>{
+        if(!s.images.length||s.images.some(im=>im.task?.status!=='completed'))throw fail('尚有图片未完成');
+        const title=titles?.find(t=>t.setId===s.id);if(!title)throw fail('尚有商品标题未完成');
+        const productCode=p.productCode+'-'+b.id.slice(-8)+'-'+String(i+1).padStart(2,'0');
+        return {rowId:s.id,productCode,...title,templateKey:p.templateKey,folder:productCode,files:s.images.map(im=>path.join(mediaDirectory,path.basename(im.task.imageUrl)))};
+      });
     });
-  });
+  }
   async function prepare(id){
     const b=find(id);if(active.has(id))throw fail('请等图片生成完成');
     if(b.titleUpdateWarning)throw fail(b.titleUpdateWarning);
     if(!b.previewId){const result=syncPackage(b),rows=outputRows(b);const preview=await erp.importFolder({folder:result.folder,source:{kind:'product-batch',batchId:b.id,sourceFolder:b.sourceFolder,resultFolder:result.folder},templateByCode:Object.fromEntries(rows.map(r=>[r.productCode,r.templateKey]))});b.previewId=preview.id;save(b);}
     return {batch:view(b),previewId:b.previewId,url:'/temu/listings?preview='+b.previewId+'&store='+encodeURIComponent(b.storeKey)};
   }
-  function generate(id,{retryFailed=false}={}){
-    const b=find(id);if(active.has(id))return view(b);
+  async function generate(id,{retryFailed=false}={}){
+    const b=find(id);
+    validateProductCodes(b.products);
+    await erp.verifyProductTemplates(b);
+    if(active.has(id))return view(b);
     if(!imageAvailable())throw fail('请先在连接设置中配置图片模型密钥');
     for(const p of b.products){if(!p.groupId||!store.state.listingTitles[p.groupId])throw fail('请先完成所有产品的构思与标题');const g=multisets.get(p.groupId);if(busy(g))throw fail('正在构思或检查文案，请稍候再生图。');if(g.sets.some(s=>s.planning.status!=='completed'))throw fail('图片方案未完成，请先完成构思。');if(qualityError(g))throw fail(qualityError(g));}
     return launch(b,'generating',async()=>{
