@@ -10,7 +10,7 @@ import {erpProviderFor,requireListingProvider} from './erp-providers.mjs';
 import {marketLanguage,validateMarketTitle} from './market-language.mjs';
 import {prepareTemuUploadImage} from './temu.mjs';
 import {isDeepStrictEqual} from 'node:util';
-export const ERP_AUTOMATION_REVISION='temu-mother-carousel-20261201';
+export const ERP_AUTOMATION_REVISION='temu-generated-set-code-20261204';
 
 const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const fail=(message,status=409)=>Object.assign(new Error(message),{status});
@@ -158,9 +158,9 @@ export function createErpService({directory,mediaDirectory,store,multisets,adapt
     const folders=[],rows=[];let label;
     if(groupId){
       const group=multisets.get(groupId);if(group.source.platform!=='temu')throw fail('请选择 Temu 裂变批次');label=group.source.product_name;
-      for(const [index,set] of group.sets.entries()){
+      for(const set of group.sets){
         if(!set.images.length||set.images.some(i=>i.task?.status!=='completed'||!i.task.imageUrl))throw fail('该裂变批次尚有图片未完成');
-        const code='GEN-'+group.id.slice(0,8)+'-'+String(index+1).padStart(2,'0');
+        const code='GEN-'+set.id;
         folders.push({name:code,files:set.images.map(i=>mediaFile(i.task.imageUrl))});
         const title=store.state.listingTitles?.[group.id]?.find(t=>t.setId===set.id);
         rows.push({rowId:set.id,productCode:code,title:title?.title||label,englishTitle:title?.englishTitle||'',...(title?.chineseTitle?{chineseTitle:title.chineseTitle}:{}),metadata:{direction:set.direction},folder:code});
@@ -177,6 +177,25 @@ export function createErpService({directory,mediaDirectory,store,multisets,adapt
       return {id:batch.id,selection:{erpKey:batch.store.erpKey,storeKey:batch.store.key,templateKey:row.templateKey,productCode:row.productCode,title:row.title,englishTitle:row.englishTitle,executionMode:batch.executionMode||'draft',storeName:batch.store.expectedStore,site:batch.store.expectedSite,motherId:row.mother?.draftId}};
     });
     return {...preview,draftExecutions};
+  }
+  function checkExecutionHistory(storeKey,preview,rows,ownBatchId){
+    if(!rows.length)return;
+    const codes=new Set(rows.map(row=>row.productCode));
+    const groupId=preview?.source?.groupId;
+    const usesDefault=(source,row)=>source.rows.some(r=>r.rowId===row.rowId&&r.productCode===row.productCode);
+    const defaultSets=new Set(groupId ? rows.filter(row=>usesDefault(preview,row)).map(row=>row.rowId) : []);
+    for(const batch of Object.values(state.batches)){
+      if(batch.id===ownBatchId||batch.store.key!==storeKey)continue;
+      const previous=state.previews[batch.previewId];
+      for(const row of batch.rows){
+        if(!row.draftId&&!['verified','saving','needs-review','running','publishing','publication-unknown',...publicationDone].includes(row.status))continue;
+        if(codes.has(row.productCode))throw fail(`货号 ${row.productCode} 已有执行记录，请从历史批次查看结果`);
+        // 新旧预览对同一套图可能给出不同默认货号，仍应沿用同店的首次执行记录。
+        if(defaultSets.has(row.rowId)&&previous?.source?.groupId===groupId&&usesDefault(previous,row)){
+          throw fail(`这套成品在该店铺已有执行记录，货号为 ${row.productCode}，请从历史批次查看结果`);
+        }
+      }
+    }
   }
   function prepare(payload){
     const preview=state.previews[payload.previewId];if(!preview)throw fail('请先导入素材');
@@ -201,9 +220,7 @@ export function createErpService({directory,mediaDirectory,store,multisets,adapt
     });
     const fingerprint=hash(JSON.stringify({executionMode,storeKey:target.key,site:target.expectedSite,storeName:target.expectedStore,erpConnection:target.erpConnection,browserConfig:binding.browserConfig,browserKey,rows:rows.map(r=>[r.productCode,r.title,r.englishTitle,r.mother.draftId,r.images.map(i=>i.sha256)])}));
     const existing=Object.values(state.batches).find(b=>b.fingerprint===fingerprint);if(existing)return publicBatch(existing);
-    // A changed import cannot silently create a second ERP product with the same store/code.
-    for(const old of Object.values(state.batches).filter(b=>b.store.key===target.key))for(const r of old.rows)
-      if(codes.has(r.productCode)&&(r.draftId||['verified','saving','needs-review','running','publishing','publication-unknown',...publicationDone].includes(r.status)))throw fail(`货号 ${r.productCode} 已有执行记录，请从历史批次查看结果`);
+    checkExecutionHistory(target.key,preview,rows);
     const batch={id:crypto.randomUUID(),fingerprint,previewId:preview.id,label:preview.label,store:target,browserKey,
       browserConfig:binding.browserConfig,createdAt:new Date().toISOString(),status:'ready',executionMode,destination:executionMode==='publish'?'submit-publication':'pending-draft',published:false,rows,events:[]};
     state.batches[batch.id]=batch;save();return publicBatch(batch);
@@ -267,7 +284,9 @@ export function createErpService({directory,mediaDirectory,store,multisets,adapt
     for(const row of b.rows){const template=currentStore.templates?.find(t=>t.key===(row.templateKey||currentStore.templates[0]?.key));if(!template||template.draftId!==(row.mother||b.store).draftId)throw fail('母稿配置已变化，请重新准备批次');}
     if(b.rows.some(r=>['needs-review','saving'].includes(r.status)))throw fail('有保存结果待核对的条目，请先在店小秘核对，避免重复创建');
     if(b.rows.some(r=>['publication-unknown','publishing'].includes(r.status)))throw fail('有发布结果待核对的条目，请先核对发布结果，不会重复提交');
-    for(const row of b.rows.filter(r=>!r.draftId))for(const im of row.images)if(hash(fs.readFileSync(im.file))!==im.sha256)throw fail('批次图片发生变化，请重新导入');
+    const unsavedRows=b.rows.filter(row=>!row.draftId);
+    checkExecutionHistory(b.store.key,state.previews[b.previewId],unsavedRows,b.id);
+    for(const row of unsavedRows)for(const im of row.images)if(hash(fs.readFileSync(im.file))!==im.sha256)throw fail('批次图片发生变化，请重新导入');
     b.status='running';b.error=null;b.stopRequested=false;active=b.id;save();
     const event=(row,phase,detail={})=>{Object.assign(row,detail);if(['saving','verified','publishing',...publicationDone,'publication-failed'].includes(phase))row.status=phase;
       b.events.push({at:new Date().toISOString(),productCode:row.productCode,phase,...(detail.step?{step:detail.step}:{})});save();};

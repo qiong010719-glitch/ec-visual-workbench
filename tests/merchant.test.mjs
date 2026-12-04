@@ -112,6 +112,53 @@ test('two products -> four titled sets -> Excel/folders -> independent store tem
   const cfg=f.app.preferences.view();cfg.stores[1].templates.pop();f.app.preferences.update({revision:cfg.revision,stores:cfg.stores});await assert.rejects(f.api('/api/temu/erp/batches/'+second.id+'/start',{}),/母稿配置已变化/);
 });
 
+test('M07：两个商品的首套成品可用默认货号分别存入同店，再次载入复用已保存草稿', async t => {
+  const f=await merchantFixture();
+  t.after(async()=>{
+    await f.close();
+    assert.equal(fs.existsSync(f.dir),false);
+  });
+  const imported=await f.api('/api/products/import-folder',{folder:f.input});
+  const batch=await f.api('/api/products',{requestId:'merchant-m07',platform:'temu',storeKey:'merchant-ca',
+    sourceFolder:imported.sourceFolder,outputParent:imported.outputParent,products:imported.products,imageCount:1,ratio:'1:1',mode:'fast'});
+  const route='/api/products/'+batch.id;
+  await f.api(route+'/plan',{});
+  assert.equal((await f.wait(route,b=>b.phase!=='planning')).phase,'ready');
+  await f.api(route+'/generate',{});
+  const generated=await f.wait(route,b=>b.phase!=='generating');
+  assert.equal(generated.phase,'completed');
+  assert.deepEqual(generated.products.map(p=>p.productCode),['CANVAS-A','CANVAS-B']);
+
+  const load=groupId=>f.api('/api/temu/erp/import-generated',{groupId});
+  const prepare=preview=>f.api('/api/temu/erp/prepare',{
+    previewId:preview.id,storeKey:'merchant-ca',browserKey:'merchant-browser',rows:[preview.rows[0]]});
+  const saved=[];
+  for(const product of generated.products){
+    const preview=await load(product.groupId);
+    assert.match(preview.rows[0].productCode,/^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$/);
+    assert.equal(preview.rows[0].folder,preview.rows[0].productCode);
+    const job=await prepare(preview);
+    const jobRoute='/api/temu/erp/batches/'+job.id;
+    await f.api(jobRoute+'/start',{});
+    const result=await f.wait(jobRoute,b=>b.status!=='running');
+    assert.equal(result.status,'completed');
+    assert.equal(result.rows[0].status,'verified');
+    assert.equal(result.published,false);
+    saved.push({groupId:product.groupId,code:preview.rows[0].productCode,jobId:job.id});
+  }
+  assert.notEqual(saved[0].code,saved[1].code);
+  assert.deepEqual(f.writes.map(w=>[w.store,w.code]),saved.map(s=>['merchant-ca',s.code]));
+
+  for(const previous of saved){
+    const preview=await load(previous.groupId);
+    assert.equal(preview.rows[0].productCode,previous.code);
+    const job=await prepare(preview);
+    assert.equal(job.id,previous.jobId);
+    await f.api('/api/temu/erp/batches/'+job.id+'/start',{});
+  }
+  assert.equal(f.writes.length,2);
+});
+
 test('Responses transport reaches image planning, creative directions and separate listing titles',async t=>{
   const payload={platform:'temu',design_scope:'temu_main',image_count:2,image_ratio:'1:1',generation_mode:'fast',product_name:'Canvas',product_desc:'无框帆布画 50×100cm',target_market:'加拿大站',visual_style:'scene_advertising'};
   const group={source:payload,count:2,variation:'both',sets:[{id:'a',direction:{name:'A'}},{id:'b',direction:{name:'B'}}]},paths=[];

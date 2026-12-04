@@ -154,6 +154,51 @@ test('identical prepare/start and restart do not duplicate an already verified d
   const restarted=createErpService(f.options);restarted.start(b.id);assert.equal(calls,1);
   const changed=structuredClone(f.payload);changed.rows[0].title='Changed';assert.throws(()=>restarted.prepare(changed),/已有执行记录/);
 });
+test('M07：跨版本重新载入同套成品时保留执行历史，保护已保存及结果未知的自动货号', async t=>{
+  for(const scenario of [
+    {name:'旧货号先保存',first:'old'},
+    {name:'旧货号保存回执中断',first:'old',lostReceipt:true},
+    {name:'新货号先保存',first:'current'},
+    {name:'旧批次手工改号',first:'old',manualCode:'MERCHANT-A'}
+  ])await t.test(scenario.name,async t=>{
+    const writes=[];
+    const f=await fixture(t,{runDraft:async({row,onProgress})=>{
+      writes.push(row.productCode);
+      onProgress('saving');
+      if(scenario.lostReceipt)throw new Error('模拟保存回执中断');
+      return {draftId:'123456789'};
+    }});
+    const groupId='ms_product_2e0f8d93-e425-46fa-ab2e-56ddfe436d7f',setId='5b0ab456-9707-4858-ab00-bf0ade8ebbe3';
+    f.options.multisets.get=()=>({id:groupId,source:{platform:'temu',product_name:'CANVAS-A'},
+      sets:[{id:setId,images:[{task:{status:'completed',imageUrl:'/media/sample-0.png'}}]}]});
+    const legacyCode='GEN-ms_produ-01';
+    const old=await f.service.makePreview({label:'CANVAS-A',source:{kind:'generated',groupId},
+      rows:[{rowId:setId,productCode:legacyCode,title:'CANVAS-A',folder:legacyCode}],
+      folders:[{name:legacyCode,files:[path.join(f.media,'sample-0.png')]}]});
+    const current=await f.service.importGenerated({groupId});
+    assert.notEqual(current.rows[0].productCode,legacyCode);
+    const request=preview=>({previewId:preview.id,storeKey:f.payload.storeKey,browserKey:f.payload.browserKey,
+      rows:[{...preview.rows[0],englishTitle:'Canvas A'}]});
+    const oldRequest=request(old),currentRequest=request(current);
+    if(scenario.manualCode)oldRequest.rows[0].productCode=scenario.manualCode;
+    const [first,second]=scenario.first==='old'?[oldRequest,currentRequest]:[currentRequest,oldRequest];
+    const saved=f.service.prepare(first),pending=f.service.prepare(second);
+    f.service.start(saved.id);
+    assert.equal((await terminal(f.service,saved.id)).rows[0].status,scenario.lostReceipt?'needs-review':'verified');
+    const restarted=createErpService(f.options);
+    assert.equal(restarted.get(saved.id).rows[0].productCode,first.rows[0].productCode);
+    if(scenario.manualCode){
+      restarted.start(pending.id);
+      assert.equal((await terminal(restarted,pending.id)).status,'completed');
+      assert.deepEqual(writes,[scenario.manualCode,current.rows[0].productCode]);
+    }else{
+      assert.throws(()=>restarted.start(pending.id),/历史批次|执行记录/);
+      const edited={...second,rows:[{...second.rows[0],title:'已调整标题'}]};
+      assert.throws(()=>restarted.prepare(edited),/历史批次|执行记录/);
+      assert.deepEqual(writes,[first.rows[0].productCode]);
+    }
+  });
+});
 test('unknown save result is journaled and cannot be automatically retried',async t=>{
   let calls=0;const f=await fixture(t,{runDraft:async({onProgress})=>{calls++;onProgress('saving');throw new Error('Disconnected after Save');}});
   const b=f.service.prepare(f.payload);f.service.start(b.id);const failed=await terminal(f.service,b.id);
