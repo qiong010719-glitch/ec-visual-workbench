@@ -202,9 +202,20 @@
   }
   $('executionMode').onchange=()=>{const active=activeTask();saveExecutionMode(active?.kind,active?.id);invalidate();modeText();};
   $('prepareBatch').onclick=()=>action($('prepareBatch'),async()=>{if(!preview)throw new Error('请先导入素材');if(bindingIssue())throw new Error(bindingIssue());if(!getStore())throw new Error('请先选择 ERP 连接和对应店铺');collectRows();saveReview();batch=await api('prepare',{...taskContext,connectionBinding:taskContext?.connectionBinding||currentBinding(),previewId:preview.id,storeKey:getStore().key,erpKey:getErp().key,executionMode:$('executionMode').value,rows});restoreContext(batch);localStorage.setItem('temu-erp-active',batch.id);remember('execution',batch.id);renderBatch();await history();notice('执行清单已保存。请核对下方执行方式和商品。');$('executionPanel').scrollIntoView({behavior:'smooth',block:'start'});});
+  function executionRowActions(row){
+    const rowId=escape(row.rowId);
+    if(row.status==='needs-review'){
+      const reconcile=`<button data-reconcile="${rowId}" type="button">核对现有草稿</button>`;
+      return row.draftId ? reconcile : reconcile+`<button data-check-not-saved="${rowId}" type="button">检查是否未保存</button>`;
+    }
+    if(row.draftId&&batch.executionMode==='publish'){
+      return `<button data-publication="${rowId}" type="button" ${batch.status==='running'?'disabled':''}>核对发布结果</button>`;
+    }
+    return '';
+  }
   function renderBatch(){
     if(!batch)return;$('executionPanel').hidden=false;$('executionSummary').textContent=`${batch.store.expectedStore} · ${batch.store.expectedSite} · ${batch.rows.length} 条 · 按每条商品所选母稿填写`;$('batchState').textContent=labels[batch.status]||batch.status;
-    $('executionRows').innerHTML=batch.rows.map(r=>`<div class="execution-row"><strong>${escape(r.productCode)}</strong><span>${escape(r.title)}</span><span>${labels[r.status]||escape(r.status)}</span>${r.url?`<a href="${escape(r.url)}" target="_blank" rel="noopener">查看店小秘商品</a>`:''}${r.draftId&&batch.executionMode==='publish'?`<button data-publication="${escape(r.rowId)}" type="button" ${batch.status==='running'?'disabled':''}>核对发布结果</button>`:''}${r.status==='needs-review'?`<button data-reconcile="${escape(r.rowId)}" type="button">核对现有草稿</button><button data-check-not-saved="${escape(r.rowId)}" type="button">检查是否未保存</button>`:''}${r.error?`<p class="row-error">${escape(displayError(r.error))}</p>`:''}</div>`).join('');
+    $('executionRows').innerHTML=batch.rows.map(r=>`<div class="execution-row"><strong>${escape(r.productCode)}</strong><span>${escape(r.title)}</span><span>${labels[r.status]||escape(r.status)}</span>${r.url?`<a href="${escape(r.url)}" target="_blank" rel="noopener">查看店小秘商品</a>`:''}${executionRowActions(r)}${r.error?`<p class="row-error">${escape(displayError(r.error))}</p>`:''}</div>`).join('');
     const publish=batch.executionMode==='publish';$('executionMode').value=publish?'publish':'draft';modeText();$('executionSummary').textContent+=' · '+(publish?'保存并发布':'仅保存草稿');
     const review=batch.rows.some(r=>['needs-review','publication-unknown'].includes(r.status));$('startBatch').disabled=['running','completed'].includes(batch.status)||review||!!batch.cleaningUp;$('startBatch').textContent=batch.cleaningUp?'正在整理执行页面…':batch.status==='completed'?(publish?'已完成提交，请核对平台结果':'已全部保存并核验'):batch.status==='running'?'正在执行…':batch.status==='ready'?(publish?'开始保存并发布':'开始保存到待发布'):'继续未完成条目';$('stopBatch').hidden=batch.status!=='running';$('stopBatch').disabled=!!batch.stopRequested;
     $('executionHint').textContent=displayError(batch.error)|| (batch.status==='completed'?(publish?'已核对每条提交或在线记录。平台审核、在售状态可继续核对。':'已重新打开每条草稿核验。可点击结果链接检查。'):batch.stopRequested?'当前条完成后暂停。':batch.status==='paused'?'已核对的条目不会重复创建或提交；可以继续未完成条目。':'每条独立保存并回读核对，完成的条目不会重复创建。');
@@ -212,7 +223,27 @@
     syncControls();
     clearTimeout(timer);if(batch.status==='running'||batch.cleaningUp)timer=setTimeout(async()=>{try{batch=await api('batches/'+batch.id);renderBatch();if(batch.status!=='running'&&!batch.cleaningUp)await history();}catch(e){notice(e.message,true);}},1800);
   }
-  $('executionRows').onclick=e=>{const publication=e.target.closest('[data-publication]');if(publication){action(publication,async()=>{batch=await api('batches/'+batch.id+'/publicationStatus',{rowId:publication.dataset.publication});renderBatch();await history();});return;}const rejected=e.target.closest('[data-check-not-saved]');if(rejected){action(rejected,async()=>{batch=await api('batches/'+batch.id+'/reconcile',{rowId:rejected.dataset.checkNotSaved,checkNotSaved:true});renderBatch();await history();notice('已确认图片数量校验阻止了保存。请补齐图片后重新导入。');});return;}const b=e.target.closest('[data-reconcile]');if(!b)return;action(b,async()=>{const value=prompt('粘贴店小秘中对应新草稿的编辑链接或 ID。程序会回读核对，匹配后才标记完成。');if(!value)return;const draftId=value.includes('://')?new URL(value).searchParams.get('id'):value.trim();batch=await api('batches/'+batch.id+'/reconcile',{rowId:b.dataset.reconcile,draftId});renderBatch();await history();});};
+  $('executionRows').onclick=e=>{
+    const button=e.target.closest('[data-publication],[data-check-not-saved],[data-reconcile]');
+    if(!button)return;
+    const {publication,checkNotSaved,reconcile}=button.dataset;
+    action(button,async()=>{
+      if(publication){
+        batch=await api('batches/'+batch.id+'/publicationStatus',{rowId:publication});
+      }else if(checkNotSaved){
+        batch=await api('batches/'+batch.id+'/reconcile',{rowId:checkNotSaved,checkNotSaved:true});
+        notice('已确认图片数量校验阻止了保存。请补齐图片后重新导入。');
+      }else{
+        const savedId=batch.rows.find(row=>row.rowId===reconcile)?.draftId;
+        const value=savedId?String(savedId):prompt('粘贴店小秘中对应新草稿的编辑链接或 ID。程序会回读核对，匹配后才标记完成。');
+        if(!value)return;
+        const draftId=value.includes('://')?new URL(value).searchParams.get('id'):value.trim();
+        batch=await api('batches/'+batch.id+'/reconcile',{rowId:reconcile,draftId});
+      }
+      renderBatch();
+      await history();
+    });
+  };
   $('startBatch').onclick=()=>action($('startBatch'),async()=>{if(bindingIssue())throw new Error(bindingIssue());const previous=JSON.stringify(rows);collectRows();if(previous!==JSON.stringify(rows)||$('targetStore').value!==batch.store.key||$('erpConnection').value!==batch.store.erpKey||$('executionMode').value!==(batch.executionMode||'draft')){invalidate();throw new Error('核对内容已变化，请重新生成执行清单后再执行。');}batch=await api('batches/'+batch.id+'/start',{});renderBatch();setTimeout(renderBatch,0);});
   $('stopBatch').onclick=()=>action($('stopBatch'),async()=>{batch=await api('batches/'+batch.id+'/stop',{});renderBatch();});
   async function history(){
