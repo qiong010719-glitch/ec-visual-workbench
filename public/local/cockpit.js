@@ -27,7 +27,7 @@
   const statusNames = {'needs-review':'待核对','waiting-verification':'验证待处理','waiting-plugin':'插件待处理','waiting-login':'等待登录','waiting-network':'访问待恢复',inspected:'已定位待填写',submitted:'已提交待平台核实',pending:'待处理',queued:'排队中',running:'进行中',planning:'构思中',generating:'生成中',checking:'核对中',processing:'处理中',collecting:'采集中',publishing:'上架中',completed:'已完成',complete:'已完成',succeeded:'已完成',success:'已完成',saved:'已保存',published:'已发布',exported:'已导出',failed:'失败',error:'失败',attention:'待处理',partial:'部分完成',partial_succeeded:'部分完成',interrupted:'已中断',needs_review:'待核对',awaiting_review:'待核对',paused:'已暂停',draft:'草稿',planned:'方案就绪',prepared:'已准备',ready:'已就绪',cancelled:'已取消',stopped:'已停止'};
   const platformName = value => value === 'amazon' ? 'Amazon' : value === 'temu' ? 'Temu' : '通用';
   const safeLink = (value, fallback = '/products') => {
-    try { const url = new URL(value,location.origin); return url.origin === location.origin && /^\/(products|content|tasks|listings|sourcing|settings|design|temu(?:\/listings)?)(?:\/)?$/.test(url.pathname) ? url.pathname + url.search + url.hash : fallback; } catch { return fallback; }
+    try { const url = new URL(value,location.origin); return url.origin === location.origin && /^\/(products|content|tasks|listings|sourcing(?:\/(?:free|listing))?|settings|design|temu(?:\/listings)?)(?:\/)?$/.test(url.pathname) ? url.pathname + url.search + url.hash : fallback; } catch { return fallback; }
   };
   const safeImage = value => {
     try { const url = new URL(value,location.origin); return (url.origin === location.origin && /^\/media\/[a-zA-Z0-9_.%-]+$/.test(url.pathname)) || (url.protocol === 'https:' && !url.username && !url.password) ? url.href : ''; } catch { return ''; }

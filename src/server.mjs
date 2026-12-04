@@ -454,7 +454,7 @@ export function createWorkbench({dataDirectory = path.join(root, 'data'), config
           if(route==='/categories')return json(response,200,await sourcing.categories(payload.parentCatId));
           if(route==='/stores')return json(response,200,payload.refresh?await sourcing.syncStores(payload.erpKey):sourcing.storeView(payload.erpKey));
           if(route==='/store-defaults')return json(response,200,await sourcing.storeDefaults(payload));
-          if(route==='/parse')return json(response,200,await sourcing.parse(payload.prompt));
+          if(route==='/parse')return json(response,200,await sourcing.parse(payload.prompt,payload.catIds));
           if(route==='/searches')return json(response,202,sourcing.startSearch(payload));
           if(route==='/batches')return json(response,202,sourcing.startBatch(payload));
           if(route==='/open')return json(response,200,await sourcing.open(payload.erpKey));

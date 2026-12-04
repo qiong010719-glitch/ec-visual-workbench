@@ -8,7 +8,7 @@ import {createUsdRateProvider,convertProductToUsd} from './sourcing-fx.mjs';
 import {createDxmClaimBrowser} from './dxm-claim-browser.mjs';
 import {createDxmListingDispatcher} from './dxm-listing-dispatch.mjs';
 
-export const SOURCING_REVISION='geekbi-multistore-claim-20261119-v7';
+export const SOURCING_REVISION='geekbi-sourcing-category-context-20261204';
 export const COLLECTION_METHOD='geekbi-product-data';
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 const now=()=>new Date().toISOString();
@@ -440,7 +440,7 @@ export function createSourcing({directory,configuration,preferences,isOtherBusy=
   async function open(erpKey){available();const bound=binding(erpKey);active='open';try{return await browser.open(bound);}finally{active=null;}}
   return {isBusy:()=>!!active,sites,categories,startSearch,startBatch,reconcile,open,syncStores,storeDefaults,storeView,
     stop:id=>{const b=batch(id);if(b.status==='running'){b.stopRequested=true;save();}return copy(b);},
-    parse:async prompt=>{available();active='parse';try{return await interpretSourcingPrompt(prompt,configuration);}finally{active=null;}},
+    parse:async (prompt,catIds)=>{available();active='parse';try{return await interpretSourcingPrompt(prompt,configuration,catIds);}finally{active=null;}},
     getSearch:id=>copy(search(id)),getBatch:id=>copy(batch(id)),
     importFile:(batchId,goodsId)=>{const row=batch(batchId).rows.find(r=>r.goodsId===goodsId);if(!row?.fileName)throw fail('导入文件尚未生成',404);const location=path.join(importDirectory,row.fileName);if(!fs.existsSync(location))throw fail('导入文件已丢失，请核对本地文件；不会自动重新获取付费详情',404);return {path:location,name:row.fileName};},
     view:()=>{const otherBusy=!!isOtherBusy();return {revision:SOURCING_REVISION,method:COLLECTION_METHOD,configured:!!configuration.GB_APP_KEY&&!!configuration.GB_APP_SECRET,busy:!!active||otherBusy,otherBusy,sites:copy(state.sites),prices:GEEKBI_PRICES,details:copy(state.details),reusableImports:reusableImports(),searches:Object.values(state.searches).map(s=>({id:s.id,status:s.status,createdAt:s.createdAt,filters:s.filters,count:s.rows.length})).reverse(),batches:Object.values(state.batches).map(b=>({id:b.id,method:b.method||'temu-link-legacy',estimatedPoints:b.estimatedPoints,status:b.status,createdAt:b.createdAt,erpName:b.binding.erpConnection.name,targetStore:copy(b.targetStore),targetStores:targetsOf(b).map(t=>copy(t.targetStore)),rows:copy(b.rows),error:b.error})).reverse()};}};

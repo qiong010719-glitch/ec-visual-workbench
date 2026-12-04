@@ -277,7 +277,24 @@
   $('loadSites').onclick=e=>action(e.target,loadSites);
   $('searchForm').oninput=$('searchForm').onchange=()=>{currencyLabels();updateSelection();};
   $('clearNumericFilters').onclick=()=>{for(const name of numericFilters)$('searchForm').elements[name].value='';updateSelection();message('已清空价格、销量、同款数量和评分限制；点击“查询商品”后才会发起新查询。');};
-  $('parse').onclick=e=>action(e.target,async()=>{const result=await api('sourcing/parse',{prompt:$('prompt').value});for(const name of ['keywords','priceMin','priceMax','monthSoldMin','monthSoldMax','goodsScoreMin','similarNumMax'])$('searchForm').elements[name].value='';for(const [key,value] of Object.entries(result)){const input=$('searchForm').elements[key];if(input)input.value=Array.isArray(value)?value.join('\n'):value;}$('parseNotes').textContent=result.notes||'';updateSelection();message('已整理筛选条件，请核对数值、站点和类目后查询。');});
+  $('parse').onclick=e=>action(e.currentTarget,async()=>{
+    const prompt=$('prompt').value,filters=formFilters();
+    const snapshot=JSON.stringify(filters);
+    const isCurrent=()=>prompt===$('prompt').value&&snapshot===JSON.stringify(formFilters());
+    let result;
+    try{result=await api('sourcing/parse',{prompt,catIds:filters.catIds});}
+    catch(error){if(isCurrent())throw error;}
+    if(!isCurrent()){message('解析期间需求或筛选条件已修改，请重新解析。');return;}
+    const form=$('searchForm');
+    for(const name of ['keywords',...numericFilters])form.elements[name].value='';
+    for(const [key,value] of Object.entries(result)){
+      const input=form.elements[key];
+      if(input)input.value=Array.isArray(value)?value.join('\n'):value;
+    }
+    $('parseNotes').textContent=result.notes||'';
+    updateSelection();
+    message('已整理筛选条件，请核对数值、站点和类目后查询。');
+  });
   async function loadCategories(parentCatId){categories=await api('sourcing/categories',{parentCatId});$('category').innerHTML=categories.map(c=>`<option value="${esc(c.catId)}">${esc(c.catName)}${c.isLeaf?'':' ›'}</option>`).join('')||'<option value="">暂无下级类目</option>';}
   $('rootCategories').onclick=e=>action(e.target,()=>loadCategories());
   $('childCategories').onclick=e=>action(e.target,()=>{if(!$('category').value)throw new Error('请先选择类目');return loadCategories($('category').value);});

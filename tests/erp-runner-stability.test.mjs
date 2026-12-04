@@ -102,7 +102,7 @@ async function runnerFixture(t){
     const u=new URL(route.request().url());assert.equal(route.request().method(),'GET');
     if(u.origin===new URL(cdnHost).origin||u.origin===new URL(imageHost).origin)return route.fulfill({contentType:'image/png',body:bytes});
     assert.equal(u.hostname,'www.dianxiaomi.com');
-    navigations.push({page:route.request().frame().page(),path:u.pathname,id:u.searchParams.get('id')});
+    navigations.push({path:u.pathname,id:u.searchParams.get('id')});
     if(u.pathname.endsWith('/offline')){
       await scenario.beforePendingResponse?.();
       const rows=[...saved].map(([id,d])=>`<tr rowid="${scenario.pendingDraftId||id}"><td>${d.variantRows?d.variantRows.map(row=>row.fields.variationSku).join(' '):d.sku}</td></tr>`);
@@ -114,7 +114,19 @@ async function runnerFixture(t){
   });
   const targets=new Map();let sequence=0;
   const transport={connection:async()=>({ws:'fixture',targets:async()=>[...targets.keys()].map(id=>({id,type:'page'}))}),connect:async()=>({send:async(method,params)=>{
-    if(method==='Target.createTarget'){const targetId=String(++sequence),page=await context.newPage(),cdp=await context.newCDPSession(page);targets.set(targetId,{page,cdp});created.push({...params,targetId,page});return {targetId};}
+    if(method==='Target.createTarget'){
+      const targetId=String(++sequence),page=await context.newPage(),cdp=await context.newCDPSession(page);
+      const visited=[];
+      // 导航请求可能早于 Playwright 绑定页面，在页面导航完成时记录具体目标页。
+      page.on('framenavigated',frame=>{
+        if(frame!==page.mainFrame())return;
+        const url=new URL(frame.url());
+        if(url.hostname==='www.dianxiaomi.com')visited.push(url);
+      });
+      targets.set(targetId,{page,cdp});
+      created.push({...params,targetId,page,visited});
+      return {targetId};
+    }
     if(method==='Target.closeTarget'){await targets.get(params.targetId).page.close();targets.delete(params.targetId);return {success:true};}
     throw new Error(method);
   },close(){}}),pageById:async(_info,id)=>({send:(...args)=>targets.get(id).cdp.send(...args),evaluate:(...args)=>targets.get(id).page.evaluate(...args),close(){}})};
@@ -140,7 +152,7 @@ test('专用窗口首次打开时账号待核对，读到登录账号后再判�
 });
 
 test('real runner saves and verifies three fixture products using two tabs and no editor verification detours',async t=>{
-  const {directory,bytes,imageFile,saves,saved,navigations,created,transport,targets,store,imageHost,cdnHost,skuPreview,mother,scenario}=await runnerFixture(t);
+  const {directory,bytes,imageFile,saves,saved,created,transport,targets,store,imageHost,cdnHost,skuPreview,mother,scenario}=await runnerFixture(t);
   mother.main=Array.from({length:7},(_,i)=>cdnHost+'carousel-'+i+'.png');
   mother.selectedMain=mother.main.slice(0,6);
   const motherId=store.draftId,draftSession=await createDraftSession({},transport);
@@ -166,8 +178,9 @@ test('real runner saves and verifies three fixture products using two tabs and n
     }
   }
   assert.deepEqual(saves,['ITEM1-SKU','ITEM2-SKU','ITEM3-SKU']);assert.equal(created.length,2);
-  const editor=created.find(c=>!c.background).page;
-  assert.ok(navigations.filter(n=>n.page===editor).every(n=>n.path.endsWith('quoteEdit')||n.path.endsWith('edit')&&n.id!==motherId),'editor must not navigate to mother/list for verification');
+  const {visited}=created.find(c=>!c.background);
+  assert.ok(visited.length);
+  assert.ok(visited.every(url=>url.pathname.endsWith('quoteEdit')||url.pathname.endsWith('edit')&&url.searchParams.get('id')!==motherId),'editor must not navigate to mother/list for verification');
   await draftSession.close();assert.equal(targets.size,0);
 });
 
