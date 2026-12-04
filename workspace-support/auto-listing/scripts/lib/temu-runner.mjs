@@ -111,21 +111,46 @@ export async function reconcileDraft({store,row,draftId,browserConfig,evidenceDi
   }finally{if(!draftSession)await session.close();}
 }
 
-// A missing draft alone cannot establish a rejected save. Also require the original
-// unsaved page, matching SKU and a currently visible image-count rule violation.
+async function rejectedDraftForm(page,store,row,codes){
+  const {urls,sameAttempt,...form}=await page.evaluate(({attemptToken,sku})=>{
+    const {dataset}=document.documentElement;
+    return {
+      protocol:location.protocol,host:location.hostname,path:location.pathname,id:new URL(location.href).searchParams.get('id'),
+      skus:[...document.getElementsByName('variationSku')].filter(el=>el.getClientRects().length).map(el=>el.value),
+      urls:[...document.querySelectorAll('.mainImage .img-list img')].map(el=>el.src),
+      rules:document.querySelector('.mainImage')?.innerText||'',
+      sameAttempt:!attemptToken||(dataset.workbenchAttempt===attemptToken&&dataset.workbenchAttemptSku===sku)
+    };
+  },{attemptToken:row.attemptToken,sku:row.sku});
+  const knownHost=form.protocol==='https:'&&['www.dianxiaomi.com','dianxiaomi.com'].includes(form.host);
+  const originalForm=form.path==='/web/popTemu/add'&&form.id===null
+    ||form.path==='/web/popTemu/quoteEdit'&&form.id&&form.id===store.draftId;
+  if(!knownHost||!originalForm||!sameAttempt||!isDeepStrictEqual(form.skus.sort(),[...codes].sort())){
+    throw new Error('原编辑页、母稿或 SKU 与本次保存记录不一致，请继续核对现有草稿');
+  }
+  await checkAccount(page,store);
+  form.count=withoutGalleryPlaceholders(urls).length;
+  const {minimum}=mainImageLimits(form.rules);
+  if(minimum===null||form.count>=minimum)throw new Error('没有确认图片数量校验阻止了保存，请继续核对现有草稿');
+  return {...form,minimum};
+}
+
 export async function checkRejectedDraft({store,row,browserConfig,evidenceDirectory}){
+  if(!store)throw new Error('缺少本次保存的店铺和母稿绑定，无法确认未保存');
+  if(row.draftId)throw new Error('已有草稿编号，请使用草稿链接回读核对');
+  if(!row.targetId)throw new Error('缺少原编辑窗口，无法确认未保存');
+  const codes=row.skuCodes||[row.sku];
+  if(!codes.length||codes.some(code=>!code))throw new Error('缺少本次保存的 SKU，无法确认未保存');
   const info=await connection(browserConfig),browser=await connect(info.ws);let original,page,targetId;
   try{
-    if(!row.targetId)throw new Error('缺少原编辑窗口，无法确认未保存');
     original=await pageById(info,row.targetId);
-    const codes=row.skuCodes||[row.sku];
-    const form=await original.evaluate(()=>({host:location.hostname,path:location.pathname,id:new URL(location.href).searchParams.get('id'),skus:[...document.getElementsByName('variationSku')].filter(el=>el.getClientRects().length).map(el=>el.value),count:document.querySelectorAll('.mainImage .img-list img').length,rules:document.querySelector('.mainImage')?.innerText||''}));
-    const limits=mainImageLimits(form.rules);
-    if(!['www.dianxiaomi.com','dianxiaomi.com'].includes(form.host)||!((form.path==='/web/popTemu/add'&&!form.id)||(form.path==='/web/popTemu/quoteEdit'&&form.id===store?.draftId))||!isDeepStrictEqual(form.skus.sort(),[...codes].sort())||limits.minimum===null||form.count>=limits.minimum)throw new Error('没有确认图片数量校验阻止了保存，请继续核对现有草稿');
-    ({targetId}=await browser.send('Target.createTarget',{url:'about:blank'}));page=await pageById(info,targetId);
-    const pending=await pendingList(page);
+    await rejectedDraftForm(original,store,row,codes);
+    ({targetId}=await browser.send('Target.createTarget',{url:'about:blank',background:true}));page=await pageById(info,targetId);
+    const pending=await pendingList(page,store);
     if(pending.rows.some(r=>r.tokens.some(token=>codes.includes(token))))throw new Error('待发布已存在本条商品的 SKU，请使用草稿链接回读核对');
-    const result={confirmedNotSaved:true,checkedAt:new Date().toISOString(),reason:`至少需要 ${limits.minimum} 张主图，当前只有 ${form.count} 张；原页面仍未保存，待发布中不存在该 SKU。`};
+    // 列表可能需要翻页，返回结果前再次核对原编辑页。
+    const form=await rejectedDraftForm(original,store,row,codes);
+    const result={confirmedNotSaved:true,checkedAt:new Date().toISOString(),reason:`至少需要 ${form.minimum} 张主图，当前只有 ${form.count} 张；原页面仍未保存，待发布中不存在该 SKU。`};
     fs.writeFileSync(path.join(evidenceDirectory,'rejected-save-verification.json'),JSON.stringify({result,form,pending},null,2));
     return result;
   }finally{original?.close();page?.close();if(targetId)await browser.send('Target.closeTarget',{targetId}).catch(()=>{});browser.close();}
@@ -160,8 +185,9 @@ async function readDraft(page,store,id,expected){
   }),{timeout:30000,label:id===store.draftId?'母稿内容与执行前快照一致':'新草稿内容与保存前快照一致（含 SKU 预览图）'});
 }
 
-async function pendingList(page){
+async function pendingList(page,store){
   await navigateAndWait(page,'https://www.dianxiaomi.com/web/popTemu/pageList/offline',()=>/共\s*\d+\s*条记录/.test(document.body?.innerText||''),undefined,{label:'待发布列表加载'});
+  if(store)await checkAccount(page,store);
   // Only a complete inventory may be used for duplicate checks.
   const list=await page.evaluate(readPendingSkuPage);
   while(list.rows.length<list.total){

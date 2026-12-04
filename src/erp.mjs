@@ -10,7 +10,7 @@ import {erpProviderFor,requireListingProvider} from './erp-providers.mjs';
 import {marketLanguage,validateMarketTitle} from './market-language.mjs';
 import {prepareTemuUploadImage} from './temu.mjs';
 import {isDeepStrictEqual} from 'node:util';
-export const ERP_AUTOMATION_REVISION='temu-batch-title-fingerprint-20261204';
+export const ERP_AUTOMATION_REVISION='temu-rejected-draft-check-20261204';
 
 const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const fail=(message,status=409)=>Object.assign(new Error(message),{status});
@@ -253,13 +253,19 @@ export function createErpService({directory,mediaDirectory,store,multisets,adapt
     active=b.id;
     try{
       const runner=await engine(b.store.erpConnection,b.store.platform);
+      // 两种核对都读取这次执行保存的母稿和浏览器绑定。
+      const attempt={
+        store:row.mother||b.store,row,
+        browserConfig:b.browserConfig||preferences.browser(b.browserKey),
+        evidenceDirectory:path.join(directory,'runs',b.id,row.productCode)
+      };
       if(checkNotSaved){
-        const result=await runner.checkRejectedDraft({store:row.mother||b.store,row,browserConfig:b.browserConfig||preferences.browser(b.browserKey),evidenceDirectory:path.join(directory,'runs',b.id,row.productCode)});
+        const result=await runner.checkRejectedDraft(attempt);
         if(result.confirmedNotSaved!==true)throw fail('未获得足够证据确认保存失败');
         Object.assign(row,{status:'failed',error:result.reason,saveRejection:result});b.status='failed';b.error=result.reason;
         b.events.push({at:new Date().toISOString(),productCode:row.productCode,phase:'confirmed-not-saved'});save();return publicBatch(b);
       }
-      const result=await runner.reconcileDraft({store:row.mother||b.store,row,draftId,browserConfig:b.browserConfig||preferences.browser(b.browserKey),evidenceDirectory:path.join(directory,'runs',b.id,row.productCode)});
+      const result=await runner.reconcileDraft({...attempt,draftId});
       Object.assign(row,result,{status:'verified',error:null});b.error=null;b.status=b.rows.every(r=>done(b,r))?'completed':'paused';
       b.events.push({at:new Date().toISOString(),productCode:row.productCode,phase:'verified'});save();return publicBatch(b);
     }finally{active=null;}

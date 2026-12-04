@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import sharp from 'sharp';
 import {chromium} from 'playwright';
-import {checkConnection,reconcileDraft,runDraft} from '../workspace-support/auto-listing/scripts/lib/temu-runner.mjs';
+import {checkConnection,checkRejectedDraft,reconcileDraft,runDraft} from '../workspace-support/auto-listing/scripts/lib/temu-runner.mjs';
 import {createDraftSession} from '../workspace-support/auto-listing/scripts/lib/draft-session.mjs';
 import {variantControls,variantTable} from './fixtures/temu-variant-form.mjs';
 import {createErpService} from '../src/erp.mjs';
@@ -19,7 +19,7 @@ async function runnerFixture(t){
   t.after(async()=>{try{await context?.close();}finally{fs.rmSync(directory,{recursive:true,force:true});}});
   const bytes=await sharp({create:{width:800,height:800,channels:3,background:'#abc'}}).png().toBuffer();
   const imageFile=path.join(directory,'image.png');fs.writeFileSync(imageFile,bytes);
-  const saved=new Map(),saves=[],navigations=[],created=[];
+  const saved=new Map(),saves=[],saveAttempts=[],navigations=[],created=[];
   const profile=path.join(directory,'browser');
   context=await chromium.launchPersistentContext(profile,{channel:'msedge',headless:true,serviceWorkers:'block',
     env:{...process.env,TEMP:directory,TMP:directory},args:['--remote-debugging-port=0']});
@@ -43,6 +43,8 @@ async function runnerFixture(t){
   t.after(()=>{globalThis.fetch=originalFetch;});
   await context.exposeBinding('fixtureSave',({page},data)=>{
     assert.ok(page.url().includes('/quoteEdit?id='+motherId),'must not save a mother or an existing draft');
+    saveAttempts.push(data.sku);
+    if(scenario.rejectSave)return null;
     const id=String(87654320+saved.size);assert.ok(!saves.includes(data.sku),'duplicate save');saved.set(id,data);saves.push(data.sku);scenario.afterSave(data);return id;
   });
   const field=(label,content)=>`<div class="ant-form-item"><label class="ant-form-item-label">${label}</label>${content}</div>`;
@@ -93,7 +95,8 @@ async function runnerFixture(t){
           preview:tr.querySelector('.sku-image img').src
         }));
       }
-      const id=await window.fixtureSave(data);const modal=document.createElement('div');modal.className='ant-modal';modal.innerHTML='您的产品已保存到「待发布」<button>继续编辑</button>';modal.querySelector('button').onclick=()=>location.href='/web/popTemu/edit?id='+id;document.body.appendChild(modal);}
+      const id=await window.fixtureSave(data);if(!id)return;
+      const modal=document.createElement('div');modal.className='ant-modal';modal.innerHTML='您的产品已保存到「待发布」<button>继续编辑</button>';modal.querySelector('button').onclick=()=>location.href='/web/popTemu/edit?id='+id;document.body.appendChild(modal);}
     </script>`;
   await context.route('**/*',async route=>{
     const u=new URL(route.request().url());assert.equal(route.request().method(),'GET');
@@ -101,9 +104,10 @@ async function runnerFixture(t){
     assert.equal(u.hostname,'www.dianxiaomi.com');
     navigations.push({page:route.request().frame().page(),path:u.pathname,id:u.searchParams.get('id')});
     if(u.pathname.endsWith('/offline')){
+      await scenario.beforePendingResponse?.();
       const rows=[...saved].map(([id,d])=>`<tr rowid="${scenario.pendingDraftId||id}"><td>${d.variantRows?d.variantRows.map(row=>row.fields.variationSku).join(' '):d.sku}</td></tr>`);
       if(scenario.duplicateSku)rows.push(`<tr rowid="98765432"><td>${scenario.duplicateSku}</td></tr>`);
-      return route.fulfill({contentType:'text/html; charset=utf-8',body:`<meta charset="utf-8"><div class="btn-user"><span class="user-name">fixture</span></div>共 ${rows.length} 条记录<table>${rows.join('')}</table>`});
+      return route.fulfill({contentType:'text/html; charset=utf-8',body:`<meta charset="utf-8"><div class="btn-user"><span class="user-name">${scenario.pendingAccount||'fixture'}</span></div>共 ${scenario.pendingTotal??rows.length} 条记录<table>${rows.join('')}</table>`});
     }
     const id=u.searchParams.get('id');assert.ok(id===motherId||saved.has(id));
     return route.fulfill({contentType:'text/html; charset=utf-8',body:form(saved.get(id)||mother,u.pathname.endsWith('quoteEdit'))});
@@ -115,7 +119,7 @@ async function runnerFixture(t){
     throw new Error(method);
   },close(){}}),pageById:async(_info,id)=>({send:(...args)=>targets.get(id).cdp.send(...args),evaluate:(...args)=>targets.get(id).page.evaluate(...args),close(){}})};
   const store={draftId:motherId,expectedStore:'店铺1',expectedSite:'加拿大站'};
-  return {directory,bytes,imageFile,saves,saved,navigations,created,transport,targets,store,mother,scenario,browserConfig,imageHost,cdnHost,skuPreview};
+  return {directory,context,bytes,imageFile,saves,saveAttempts,saved,navigations,created,transport,targets,store,mother,scenario,browserConfig,imageHost,cdnHost,skuPreview};
 }
 
 test('专用窗口首次打开时账号待核对，读到登录账号后再判断是否匹配',async t=>{
@@ -175,6 +179,124 @@ async function waitForBatch(service,id){
   }
   return service.get(id);
 }
+
+test('M10：原副本只剩一张主图时查待发布列表，有相同 SKU 仍待核对，无记录才确认未保存',async t=>{
+  const {directory,context,imageFile,saves,saveAttempts,navigations,store,scenario,browserConfig}=await runnerFixture(t);
+  const preferences=createSettings({directory:path.join(directory,'preferences'),configuration:{},legacyDirectory:null});
+  preferences.update({revision:0,browsers:[browserConfig],
+    erpConnections:[{key:'erp',name:'模拟店小秘',browserKey:browserConfig.key,expectedAccount:'fixture'}],
+    stores:[{key:'temu',platform:'temu',erpKey:'erp',expectedStore:store.expectedStore,expectedSite:store.expectedSite,
+      templates:[{key:'first',name:'默认母稿',draftId:'23456789'},{key:'selected',name:'本条指定母稿',draftId:store.draftId}]}]});
+  const quoteUrl='https://www.dianxiaomi.com/web/popTemu/quoteEdit?id='+store.draftId;
+  const attemptToken=crypto.randomUUID();
+  let original,publications=0;
+  scenario.rejectSave=true;
+  scenario.galleryPlaceholder=true;
+  const adapter={checkRejectedDraft,runDraft:async({store:rowStore,row,onProgress,evidenceDirectory})=>{
+    assert.equal(rowStore.draftId,store.draftId);
+    fs.mkdirSync(evidenceDirectory,{recursive:true});
+    original=await context.newPage();
+    await original.goto(quoteUrl);
+    await original.evaluate(({motherId,token,sku})=>{
+      const root=document.documentElement.dataset;
+      root.workbenchMotherId=motherId;
+      root.workbenchAttempt=token;
+      root.workbenchAttemptSku=sku;
+      document.querySelector('.mainImage').insertAdjacentHTML('beforeend','<p>最少选用 3 张</p>');
+      const placeholder=document.querySelector('.mainImage .add-placeholder');
+      placeholder.after(placeholder.cloneNode());
+    },{motherId:rowStore.draftId,token:attemptToken,sku:row.sku});
+    await original.locator('input[name="variationSku"]').fill(row.sku);
+    const session=await context.newCDPSession(original);
+    const {targetInfo}=await session.send('Target.getTargetInfo');
+    await session.detach();
+    onProgress('saving',{targetId:targetInfo.targetId,attemptToken,skuCodes:[row.sku]});
+    await original.getByRole('button',{name:'保存',exact:true}).click();
+    throw new Error('模拟保存回执中断');
+  },publishDraft:async()=>{publications++;throw new Error('不应发布');}};
+  const options={directory:path.join(directory,'erp'),mediaDirectory:directory,store:{state:{drafts:[]}},preferences,adapter};
+  const service=createErpService(options);
+  const productCode='M10-TEST',rowId='row';
+  const preview=await service.makePreview({label:'M10',rows:[{rowId,folder:'商品',productCode,title:'Fixture product',englishTitle:'Fixture product',templateKey:'selected'}],
+    folders:[{name:'商品',files:[imageFile]}]});
+  const batch=service.prepare({previewId:preview.id,storeKey:'temu',executionMode:'publish',rows:preview.rows});
+  service.start(batch.id);
+  const {rows:[row]}=await waitForBatch(service,batch.id);
+  assert.equal(row.status,'needs-review');
+  assert.match(row.error,/模拟保存回执中断/);
+  assert.deepEqual(saveAttempts,[row.sku]);
+
+  const reconcile=()=>service.reconcile(batch.id,{rowId,checkNotSaved:true});
+  const listReads=()=>navigations.filter(entry=>entry.path.endsWith('/offline')).length;
+  const evidence=path.join(directory,'erp','runs',batch.id,productCode,'rejected-save-verification.json');
+  await assert.rejects(checkRejectedDraft({row,browserConfig}),/缺少本次保存的店铺和母稿绑定/);
+  await assert.rejects(checkRejectedDraft({store,row:{...row,draftId:'34567890'},browserConfig}),/已有草稿编号/);
+
+  // 原编辑页指向其他母稿时，与该保存尝试无关，即使其余字段相同也不能查证。
+  await original.evaluate(()=>history.replaceState(null,'','?id=23456789'));
+  await assert.rejects(reconcile(),/母稿|没有确认图片数量|原编辑/);
+  await original.evaluate(url=>history.replaceState(null,'',url),quoteUrl);
+  const setAttempt=token=>original.evaluate(value=>document.documentElement.dataset.workbenchAttempt=value,token);
+  await setAttempt('another-attempt');
+  await assert.rejects(reconcile(),/原编辑页.*本次保存记录不一致/);
+  await setAttempt(attemptToken);
+  const setAccount=account=>original.locator('.btn-user .user-name').evaluate((el,value)=>el.textContent=value,account);
+  await setAccount('other');
+  await assert.rejects(reconcile(),/登录账号.*绑定账号不一致/);
+  await setAccount('fixture');
+  assert.equal(listReads(),0);
+
+  // 原页状态满足校验时仍需读取待发布列表，发现相同 SKU 就保留待核对。
+  scenario.duplicateSku=row.sku;
+  await assert.rejects(reconcile(),/待发布已存在.*SKU/);
+  assert.equal(listReads(),1);
+  assert.equal(service.get(batch.id).rows[0].status,'needs-review');
+  assert.equal(fs.existsSync(evidence),false);
+  assert.throws(()=>service.start(batch.id),/待核对/);
+
+  scenario.duplicateSku=null;
+  scenario.pendingAccount='other';
+  await assert.rejects(reconcile(),/登录账号.*绑定账号不一致/);
+  scenario.pendingAccount=null;
+  scenario.pendingTotal=1;
+  await assert.rejects(reconcile(),/待发布列表.*无法完整核对/);
+  scenario.pendingTotal=null;
+  scenario.beforePendingResponse=()=>setAttempt('changed-during-check');
+  await assert.rejects(reconcile(),/原编辑页.*本次保存记录不一致/);
+  scenario.beforePendingResponse=null;
+  await setAttempt(attemptToken);
+  assert.equal(listReads(),4);
+  assert.equal(service.get(batch.id).rows[0].status,'needs-review');
+  assert.equal(fs.existsSync(evidence),false);
+
+  const stateFile=path.join(options.directory,'state.json');
+  const legacyState=JSON.parse(fs.readFileSync(stateFile,'utf8'));
+  const modern=await reconcile();
+  assert.equal(listReads(),5);
+  assert.equal(modern.rows[0].status,'failed');
+  assert.equal(modern.rows[0].saveRejection.confirmedNotSaved,true);
+
+  // 历史任务只保存单一 SKU 和原目标窗口，重启后仍可核对。
+  const legacyRow=legacyState.batches[batch.id].rows[0];
+  delete legacyRow.attemptToken;
+  delete legacyRow.skuCodes;
+  fs.writeFileSync(stateFile,JSON.stringify(legacyState));
+  await original.evaluate(()=>delete document.documentElement.dataset.workbenchAttempt);
+  const resumed=createErpService(options);
+  const checked=await resumed.reconcile(batch.id,{rowId,checkNotSaved:true});
+  assert.equal(listReads(),6);
+  assert.equal(checked.rows[0].status,'failed');
+  assert.equal(checked.rows[0].saveRejection.confirmedNotSaved,true);
+  assert.match(checked.rows[0].saveRejection.reason,/至少需要 3 张.*当前只有 1 张/);
+  const proof=JSON.parse(fs.readFileSync(evidence,'utf8'));
+  assert.equal(proof.pending.total,0);
+  assert.equal(proof.form.count,1);
+  assert.deepEqual(proof.form.skus,[row.sku]);
+  assert.equal(original.url(),quoteUrl);
+  assert.deepEqual(saveAttempts,[row.sku]);
+  assert.deepEqual(saves,[]);
+  assert.equal(publications,0);
+});
 
 test('历史快照仍逐张核对已记录图片，额外的 CDN 主图或详情图需要人工核对',async t=>{
   const f=await runnerFixture(t);
