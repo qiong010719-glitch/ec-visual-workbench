@@ -7,6 +7,7 @@ import {ReferenceLibrary,normalizeProduct,selectBrands,hash,categoryIdFrom,categ
 import {analyzeProduct,validateAnalysis} from '../src/reference-analysis.mjs';
 import {ApifyClient} from '../src/apify.mjs';
 import {ResearchService} from '../src/research.mjs';
+import {startWorkbench} from '../src/server.mjs';
 import {buildPlan,promptForSlot} from '../src/planner.mjs';
 import {designPatterns} from '../src/design-patterns.mjs';
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aEt8AAAAASUVORK5CYII=','base64');
@@ -191,4 +192,74 @@ test('restart pauses campaigns and resume reuses known run IDs',async t=>{
   first.library.state.campaigns.recover={id:'recover',kind:'collect',status:'running',input:{categoryUrls:[categoryUrl],budgetUsd:5,candidateLimit:100,download:false},runs:[{stage:'ranking-0',runId:'existing',status:'RUNNING'}],categories:[],warnings:[],completedProducts:[]};first.library.save();first.close();
   const recovered=new ResearchService(options);assert.equal(recovered.library.state.campaigns.recover.status,'paused');recovered.resume('recover');await recovered.current;
   assert.equal(recovered.library.state.campaigns.recover.status,'partial');assert.equal(recovered.library.state.campaigns.recover.runs.length,1);recovered.close();
+});
+
+test('M11：参考库独立下载及排队任务计入桌面忙碌状态，结束后恢复空闲',{timeout:15000},async t=>{
+  const tempRoot=fs.realpathSync(os.tmpdir());
+  const directory=fs.mkdtempSync(path.join(tempRoot,'workbench-research-busy-'));
+  const samples=['first','second'].map((name,index)=>{
+    const url='https://m.media-amazon.com/images/I/'+name+'.jpg';
+    return {
+      product:row('B00000000'+(index+1),{images:[url],aPlusContent:null}),
+      url,started:Promise.withResolvers(),finish:Promise.withResolvers()
+    };
+  });
+  let app;
+  t.after(async()=>{
+    try{
+      for(const sample of samples)sample.finish.resolve(png);
+      while(app?.research.active)await app.research.current;
+      if(app)await new Promise((resolve,reject)=>app.server.close(error=>error?reject(error):resolve()));
+    }finally{
+      assert.equal(path.dirname(fs.realpathSync(directory)),tempRoot);
+      fs.rmSync(directory,{recursive:true,force:true,maxRetries:3});
+      assert.equal(fs.existsSync(directory),false);
+    }
+  });
+  app=await startWorkbench(0,{
+    dataDirectory:directory,configuration:{WORKBENCH_FRESH:'true'},
+    researchOptions:{client:{configured:false},download:async url=>{
+      const sample=samples.find(item=>item.url===url);
+      assert.ok(sample,'所有图片均应使用本地下载替身');
+      sample.started.resolve();
+      return sample.finish.promise;
+    }}
+  });
+  const base='http://127.0.0.1:'+app.server.address().port;
+  const session=await fetch(base+'/api/session').then(response=>response.json());
+  async function request(route,body,expected=200){
+    const response=await fetch(base+route,body&&{
+      method:'POST',headers:{'Content-Type':'application/json','X-Workbench-Token':session.token},
+      body:JSON.stringify(body)
+    });
+    const value=await response.json();
+    assert.equal(response.status,expected,value.error);
+    return value;
+  }
+  async function checkBusy(busy){
+    const status=await request('/api/status');
+    assert.equal(status.active,0,'对照只运行参考库任务');
+    assert.equal(status.queued,0);
+    assert.equal(status.busy,busy,'系统状态接口');
+    assert.equal(app.isBusy(),busy,'桌面关窗调用');
+  }
+  await checkBusy(false);
+  await request('/api/research/import',{products:samples.map(sample=>sample.product)});
+  const products=await request('/api/research/products');
+  for(const [index,sample] of samples.entries()){
+    const product=products.find(item=>item.asin===sample.product.asin);
+    const task=await request('/api/research/jobs',{kind:'download',requestId:'m11-'+index,productIds:[product.id]},202);
+    assert.equal(task.status,index===0?'running':'queued');
+    if(index===0)await sample.started.promise;
+  }
+  await checkBusy(true);
+  samples[0].finish.resolve(png);
+  await samples[1].started.promise;
+  await checkBusy(true);
+  samples[1].finish.reject(new Error('模拟图片下载失败'));
+  await app.research.current;
+  await checkBusy(false);
+  const jobs=await request('/api/research/jobs');
+  assert.equal(jobs.find(job=>job.id==='m11-0').status,'completed');
+  assert.equal(jobs.find(job=>job.id==='m11-1').status,'partial');
 });

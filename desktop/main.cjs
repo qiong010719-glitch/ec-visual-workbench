@@ -45,7 +45,7 @@ else {
     window.webContents.session.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
     window.on('close',e=>{
       if(quitting)return;
-      if(workbench?.isBusy()){e.preventDefault();dialog.showMessageBox(window,{type:'info',message:'任务还在运行',detail:'请在工作台暂停任务并等当前商品完成，再关闭窗口。',buttons:['继续查看']});return;}
+      if(workbench?.isBusy()){e.preventDefault();dialog.showMessageBox(window,{type:'info',message:'任务还在运行',detail:'请等正在处理的任务结束或暂停后再关闭窗口。',buttons:['继续查看']});return;}
       quitting=true;workbench?.server.close();
     });
     await window.loadURL(origin+'/cockpit.html');

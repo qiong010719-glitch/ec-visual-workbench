@@ -15,6 +15,9 @@ export class ResearchService {
     for(const p of Object.values(this.library.state.products))if(p.analysis?.status==='running')p.analysis.status=p.analysis.images?.length?'partial':'failed';
     this.library.save();
   }
+  isBusy() {
+    return this.active!==null||this.pending.length>0;
+  }
   status() {
     const vision=visionSettings(this.configuration);
     return {...this.library.stats(),styleCollections:this.library.styleCollections(),apifyConfigured:this.client.configured,visionConfigured:!!(vision.base&&vision.key&&vision.model),active:this.active,queued:this.pending.length,defaultMarketplace:'amazon.com',focus:this.library.state.expansion?.focus||(this.library.state.expansion?'3C 多类目':'3C / 充电宝'),expansion:this.library.state.expansion?{id:this.library.state.expansion.id,scope:this.library.state.expansion.scope,budget:this.library.state.expansion.apifyBudget,collectionBlock:this.library.state.expansion.collectionBlock||null,categories:this.library.state.expansion.categories.map(c=>({id:c.id,label:c.label,observed:c.observed,verified:c.verified,brands:c.selection?.brands.length||0,products:c.selectedProductIds?.length||0,selectionComplete:c.selectionComplete,analysisStatus:c.analysisStatus||'pending'})),nextPhase:this.library.state.expansion.nextPhase}:null,rankingMethod:'同一类目榜单中按品牌汇总 1/排名，再取每品牌排名最好的 5 个不同款式；属于样本推算。'};
