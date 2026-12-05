@@ -40,6 +40,18 @@ test('设置标题可独立收展，保留未保存输入，并按深链接打�
     await page.locator('#imageApiKey').fill('fixture-unsaved-image-key');
     await connectionHeading.focus();
     await connectionHeading.press('Enter');
+    const steps = [
+      ['browserSettings', /^第\s*1\s*步\s*准备浏览器$/, '#browserDefault', ['browserForm']],
+      ['erpSettings', /^第\s*2\s*步\s*登录\s*ERP$/, '#resetErp', ['erpForm']],
+      ['storeSettings', /^第\s*3\s*步\s*选择上架方式$/, '#newCollectionStore', ['collectionStoreForm', 'storeForm']]
+    ];
+    for (const [id, title, action, forms] of steps) {
+      const section = connections.locator(`section#${id}`);
+      await section.waitFor({state:'visible'});
+      await section.getByRole('heading', {name:title}).waitFor({state:'visible'});
+      await section.locator(action).waitFor({state:'visible'});
+      assert.deepEqual(await section.locator('form').evaluateAll(items => items.map(form => form.id).sort()), forms);
+    }
     await page.locator('#newCollectionStore').click();
     const storeName = page.locator('#collectionStoreForm [name="storeName"]');
     await storeName.fill('待保存的测试店铺');

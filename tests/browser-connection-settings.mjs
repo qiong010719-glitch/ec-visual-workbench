@@ -188,6 +188,7 @@ try{
     await page.locator('#browserForm button.primary').click();
     await fixture.wait('/api/settings',settings=>settings.browsers[0].debugPort===9344);
     assert.equal((await fixture.api('/api/settings')).browsers[0].connectionMode,'dedicated','port editing is an explicit switch to a dedicated profile');
+    await page.locator('#chromePortStatus.saved').filter({hasText:'9344'}).waitFor();
     assert.equal(await erpRow(page,first.key).locator('.last-check.success').count(),0,'browser change must invalidate login proof');
     assert.deepEqual(storeIdentity(await fixture.api('/api/settings')),[]);
     await screenshotSizes(h,'configured');

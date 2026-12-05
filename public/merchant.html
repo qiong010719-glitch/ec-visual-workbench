@@ -101,16 +101,16 @@
           <button type="button" class="primary" id="setupNext">开始配置</button>
         </div>
         <nav id="setupSteps" aria-label="连接步骤">
-          <a href="#browserSettings"><span class="setup-number" aria-hidden="true">1</span><span><strong>准备浏览器</strong><small id="browserStepStatus">读取中</small></span></a>
-          <a href="#erpSettings"><span class="setup-number" aria-hidden="true">2</span><span><strong>登录 ERP</strong><small id="erpStepStatus">读取中</small></span></a>
-          <a href="#storeSettings"><span class="setup-number" aria-hidden="true">3</span><span><strong>选择上架方式</strong><small id="storeStepStatus">按商品来源选择</small></span></a>
+          <a href="#browserSettings">准备浏览器</a>
+          <a href="#erpSettings">登录 ERP</a>
+          <a href="#storeSettings">选择上架方式</a>
         </nav>
       </div>
 
-      <section class="panel setup-panel" id="browserSettings" aria-labelledby="browserTitle">
+      <section class="setup-panel" id="browserSettings" aria-labelledby="browserTitle">
         <div class="section-heading">
-          <div><h2 id="browserTitle">连接 Chrome 浏览器</h2><p>推荐使用已打开的 Chrome，在同一浏览器中新开工作窗口，复用店小秘登录和采集插件。</p></div>
-          <span class="section-step">第 1 步</span>
+          <h3 id="browserTitle"><span class="section-step">第 1 步</span> 准备浏览器</h3>
+          <span class="step-status" id="browserStepStatus">读取中</span>
         </div>
         <div id="browserList"></div>
         <p id="browserStatus" class="muted" role="status"></p>
@@ -133,10 +133,10 @@
         </details>
       </section>
 
-      <section class="panel setup-panel" id="erpSettings" aria-labelledby="erpTitle">
+      <section class="setup-panel" id="erpSettings" aria-labelledby="erpTitle">
         <div class="section-heading">
-          <div><h2 id="erpTitle">连接并登录 ERP</h2><p>选择账号绑定的浏览器，复用其中已有的店小秘登录；需要登录时在工作窗口中完成，再检查账号是否正确。</p></div>
-          <span class="section-step">第 2 步</span>
+          <h3 id="erpTitle"><span class="section-step">第 2 步</span> 登录 ERP</h3>
+          <span class="step-status" id="erpStepStatus">读取中</span>
         </div>
         <div id="erpList"></div>
         <div class="section-tools"><button id="resetErp" type="button">新增 ERP 账号</button></div>
@@ -166,10 +166,10 @@
         </details>
       </section>
 
-      <section class="panel setup-panel" id="storeSettings" aria-labelledby="storeSettingsTitle">
+      <section class="setup-panel" id="storeSettings" aria-labelledby="storeSettingsTitle">
         <div class="section-heading">
-          <div><h2 id="storeSettingsTitle">选择上架方式</h2><p>根据商品来源进入对应流程，使用该 ERP 账号下的店铺。</p></div>
-          <span class="section-step">第 3 步</span>
+          <h3 id="storeSettingsTitle"><span class="section-step">第 3 步</span> 选择上架方式</h3>
+          <span class="step-status" id="storeStepStatus">按商品来源选择</span>
         </div>
         <div class="listing-paths">
           <div class="listing-path">
