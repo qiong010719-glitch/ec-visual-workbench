@@ -47,7 +47,7 @@ page.on('pageerror',error=>errors.push(error.message));
 await page.route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort());
 const field=name=>page.locator('#browserForm [name="'+name+'"]'),idle=()=>page.waitForFunction(()=>!document.getElementById('savedChromeWindow').disabled);
 try{
-  await page.goto(base+'/settings');await page.locator('[data-browser-edit="chrome-old"]').click();
+  await page.goto(base+'/settings#browserSettings');await page.locator('[data-browser-edit="chrome-old"]').click();
   assert.equal(await field('connectionMode').inputValue(),'dedicated','old saved configs do not silently change modes');
   assert.equal(await field('debugPort').inputValue(),'9233');assert.equal(await field('executable').inputValue(),'C:\\Fixture\\chrome.exe');
   assert.match(await page.textContent('#browserList'),/原专用窗口 · 端口 9233/);
@@ -87,7 +87,7 @@ try{
   assert.equal(requests.at(-1).body.erpKey,newErp.key);
   for(const width of [1440,390]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`${width}px overflow`);}
   await context.close();settings=initial();const migration=await browser.newPage();
-  migration.on('pageerror',error=>errors.push(error.message));await migration.goto(base+'/settings');
+  migration.on('pageerror',error=>errors.push(error.message));await migration.goto(base+'/settings#browserSettings');
   const beforeMigration=requests.length;await migration.click('[data-browser-reuse="chrome-old"]');
   assert.equal(requests.length,beforeMigration);assert.match(await migration.textContent('#chromeImpactHint'),/1 条 ERP/);
   await migration.click('#saveChromeWindow');await migration.waitForFunction(()=>!document.getElementById('settingsPage').inert);
@@ -99,7 +99,7 @@ try{
   assert.deepEqual(requests.slice(beforeMigration).map(r=>r.path),['/api/settings/chrome/save','/api/temu/erp/open-login']);
   assert.equal(requests.at(-1).body.erpKey,'erp-old');
   await migration.close();settings={...initial(),browsers:[],erpConnections:[]};const fresh=await browser.newPage();
-  fresh.on('pageerror',error=>errors.push(error.message));await fresh.goto(base+'/settings');await fresh.locator('#browserDefault').waitFor();const beforeDefault=requests.length;await fresh.click('#browserDefault');await fresh.getByText('当前 Chrome · 复用当前 Chrome',{exact:true}).first().waitFor();
+  fresh.on('pageerror',error=>errors.push(error.message));await fresh.goto(base+'/settings#browserSettings');await fresh.locator('#browserDefault').waitFor();const beforeDefault=requests.length;await fresh.click('#browserDefault');await fresh.getByText('当前 Chrome · 复用当前 Chrome',{exact:true}).first().waitFor();
   assert.deepEqual(requests.slice(beforeDefault).map(r=>r.path),['/api/settings/chrome/save']);assert.equal(settings.browsers.length,1);assert.equal(settings.browsers[0].connectionMode,'existing');assert.ok(!Object.hasOwn(settings.browsers[0],'debugPort'));
   assert.deepEqual(errors,[]);
   console.log('Existing Chrome UI passed: explicit legacy migration retains the ERP binding, existing defaults, dedicated compatibility, hidden port/path, correct payloads, drafts across mode changes/reload, no implicit connection or fallback, and 390/1440px widths. All connection replies are local fixtures.');

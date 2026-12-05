@@ -116,7 +116,7 @@ try{
   current=await harness('fresh');
   {
     const h=current,{page,fixture,calls,control}=h;
-    await page.goto(fixture.base+'/settings');
+    await page.goto(fixture.base+'/settings#browserSettings');
     await page.locator('#browserDefault').waitFor();
     assert.equal(await page.locator('#setupNext').isHidden(),true,'fresh setup has one primary start action');
     assert.equal(await page.locator('#browserEditor').evaluate(element=>element.open),false);
@@ -148,13 +148,16 @@ try{
     assert.equal((await fixture.api('/api/settings')).erpConnections.length,1,'rapid submit must not create duplicate accounts');
     assert.ok(first.name.trim(),'optional alias must get a usable name');
     assert.equal(first.expectedAccount,'fixture-new-account');
+    assert.equal(await page.locator('#connectionOverview').innerText(),'浏览器已配置 · ERP 登录待检查');
     assert.equal(await erpRow(page,first.key).locator('.last-check.success').count(),0,'saved/opened is not verified');
     checks.push('first use saves existing Chrome without probes or a port; new ERP uses that binding and repeated submit saves/opens once');
 
     for(const mode of ['matched','mismatch','unverified','logged-out','error'])await checked(h,first.key,mode);
     assert.ok(calls.checks.every(call=>call.browserKey===defaultChrome.key&&call.connectionMode==='existing'),'login checks must retain the existing-Chrome binding');
     await checked(h,first.key,'matched');
+    assert.equal(await page.locator('#connectionOverview').innerText(),'浏览器已配置 · ERP 已核实 1/1 个账号');
     await page.reload();await erpRow(page,first.key).waitFor();
+    assert.equal(await page.locator('#connectionOverview').innerText(),'浏览器已配置 · ERP 登录待检查');
     assert.equal(await erpRow(page,first.key).locator('.last-check.success').count(),0,'refresh cannot restore login verification');
     checks.push('explicit check distinguishes matched login, wrong account, logged out and connection failure; reload expires proof');
 
@@ -196,7 +199,7 @@ try{
   {
     const h=current,{page,fixture,calls,control}=h;
     const before=storeIdentity(h.initial),erpA=h.initial.erpConnections[0],erpB=h.initial.erpConnections[1];
-    await page.goto(fixture.base+'/settings');
+    await page.goto(fixture.base+'/settings#browserSettings');
     await erpRow(page,erpA.key).waitFor();
     assert.equal(await page.locator('#storeEditor').isHidden(),true);
     assert.equal(await page.locator('#erpEditor').evaluate(element=>element.open),false);

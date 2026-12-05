@@ -41,7 +41,7 @@ try{
     }
     return route.continue();
   });
-  await page.goto(fixture.base+'/settings');await page.locator('[data-secret-status="APIFY_API_TOKEN"]').filter({hasText:'未配置'}).waitFor();
+  await page.goto(fixture.base+'/settings');await page.locator('#modelSettings > summary').click();await page.locator('[data-secret-status="APIFY_API_TOKEN"]').filter({hasText:'未配置'}).waitFor();
   assert.equal(await page.locator('.workbench-nav [data-workspace-entry="settings"]').innerText(),'设置');
   assert.equal(await page.locator('#nav-rating,#nav-partners,#view-partners').count(),0);
   assert.deepEqual(await page.locator('.service-key-heading h3').allTextContents(),['生图密钥','文字密钥','视频密钥','链接分析密钥']);
@@ -55,6 +55,7 @@ try{
   for(const [name,value] of Object.entries(keys))assert.equal(await field(name).inputValue(),value,'failed save preserves typed key');
   await page.locator('#modelForm button[type="submit"]').click();await page.locator('#notice').filter({hasText:'配置已保存在本机。'}).waitFor();await idle();
   await assertPreviews(previews);
+  assert.equal(await page.locator('#serviceKeysOverview').innerText(),'已配置 4/4 项');
   for(const name of Object.keys(keys))assert.equal(await page.locator(`[data-secret-status="${name}"]`).innerText(),'已保存');
   assert.equal(fixture.app.research.client.token,keys.APIFY_API_TOKEN,'saving immediately configures the existing link-grab client');
   const settings=await fixture.api('/api/settings');
@@ -72,7 +73,7 @@ try{
   assert.equal(fixture.app.research.client.token,keys.APIFY_API_TOKEN,'blank link key preserves saved token');
   await assert.rejects(fixture.api('/api/settings',{revision:(await fixture.api('/api/settings')).revision,models:{PLANNER_BASE_URL:'https://changed.invalid',PLANNER_API_KEY:'must-not-save'}}),/网站内置/);
   const after=await fixture.api('/api/settings');assert.equal(after.revision,settings.revision+1);assert.deepEqual({browsers:after.browsers,erpConnections:after.erpConnections,stores:after.stores},bindings);
-  await page.reload();await page.locator('[data-secret-status="APIFY_API_TOKEN"]').filter({hasText:'已保存'}).waitFor();
+  await page.reload();await page.locator('#modelSettings > summary').click();await page.locator('[data-secret-status="APIFY_API_TOKEN"]').filter({hasText:'已保存'}).waitFor();
   await assertPreviews(updated);
   const dom=await page.content();
   const storage=await page.evaluate(()=>JSON.stringify({local:{...localStorage},session:{...sessionStorage}}));
@@ -80,7 +81,7 @@ try{
     assert.equal(storage.includes(value),false);assert.equal(dom.includes(value),false);
   }
   for(const theme of ['dark','light']){
-    await page.evaluate(theme=>{localStorage.setItem('commerce-cockpit-appearance',JSON.stringify({theme,accent:'ocean'}));},theme);await page.reload();
+    await page.evaluate(theme=>{localStorage.setItem('commerce-cockpit-appearance',JSON.stringify({theme,accent:'ocean'}));},theme);await page.reload();await page.locator('#modelSettings > summary').click();
     await page.locator('[data-secret-status="APIFY_API_TOKEN"]').filter({hasText:'已保存'}).waitFor();
     for(const width of [1440,390]){
       await page.setViewportSize({width,height:1100});

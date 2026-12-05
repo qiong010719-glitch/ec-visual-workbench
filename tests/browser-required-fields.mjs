@@ -32,7 +32,7 @@ try {
       assert.equal(await control.evaluate(starCount), 1, path + ' ' + await control.evaluate(el => el.id || el.name));
     }
   }
-  await visit('/settings');
+  await visit('/settings#browserSettings');
   await page.locator('#browserEditor > summary').click();
   await page.locator('#newChromeWindow').click();
   await check('#chromeConnectionMode', 1);

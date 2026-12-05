@@ -61,7 +61,7 @@ try{
   const pending=(await f.api('/api/products'))[0];assert.notEqual(pending.id,task.id);
 
   // Change the actual saved ERP binding using the settings page, not the listing UI.
-  await settings.goto(f.base+'/settings');await settings.click(`[data-erp-edit="${bitErp}"]`);
+  await settings.goto(f.base+'/settings#erpSettings');await settings.click(`[data-erp-edit="${bitErp}"]`);
   await settings.selectOption('#erpForm [name=browserKey]',chrome.key);
   const saved=settings.waitForResponse(r=>r.url()===f.base+'/api/settings'&&r.request().method()==='POST');
   await settings.click('#erpForm button.primary');assert.equal((await saved).status(),200);await focus();

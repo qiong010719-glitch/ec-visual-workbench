@@ -19,7 +19,7 @@ const context=await browser.newContext({viewport:{width:1440,height:1000}}),page
 page.on('pageerror',error=>errors.push(error.message));page.on('dialog',dialog=>dialog.accept());
 await context.route('**/*',route=>{if(new URL(route.request().url()).origin!==base){external.push(route.request().url());return route.abort();}return route.continue();});
 try{
-  await page.goto(base+'/settings');await page.locator('#resetStore').click();
+  await page.goto(base+'/settings#storeSettings');await page.locator('#resetStore').click();
   const form=page.locator('#storeForm');
   await form.locator('[name="platform"]').selectOption('amazon');
   await form.locator('[name="expectedStore"]').fill('Amazon fixture store');

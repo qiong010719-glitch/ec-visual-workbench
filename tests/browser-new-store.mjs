@@ -9,7 +9,7 @@ try{
   const initial=await f.api('/api/settings');
   f.app.preferences.update({revision:initial.revision,stores:[initial.stores[0]]});
   const before=await f.api('/api/settings'),first=before.stores[0];
-  await page.goto(f.base+'/settings');
+  await page.goto(f.base+'/settings#storeSettings');
   await page.locator('[data-store-edit="merchant-ca"]').click();
   assert.match(await page.locator('#storeEditorTitle').textContent(),/编辑店铺.*独立店铺1/);
   await page.locator('#addTemplate').click();

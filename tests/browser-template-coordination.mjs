@@ -4,7 +4,7 @@ import {merchantFixture} from './merchant-fixture.mjs';
 import {sourceStep,storeIdle} from './merchant-ui.mjs';
 const f=await merchantFixture(),browser=await chromium.launch({channel:'msedge',headless:true}),page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
 try{
- await page.goto(f.base+'/settings');await page.click('[data-store-edit="merchant-ca"]');assert.equal(await page.locator('.mother-editor:visible').count(),0);assert.equal(await page.locator('#templateInputs select').count(),0);
+ await page.goto(f.base+'/settings#storeSettings');await page.click('[data-store-edit="merchant-ca"]');assert.equal(await page.locator('.mother-editor:visible').count(),0);assert.equal(await page.locator('#templateInputs select').count(),0);
  await page.click('#addTemplate');const row=page.locator('[data-template="2"]'),field=n=>row.locator(`[data-field="${n}"]`);await field('name').fill('狮子山');await field('draftId').fill('https://www.dianxiaomi.com/web/popTemu/edit?id=220114595117160176');
  f.invalidMothers.add('220114595117160176');await row.locator('[data-check-template]').click();await storeIdle(page);assert.match(await row.locator('[data-template-status]').textContent(),/不属于当前店铺|库存/);assert.equal(await row.locator('.mother-editor').isVisible(),true);
  await row.locator('[data-open-template]').click();await storeIdle(page);assert.equal(f.motherOpens.at(-1).draftId,'220114595117160176');f.invalidMothers.clear();await row.locator('[data-check-template]').click();await storeIdle(page);assert.match(await row.locator('[data-binding-state]').textContent(),/已校验.*待保存/);assert.equal(await row.locator('.mother-editor').isVisible(),false);

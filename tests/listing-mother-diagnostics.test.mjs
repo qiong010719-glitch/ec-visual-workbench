@@ -19,7 +19,7 @@ test('L01：设置保留母稿校验的多项原因，并在详情和提示中�
     await context.route('**/*',route=>new URL(route.request().url()).origin===fixture.base?route.continue():route.abort());
     const page=await context.newPage();
     const saved=await fixture.api('/api/settings');
-    await page.goto(fixture.base+'/settings');
+    await page.goto(fixture.base+'/settings#storeSettings');
     await page.locator('[data-store-edit="merchant-ca"]').click();
     await sourceStep(page,0);
     const row=motherRow(page,0);

@@ -5,7 +5,7 @@ import {sourceStep,storeIdle} from './merchant-ui.mjs';
 let hold,release,fail=false;
 const f=await merchantFixture({erpAdapter:{validateMother:async({store})=>{if(hold)await hold;if(fail)throw Error('模拟连接中断');return {valid:true,issues:[],sourceMode:'product',draftId:store.draftId,sourceTitle:'读取到的商品',shippingTemplate:'加拿大',checkedAt:new Date().toISOString()};}}}),browser=await chromium.launch({channel:'msedge',headless:true}),page=await browser.newPage();
 try{
- await page.goto(f.base+'/settings');await page.click('[data-store-edit="merchant-ca"]');await page.click('#addTemplate');const row=page.locator('[data-template="2"]'),field=n=>row.locator(`[data-field="${n}"]`);
+ await page.goto(f.base+'/settings#storeSettings');await page.click('[data-store-edit="merchant-ca"]');await page.click('#addTemplate');const row=page.locator('[data-template="2"]'),field=n=>row.locator(`[data-field="${n}"]`);
  const link='https://www.dianxiaomi.com/web/popTemu/edit?id=220114595118926212';await field('name').fill('尚未保存');await field('draftId').fill(link);await row.locator('[data-open-template]').click();await storeIdle(page);
  await page.reload();await row.waitFor();assert.equal(await field('draftId').inputValue(),link);assert.equal(await field('name').inputValue(),'尚未保存');assert.equal(await row.locator('select').count(),0);
  hold=new Promise(r=>release=r);await row.locator('[data-check-template]').click();await page.waitForFunction(()=>document.querySelector('#storeForm').inert);

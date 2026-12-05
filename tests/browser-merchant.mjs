@@ -57,7 +57,7 @@ try{
   await page.click('#backToGeneration');await page.locator('#generationPanel').waitFor();assert.equal(await page.locator('[data-title="englishTitle"]').count(),4);
   await page.click('#newBatch');await page.reload();await page.locator('#intake').waitFor();assert.equal(await page.locator('#productInputs [data-product]').count(),0,'new batch must not restore a stale execution');
   await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.setViewportSize({width:1440,height:1000});
-  await page.goto(f.base+'/settings');await page.locator('#storeList .config-row').nth(1).waitFor();
+  await page.goto(f.base+'/settings#storeSettings');await page.locator('#storeList .config-row').nth(1).waitFor();
   await page.locator('[data-store-edit="merchant-other"]').click();await page.locator('#storeForm input[name="expectedStore"]').fill('商家自己的第二家店');await page.locator('#saveStore').click();
   await page.locator('#storeList').getByText('商家自己的第二家店 · 加拿大站').waitFor();await page.reload();await page.locator('#storeList').getByText('商家自己的第二家店 · 加拿大站').waitFor();
   await page.locator('#browserForm [name="type"]').selectOption('chrome');assert.ok(await page.locator('#browserForm [name="debugPort"]').isVisible());assert.equal(await page.locator('#browserForm [name="browserId"]').isVisible(),false);

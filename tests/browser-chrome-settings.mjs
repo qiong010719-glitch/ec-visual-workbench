@@ -55,13 +55,13 @@ await page.addInitScript(()=>{window.fixtureSettingsEvents=[];window.addEventLis
 const input=(form,name)=>page.locator('#'+form+' [name="'+name+'"]');
 const idle=()=>page.waitForFunction(()=>!document.getElementById('savedChromeWindow').disabled);
 try{
-  await page.goto(base+'/settings');await page.waitForFunction(()=>document.getElementById('savedChromeWindow').value==='chrome-main');
+  await page.goto(base+'/settings#browserSettings');await page.waitForFunction(()=>document.getElementById('savedChromeWindow').value==='chrome-main');
   await page.locator('[data-browser-edit="chrome-main"]').click();
   await page.locator('#resetErp').click();
   await page.locator('#erpAdvanced > summary').evaluate(element=>{element.parentElement.open=true;});
   await page.locator('#resetStore').click();
   assert.equal(await input('browserForm','debugPort').inputValue(),'9222');assert.match(await page.textContent('#erpList'),/主账号窗口 · 端口 9222/);
-  assert.equal(await input('modelForm','SUANZHOU_IMAGE_BASE_URL').count(),0);await input('modelForm','SUANZHOU_IMAGE_API_KEY').fill('fixture-only-unsaved-key');
+  assert.equal(await input('modelForm','SUANZHOU_IMAGE_BASE_URL').count(),0);await page.locator('#modelSettings > summary').click();await input('modelForm','SUANZHOU_IMAGE_API_KEY').fill('fixture-only-unsaved-key');
   await input('erpForm','name').fill('未保存 ERP 草稿');await input('erpForm','browserKey').selectOption('chrome-spare');await input('erpForm','expectedAccount').fill('unsaved-account');
   await input('storeForm','expectedStore').fill('未保存店铺资料');
   await page.selectOption('#savedChromeWindow','chrome-spare');assert.equal(await input('browserForm','debugPort').inputValue(),'9333');assert.equal(await input('browserForm','key').inputValue(),'chrome-spare');

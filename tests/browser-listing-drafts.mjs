@@ -11,7 +11,7 @@ const context=await browser.newContext({viewport:{width:1440,height:1000}}),page
 const output=path.resolve('tests/results/listing-drafts');fs.mkdirSync(output,{recursive:true});
 page.on('pageerror',error=>errors.push(error.message));
 const listingReady=()=>page.waitForLoadState('networkidle');
-const settings=async()=>{await page.locator('.workbench-nav a[href="/settings"]').click();await page.locator('#modelForm').waitFor();};
+const settings=async()=>{await page.locator('.workbench-nav a[href="/settings"]').click();await page.locator('#connectionSettings > summary').click();};
 const listing=async()=>{await page.locator('.workbench-nav a[href="/temu/listings"]').click();await listingReady();};
 const roundTrip=async()=>{await settings();await listing();};
 const intake=()=>page.evaluate(()=>({

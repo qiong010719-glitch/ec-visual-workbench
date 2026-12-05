@@ -18,7 +18,7 @@ async function save(){
 }
 async function savedTemplates(){return (await f.api('/api/settings')).stores.find(s=>s.key==='merchant-ca').templates;}
 try{
-  await page.goto(f.base+'/settings');
+  await page.goto(f.base+'/settings#storeSettings');
   await page.locator('[data-store-edit="merchant-ca"]').click();
   await sourceStep(page,0);await field(0,'draftId').fill(firstId);
   await sourceStep(page,1);await field(1,'draftId').fill(link(secondId));

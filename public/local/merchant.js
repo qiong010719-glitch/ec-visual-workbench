@@ -52,11 +52,25 @@
     $('browserStepStatus').textContent=browsers.length?'已配置':'待准备';
     $('erpStepStatus').textContent=verified.length?'本次已核实 '+verified.length+' 个账号':accounts.length?'已保存 · 待检查':'待连接';
     $('storeStepStatus').textContent=(settings.collectionStores?.length||settings.stores.length)?`${settings.collectionStores?.length||0} 家采集店铺 · ${settings.stores.length} 家做图店铺`:'按上架方式配置';
-    const next=$('setupNext');next.hidden=false;
-    if(!browsers.length){$('setupSummary').textContent='先连接当前 Chrome，再绑定你的 ERP 账号。';next.textContent='使用当前 Chrome';next.dataset.next='browser';}
-    else if(!supported.length){$('setupSummary').textContent='浏览器配置已保存。接下来连接店小秘账号，完成登录。';next.textContent='连接 ERP 账号';next.dataset.next='erp';}
-    else if(!verified.length){$('setupSummary').textContent='账号配置已保存。打开登录窗口后，点击“检查登录”确认本次连接。';next.textContent='查看账号与登录';next.dataset.next='login';}
-    else{$('setupSummary').textContent='本次已核实账号登录。按你的业务选择采集商品上架，或配置做图店铺。';next.textContent='选择上架方式';next.dataset.next='store';}
+    const next=$('setupNext'),summary=$('setupSummary'),overview=$('connectionOverview');
+    if(!browsers.length){
+      overview.textContent='下一步：连接浏览器';
+      summary.textContent='先连接当前 Chrome，再绑定你的 ERP 账号。';
+      next.textContent='使用当前 Chrome';next.dataset.next='browser';
+    }else if(!supported.length){
+      overview.textContent='浏览器已配置 · 下一步：连接店小秘账号';
+      summary.textContent='浏览器配置已保存。接下来连接店小秘账号，完成登录。';
+      next.textContent='连接 ERP 账号';next.dataset.next='erp';
+    }else if(!verified.length){
+      overview.textContent=supported.some(erp=>checkedConnection(erp)?.error)
+        ?'浏览器已配置 · ERP 登录需复查':'浏览器已配置 · ERP 登录待检查';
+      summary.textContent='账号配置已保存。打开登录窗口后，点击“检查登录”确认本次连接。';
+      next.textContent='查看账号与登录';next.dataset.next='login';
+    }else{
+      overview.textContent=`浏览器已配置 · ERP 已核实 ${verified.length}/${supported.length} 个账号`;
+      summary.textContent='本次已核实账号登录。按你的业务选择采集商品上架，或配置做图店铺。';
+      next.textContent='选择上架方式';next.dataset.next='store';
+    }
     next.hidden=!browsers.length;
     const step=!browsers.length?'#browserSettings':!verified.length?'#erpSettings':'#storeSettings';
     for(const link of $('setupSteps').querySelectorAll('a')){if(link.getAttribute('href')===step)link.setAttribute('aria-current','step');else link.removeAttribute('aria-current');}
@@ -75,13 +89,17 @@
   }
   function renderSettings(){
     $('erpForm').elements.provider.querySelector('[value="miaoshou"]').disabled=!settings.erpProviders?.some(p=>p.id==='miaoshou');
-    for(const badge of document.querySelectorAll('[data-secret-status]')){
+    const keyBadges=$('modelForm').querySelectorAll('[data-secret-status]');
+    let configuredKeys=0;
+    for(const badge of keyBadges){
       const name=badge.dataset.secretStatus;
       const configured=!!settings.models[name+'Configured'];
+      if(configured)configuredKeys++;
       const input=$('modelForm').elements.namedItem(name);
       input.placeholder=configured ? (settings.models[name+'Preview'] || '已保存，输入新密钥可替换') : '请输入密钥';
       badge.textContent=configured?'已保存':'未配置';badge.dataset.configured=String(configured);
     }
+    $('serviceKeysOverview').textContent=`已配置 ${configuredKeys}/${keyBadges.length} 项`;
     $('modelStatus').textContent='已保存仅表示密钥已配置，服务可用性以实际调用结果为准。';
     $('browserList').innerHTML=chromeBrowsers().map(b=>`<div class="config-row"><div><strong>${escape(chromeLabel(b))}</strong><small>${existingChrome(b)?'复用已打开的 Chrome 登录和插件 · 连接时由 Chrome 授权':'独立配置窗口 · 保留该窗口自己的登录和插件'}</small></div><div>${!existingChrome(b)&&!chromeBrowsers().some(existingChrome)?`<button data-browser-reuse="${escape(b.key)}">改用当前 Chrome</button>`:''}<button data-browser-edit="${escape(b.key)}">调整设置</button><details class="row-more"><summary>更多</summary><button data-browser-check="${escape(b.key)}">检查连接</button><button data-browser-remove="${escape(b.key)}">删除</button></details></div></div>`).join('');
     $('storeList').innerHTML=settings.stores.map(s=>`<div class="config-row"><div><strong>${escape(s.expectedStore)} · ${escape(s.expectedSite)}</strong><small>${escape(settings.erpConnections.find(e=>e.key===s.erpKey)?.name||'账号待配置')} · ${s.platform==='amazon'?'Amazon · 自动发布待接入':s.templates.length+' 个商品母稿'+(s.templates.some(t=>!t.verifiedAt)?' · 需要校验':'')}</small></div><div><button data-store-edit="${escape(s.key)}">编辑</button><details class="row-more"><summary>更多</summary><button data-store-remove="${escape(s.key)}">删除</button></details></div></div>`).join('')||'<p class="muted">做图或导入成品图片上架时，在这里添加店铺和参考商品。采集商品使用上方的采集箱店铺绑定。</p>';
@@ -137,7 +155,20 @@
     void action(button,async()=>{await saveSettings({collectionStores:(settings.collectionStores||[]).filter(store=>store.key!==button.dataset.collectionRemove)});if($('collectionStoreForm').elements.key.value===button.dataset.collectionRemove){$('collectionStoreForm').reset();$('collectionStoreForm').hidden=true;}rememberCollectionEditor();notice('已移除采集箱店铺绑定，历史任务记录保留。');});
   };
 
-  function reveal(id){const element=$(id);if(element.tagName==='DETAILS')element.open=true;else element.hidden=false;element.scrollIntoView({block:'start',behavior:'instant'});}
+  function positionSettingsTarget(element){
+    const group=element.closest('.settings-group');
+    if(!group)return;
+    group.setAttribute('data-positioning','');
+    for(let detail=element.closest('details');detail;detail=detail.parentElement.closest('details'))detail.open=true;
+    element.scrollIntoView({block:'start',behavior:'instant'});
+    group.removeAttribute('data-positioning');
+  }
+  function showSettingsFragment(){
+    const target=$(location.hash.slice(1));
+    if(target)positionSettingsTarget(target);
+  }
+  window.addEventListener('hashchange',showSettingsFragment);
+  function reveal(id){const element=$(id);element.hidden=false;positionSettingsTarget(element);}
   function rememberConnections(){
     if(!settings)return;
     try{localStorage.setItem(connectionStorage,JSON.stringify({revision:settings.revision,browser:formValue($('browserForm')),erp:formValue($('erpForm')),browserOpen:$('browserEditor').open,erpOpen:$('erpEditor').open,advanced:$('erpAdvanced').open}));}catch{}
@@ -306,7 +337,7 @@
   }
   function focusStoreDetails(){
     $('storeEditor').hidden=false;
-    $('storeForm').scrollIntoView({block:'start',behavior:'instant'});
+    positionSettingsTarget($('storeForm'));
     focusField($('storeForm').elements.expectedStore);
   }
   function continueStore(){
@@ -362,7 +393,7 @@
     templates=Array.from($('templateInputs').querySelectorAll('[data-template]'),row=>({...templates[Number(row.dataset.template)],name:row.querySelector('[data-field="name"]').value,draftId:row.querySelector('[data-field="draftId"]').value}));
   }
   const storeEditorValue=()=>JSON.stringify({fields:formValue($('storeForm')),templates:templates.map(t=>({key:t.key,name:t.name,draftId:t.draftId}))});
-  function rememberEditor(){collectTemplates();$('resumeStore').hidden=!$('storeEditor').hidden||storeEditorValue()===storeBaseline;try{localStorage.setItem(editorStorage,JSON.stringify({revision:settings.revision,fields:formValue($('storeForm')),templates,steps:Object.fromEntries(templateSteps),storeStep,open:!$('storeEditor').hidden,baseline:storeBaseline,scrollY:window.scrollY}));}catch{}}
+  function rememberEditor(){collectTemplates();$('resumeStore').hidden=!$('storeEditor').hidden||storeEditorValue()===storeBaseline;try{localStorage.setItem(editorStorage,JSON.stringify({revision:settings.revision,fields:formValue($('storeForm')),templates,steps:Object.fromEntries(templateSteps),storeStep,open:!$('storeEditor').hidden,baseline:storeBaseline}));}catch{}}
   function restoreEditor(){
     try{const saved=JSON.parse(localStorage.getItem(editorStorage)||sessionStorage.getItem(editorStorage)||'null');if(!saved||saved.revision!==settings.revision||!Array.isArray(saved.templates)||saved.templates.some(t=>typeof t.key!=='string'))return false;
       for(const el of $('storeForm').elements)if(el.name&&Object.hasOwn(saved.fields,el.name))el.value=saved.fields[el.name];templates=saved.templates;
@@ -371,7 +402,7 @@
       $('storeEditor').hidden=saved.open===false||saved.open===undefined&&!saved.fields.expectedStore&&!templates.some(t=>t.name||t.draftId);
       paintTemplates();storeBaseline=saved.baseline||storeEditorValue();
       $('resumeStore').hidden=!$('storeEditor').hidden||storeEditorValue()===storeBaseline;
-      if(!$('storeEditor').hidden)requestAnimationFrame(()=>window.scrollTo(0,saved.scrollY||0));return true;
+      return true;
     }catch{return false;}
   }
   window.addEventListener('beforeunload',()=>{if(settings){rememberEditor();rememberConnections();}});
@@ -424,8 +455,17 @@
   (async()=>{try{
     token=(await api('/api/session')).token;settings=await api('/api/settings');renderSettings();
     try{const saved=JSON.parse(localStorage.getItem(collectionEditorStorage)||'null');if(collectionFeaturesReady()&&saved?.revision===settings.revision){for(const field of $('collectionStoreForm').elements)if(field.name&&Object.hasOwn(saved.fields||{},field.name))field.value=saved.fields[field.name];$('collectionStoreForm').hidden=!saved.open;collectionSiteHint();}}catch{}
-    if(new URLSearchParams(location.search).get('newStore')==='1'){resetStore();focusStoreDetails();rememberEditor();history.replaceState(null,'','/settings#storeSettings');}
-    else if(!restoreEditor())resetStore();
     editBrowser();editErp(undefined,{open:false,persist:false});restoreConnections();renderChromeChoices();
-  }catch(e){notice(e.message,true);}})();
+    if(new URLSearchParams(location.search).get('newStore')==='1'){resetStore();focusStoreDetails();rememberEditor();history.replaceState(null,'','/settings#storeSettings');}
+    else{
+      if(!restoreEditor())resetStore();
+      showSettingsFragment();
+    }
+  }catch(e){
+    if(!settings){
+      $('serviceKeysOverview').textContent='密钥配置读取失败';
+      $('connectionOverview').textContent='连接配置读取失败';
+    }
+    notice(e.message,true);
+  }})();
 })();

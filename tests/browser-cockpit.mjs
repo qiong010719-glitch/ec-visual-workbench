@@ -231,7 +231,7 @@ try{
   mark('原单品设计工作区保留可用宽高且无横向溢出');
   await gotoHome(page);await page.locator('#appearanceOpen').click();
   await page.locator('#appearanceDialog [data-theme="dark"]').click();await page.locator('#appearanceDone').click();
-  for(const [url,name,readySelector] of [['/settings','settings','#setupSummary'],['/design?platform=amazon','single-design','.design-platform-bar']]){
+  for(const [url,name,readySelector] of [['/settings','settings','#connectionOverview'],['/design?platform=amazon','single-design','.design-platform-bar']]){
     await page.goto(base+url,{waitUntil:'domcontentloaded'});await page.locator(readySelector).waitFor();
     assert.equal(await page.locator('html').getAttribute('data-cockpit-theme'),'dark');
     await page.screenshot({path:path.join(output,'destination-'+name+'-dark.png'),fullPage:true});

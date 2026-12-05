@@ -21,7 +21,7 @@ try{
   await listing.locator('[data-product="0"] [data-field=description]').fill('保留的商品资料');
   await listing.locator('[data-product="1"] [data-field=templateKey]').selectOption('canvas-b');
   const before=await listing.locator('#productInputs [data-field]').evaluateAll(es=>es.map(e=>[e.dataset.field,e.value]));
-  await settings.goto(f.base+'/settings');await fillNewStore('新增店铺二','987654351');
+  await settings.goto(f.base+'/settings#storeSettings');await fillNewStore('新增店铺二','987654351');
   assert.match(await settings.locator('#storeSaveHint').textContent(),/上架页会自动更新/);
   assert.equal((await storeOptions()).length,2,'unsaved input is not a saved store');
   f.invalidMothers.add('987654351');assert.equal((await save()).status(),409);

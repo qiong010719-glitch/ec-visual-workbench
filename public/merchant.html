@@ -39,16 +39,18 @@
       <div class="heading setup-heading">
         <div>
           <h1 id="settingsTitle">设置</h1>
-          <p>填写服务密钥，管理浏览器与 ERP 连接。配置保存在本机，后续直接复用。</p>
+          <p>服务密钥、浏览器和店铺配置保存在本机。</p>
         </div>
-        <a class="quiet-link" href="#browserSettings">浏览器与 ERP 连接</a>
       </div>
 
-      <section class="panel service-keys-panel" id="modelSettings" aria-labelledby="serviceKeysTitle">
-        <div class="section-heading">
-          <div><h2 id="serviceKeysTitle">服务密钥</h2><p id="serviceKeyUsage">已保存的密钥显示缩略预览。输入新密钥可替换，留空保存会保留原密钥。</p></div>
-          <span class="section-step">网站内置配置</span>
-        </div>
+      <details class="settings-group" id="modelSettings">
+        <summary class="settings-disclosure">
+          <h2 class="settings-group-title" id="serviceKeysTitle">服务密钥</h2>
+          <span class="settings-group-status" id="serviceKeysOverview">正在读取密钥配置…</span>
+          <span class="settings-chevron" aria-hidden="true"></span>
+        </summary>
+        <div class="settings-group-content">
+        <p id="serviceKeyUsage" class="muted">已保存的密钥显示缩略预览。输入新密钥可替换，留空保存会保留原密钥。</p>
         <div class="service-config-hint" id="serviceConfigHint">
           <strong>密钥获取提示</strong>
           <p>请在对应服务的网站获取对应的密钥。文字生成、图片生成、视频生成和链接抓取的服务地址、模型及调用方式均由网站内置，用户无法修改，只需填写密钥。</p>
@@ -83,8 +85,16 @@
           <div class="service-key-footer"><p class="muted" id="serviceKeyStorage">密钥使用本机 Windows 账户加密保存，不写入素材或 Excel。</p><button class="primary" type="submit">保存密钥</button></div>
           <p id="modelStatus" role="status" aria-live="polite"></p>
         </form>
-      </section>
+        </div>
+      </details>
 
+      <details class="settings-group" id="connectionSettings">
+        <summary class="settings-disclosure">
+          <h2 class="settings-group-title">店铺连接与上架</h2>
+          <span class="settings-group-status" id="connectionOverview">正在读取连接配置…</span>
+          <span class="settings-chevron" aria-hidden="true"></span>
+        </summary>
+        <div class="settings-group-content">
       <div class="setup-guide">
         <div class="setup-next-row">
           <p id="setupSummary" role="status" aria-live="polite">正在读取已保存的配置…</p>
@@ -236,11 +246,11 @@
         </div>
       </section>
 
+        </div>
+      </details>
+
       <section id="optionalServices" class="optional-services" aria-labelledby="optionalServicesTitle">
-        <div class="optional-heading"><h2 id="optionalServicesTitle">按需配置其他服务</h2><p>使用极鲸云选品时，可单独配置对应服务账号。</p></div>
-        <section class="panel optional-panel" id="geekbiSettings">
-          <div class="optional-service-row"><div><h3>极鲸云选品</h3><p>按关键词、站点和类目筛选商品，单独配置服务账号。</p></div><a href="/sourcing">前往配置与选品</a></div>
-        </section>
+        <div id="geekbiSettings" class="optional-service-row"><h2 id="optionalServicesTitle">选品数据服务</h2><a href="/sourcing">前往配置与选品</a></div>
       </section>
     </section>
   </main>

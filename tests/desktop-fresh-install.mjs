@@ -99,7 +99,7 @@ try{
   assert.equal(await page.locator('#productInputs [data-field="productCode"]').inputValue(),'FRESH-001');
   assert.equal(await page.locator('#productInputs [data-field="name"]').inputValue(),'新电脑导入测试');
   checks.push('bundled image/Excel readers import Chinese-path material');
-  await page.getByRole('link',{name:'设置',exact:true}).click();await page.locator('#modelForm').waitFor();
+  await page.getByRole('link',{name:'设置',exact:true}).click();await page.locator('#modelSettings > summary').click();
   await page.fill('input[name="PLANNER_API_KEY"]','fresh-install-fixture-secret');await page.locator('#modelForm button').click();
   await page.getByText('配置已保存在本机。',{exact:true}).waitFor();
   assert.equal(await page.inputValue('input[name="PLANNER_API_KEY"]'),'');
@@ -110,6 +110,7 @@ try{
   assert.notEqual(connection.status,200);assert.match(connection.value.error,/Required BitBrowser profile is closed/);
   assert.deepEqual(requests,['/health','/browser/list','/browser/pids']);
   checks.push('Windows DPAPI protects saved fixture key','bundled ERP adapter loads and rejects a closed fixture browser without opening it');
+  await page.locator('#connectionSettings > summary').click();
   await page.locator('#resetStore').click();assert.equal(await page.locator('#storeEditorTitle').textContent(),'新增店铺');assert.equal(await page.locator('#storeMothers').isVisible(),false);
   assert.equal(await page.locator('#storeSaveStatus').count(),1);checks.push('current separate new-store flow and explicit save status');
   await page.screenshot({path:path.join(output,'settings.png'),fullPage:true});
