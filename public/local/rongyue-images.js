@@ -10,12 +10,18 @@
   const pages = {'/products': 'products', '/tasks': 'tasks', '/works': 'works', '/settings': 'settings'};
   const view = pages[location.pathname] || 'creation';
   const query = new URLSearchParams(location.search);
-  const generation = byId('generation');
+  let generation;
   const selected = new Set(readLocal('products', []));
   const overrides = new Map(Object.entries(readLocal('product-counts', {})));
   const savedPlans = new Map();
   let products = [], status, settings, session, batch, batchId, busy = false, pollTimer;
   let editingProduct, originals = [], productRequest, editingImage;
+  const accents = new Set(['ocean', 'emerald', 'violet']);
+  const root = document.documentElement;
+  let appearance = readLocal('appearance', {});
+
+  // 在首屏绘制前应用已保存的配色，默认沿用工作台的深色主题。
+  applyAppearance();
 
   function readLocal(name, fallback) {
     try { return JSON.parse(localStorage.getItem(prefix + name)) ?? fallback; }
@@ -590,13 +596,16 @@
       ['SUANZHOU_IMAGE_API_KEY', 'image-key-status', '填写独立生图密钥。'],
       ['PLANNER_API_KEY', 'planner-key-status', '未配置时使用本地构思规则。']
     ];
+    let configuredCount = 0;
     for (const [name, label, hint] of rows) {
       const field = byId('settings').elements[name];
       const configured = settings.models[name + 'Configured'];
+      if (configured) configuredCount++;
       field.placeholder = settings.models[name + 'Preview'] || (configured ? '已配置' : '输入服务密钥');
       byId(label).textContent = configured ? '已配置，留空保留当前密钥。' : hint;
       document.querySelector(`[data-clear-key="${name}"]`).hidden = !configured;
     }
+    byId('service-count').textContent = `已配置 ${configuredCount}/${rows.length} 项`;
   }
 
   async function reloadSettings() {
@@ -639,10 +648,52 @@
 
   function report(error) { notice(error.message, true); }
 
-  function theme(value) {
-    document.documentElement.dataset.theme = value;
-    byId('theme').textContent = value === 'dark' ? '浅色' : '深色';
-    saveLocal('theme', value);
+  function applyAppearance() {
+    const theme = appearance.theme === 'light' ? 'light' : 'dark';
+    const accent = appearance.accent;
+    root.dataset.theme = theme;
+    root.dataset.accent = accents.has(accent) ? accent : 'ocean';
+    for (const button of document.querySelectorAll('[data-theme-choice]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.themeChoice === theme));
+    }
+    for (const button of document.querySelectorAll('[data-accent-choice]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.accentChoice === root.dataset.accent));
+    }
+  }
+
+  function initShell() {
+    applyAppearance();
+    window.addEventListener('storage', event => {
+      if (event.key !== null && event.key !== prefix + 'appearance') return;
+      appearance = readLocal('appearance', {});
+      applyAppearance();
+    });
+    const dialog = byId('appearance-dialog');
+    byId('theme').onclick = () => dialog.showModal();
+    dialog.addEventListener('click', event => {
+      const option = event.target.closest('button');
+      if (option?.dataset.themeChoice) appearance = {...appearance, theme: option.dataset.themeChoice};
+      else if (option?.dataset.accentChoice) appearance = {...appearance, accent: option.dataset.accentChoice};
+      else return;
+      saveLocal('appearance', appearance);
+      applyAppearance();
+    });
+
+    const toggle = byId('workspaceMenuToggle');
+    const shell = toggle.closest('.ws-shell');
+    const mobile = matchMedia('(max-width: 760px)');
+    function setMenu(open) {
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.setAttribute('aria-label', (open ? '收起' : '展开') + '工作台导航');
+      shell.classList.toggle('is-menu-open', open);
+    }
+    toggle.onclick = () => setMenu(toggle.getAttribute('aria-expanded') !== 'true');
+    mobile.addEventListener('change', () => setMenu(false));
+    shell.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || toggle.getAttribute('aria-expanded') !== 'true') return;
+      setMenu(false);
+      toggle.focus();
+    });
   }
 
   async function importFolder() {
@@ -662,8 +713,8 @@
   }
 
   async function init() {
-    theme(readLocal('theme', matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
-    byId('theme').onclick = () => theme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+    generation = byId('generation');
+    initShell();
     for (const page of document.querySelectorAll('[data-page]')) page.hidden = page.dataset.page !== view;
     document.querySelector(`[data-view="${view}"]`).setAttribute('aria-current', 'page');
     document.title = document.querySelector(`[data-page="${view}"] h1`).textContent + ' · 融悦工作台';
@@ -731,5 +782,5 @@
     schedulePoll();
   }
 
-  init().catch(report);
+  document.addEventListener('DOMContentLoaded', () => init().catch(report), {once:true});
 })();

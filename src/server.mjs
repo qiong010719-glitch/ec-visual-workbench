@@ -15,7 +15,7 @@ import {createWorkspace} from './workspace.mjs';
 import {createRongyueImages} from './rongyue-images.mjs';
 
 export const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-export const WORKSPACE_REVISION = 'rongyue-images-1';
+export const WORKSPACE_REVISION = 'rongyue-images-2';
 const {APP_ID, dataProfileId} = profile;
 const localImage = /^\/media\/[a-f0-9-]+\.(png|jpg|webp)$/;
 const validId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,120}$/.test(value);

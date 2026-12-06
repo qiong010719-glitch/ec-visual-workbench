@@ -10,7 +10,16 @@ const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'rongyue-browser-'));
 const sample = await sharp({create:{width:16,height:16,channels:3,background:'#b8d1e4'}}).png().toBuffer();
 const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE || (await fs.stat(edge).catch(() => null) ? edge : undefined);
+const mainNavigation = ['AI 生图','商品素材','生图任务','历史作品','服务设置'];
 let app, browser, generated = 0, downloaded = 0;
+
+async function checkWidth(page, label) {
+  const widths = await page.evaluate(() => ({
+    rendered:document.documentElement.scrollWidth,
+    viewport:document.documentElement.clientWidth
+  }));
+  assert.ok(widths.rendered <= widths.viewport, `${label}出现横向溢出：${widths.rendered} / ${widths.viewport}`);
+}
 
 try {
   app = await startWorkbench(0, {
@@ -29,15 +38,41 @@ try {
   });
   const origin = 'http://127.0.0.1:' + app.server.address().port;
   browser = await chromium.launch({executablePath, downloadsPath:path.join(directory,'downloads')});
-  const page = await browser.newPage({viewport:{width:1370,height:960}, acceptDownloads:true});
+  const page = await browser.newPage({viewport:{width:1370,height:960},colorScheme:'light',acceptDownloads:true});
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('dialog', dialog => dialog.accept());
   await page.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
   await page.goto(origin);
   await page.getByRole('heading',{name:'AI 生图',exact:true}).waitFor();
-  assert.deepEqual(await page.getByRole('navigation').getByRole('link').allTextContents(),
-    ['AI 生图','商品素材','生图任务','历史作品','服务设置']);
+  await page.locator('body.ws-shell-mounted').waitFor();
+  const shell = page.locator('.ws-shell.ws-shell-surface');
+  const navigation = shell.getByRole('navigation');
+  assert.deepEqual((await navigation.getByRole('link').allTextContents()).map(text => text.trim()), mainNavigation);
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'dark','首次打开默认深色');
+  assert.equal(await page.locator('body').evaluate(body => getComputedStyle(body).backgroundColor),'rgb(8, 14, 18)');
+  assert.match(await shell.evaluate(element => getComputedStyle(element).backdropFilter),/blur\(/,'侧栏使用毛玻璃背景');
+  const sidebarBox = await navigation.boundingBox();
+  const surfaceBox = await page.getByRole('main').boundingBox();
+  assert.ok(sidebarBox && surfaceBox && sidebarBox.x + sidebarBox.width <= surfaceBox.x + 2,'桌面导航位于内容左侧');
+  assert.equal(await navigation.getByRole('link',{name:'AI 生图'}).getAttribute('aria-current'),'page');
+  await checkWidth(page,'桌面首页');
+
+  async function chooseTheme(choice) {
+    const appearance = page.locator('#appearance-dialog');
+    await page.locator('#theme').click();
+    await appearance.waitFor();
+    await appearance.locator(`[data-theme-choice="${choice}"]`).click();
+    await page.locator(`html[data-theme="${choice}"]`).waitFor();
+    if (await appearance.isVisible()) {
+      await page.keyboard.press('Escape');
+      await appearance.waitFor({state:'hidden'});
+    }
+  }
+  await chooseTheme('light');
+  await page.reload();
+  await page.locator('html[data-theme="light"]').waitFor();
+  await chooseTheme('dark');
 
   for (const name of ['桌面收纳盒','室内花盆']) {
     await page.getByRole('button',{name:'添加商品',exact:true}).click();
@@ -109,6 +144,13 @@ try {
   await page.getByRole('link',{name:'商品素材'}).click();
   await page.getByRole('heading',{name:'桌面收纳盒'}).waitFor();
   await page.getByRole('link',{name:'服务设置'}).click();
+  const serviceKeys = page.locator('#service-keys');
+  const imageKey = serviceKeys.getByLabel('图片生成密钥',{exact:false});
+  await imageKey.waitFor();
+  await serviceKeys.locator('summary').click();
+  await imageKey.waitFor({state:'hidden'});
+  await serviceKeys.locator('summary').click();
+  await imageKey.waitFor();
   await page.getByLabel('图片生成密钥',{exact:false}).fill('mock-local-test-value');
   await page.getByRole('button',{name:'保存设置'}).click();
   await page.getByRole('button',{name:'清除图片生成密钥'}).click();
@@ -116,9 +158,27 @@ try {
   await page.setViewportSize({width:390,height:844});
   await page.goto(origin);
   await page.getByRole('heading',{name:'AI 生图',exact:true}).waitFor();
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+  const drawer = shell.locator('#workspaceMenuToggle[aria-controls="workspaceShellMenu"]');
+  await drawer.waitFor();
+  assert.equal(await drawer.getAttribute('aria-expanded'),'false');
+  await navigation.waitFor({state:'hidden'});
+  await checkWidth(page,'手机首页');
+  await drawer.click();
+  await navigation.waitFor({state:'visible'});
+  assert.equal(await drawer.getAttribute('aria-expanded'),'true');
+  assert.deepEqual((await navigation.getByRole('link').allTextContents()).map(text => text.trim()),mainNavigation);
+  await checkWidth(page,'手机导航展开');
+  await page.keyboard.press('Escape');
+  await navigation.waitFor({state:'hidden'});
+  assert.equal(await drawer.getAttribute('aria-expanded'),'false');
+  await drawer.click();
+  await navigation.getByRole('link',{name:'商品素材'}).click();
+  await page.getByRole('heading',{name:'商品素材',exact:true}).waitFor();
+  await navigation.waitFor({state:'hidden'});
+  await checkWidth(page,'手机素材页');
   assert.deepEqual(errors,[]);
-  console.log('Playwright 浏览器通过：纯生图导航、两件商品二十张分类成图、构思保存、重开恢复、补下载、图片修改、ZIP 对账、设置和手机宽度。');
+  console.log('Playwright 浏览器通过：深色默认、浅色记忆、桌面侧栏、手机导航、二十张分类成图、构思保存、重开恢复、补下载、图片修改、ZIP 对账和设置。');
 } finally {
   if (browser) await browser.close();
   if (app?.server.listening) await new Promise(resolve => app.server.close(resolve));
