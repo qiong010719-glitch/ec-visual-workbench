@@ -6,9 +6,10 @@ import {isTemu,isLegacyTemu,temuSlotPlan,temuPlannerInstructions,temuSceneInstru
 import http from 'node:http';
 import https from 'node:https';
 import {normalizeDirection,directionGuide,CREATIVE_DIRECTION_VERSION,readCreativeCopy} from './creative-direction.mjs';
-import {mainImageCount,isAplusSlot,isSharedTemuDesign,TEMU_DESIGN_REVISION} from './image-scope.mjs';
+import {mainImageCount,isAplusSlot,isSharedTemuDesign,TEMU_DESIGN_REVISION,INDEPENDENT_IMAGE_SCOPE,independentImageSlots} from './image-scope.mjs';
 
 export function slotPlan(payload) {
+  if (payload.design_scope === INDEPENDENT_IMAGE_SCOPE) return independentImageSlots(payload);
   if (isLegacyTemu(payload)) return temuSlotPlan(payload);
   if(payload.image_workflow==='shared' && payload.image_ratio){
     validateTemu(payload);
@@ -45,6 +46,18 @@ const layouts = [
   {name:'收尾展示',view:'以产品轮廓和留白为主，简短总结一个已提供卖点，避免再次使用同一使用场景'}
 ];
 const aplusLayouts=['宽幅环境与产品关系，标题留在一侧','横向三分区解释已提供信息，各区图像各有用途','材质或结构的横幅近景，文字与主体分列','使用流程或用途组合；没有步骤资料时改用不同已知用途视角','产品整体收尾，简洁总结已有信息，不编造品牌故事和认证'];
+const independentDirections = [
+  {camera:'平视正面',detail:'先给整体定位，再用近景说明一个已知卖点，版式沿竖向中线展开'},
+  {camera:'正面偏侧约 45 度',detail:'利用前后景突出商品与真实使用环境的关系，文案集中在留白区'},
+  {camera:'平视侧面',detail:'从边缘、连接或表面等可见细节进入，再补一幅小比例全貌作定位'},
+  {camera:'轻微俯拍',detail:'按从整体到局部的阅读顺序设置上下区域，突出已确认的结构关系'},
+  {camera:'略低机位正面',detail:'先呈现轮廓与接触面，再用近景显示可见质感，减少装饰'},
+  {camera:'正面偏侧约 30 度',detail:'使用两组有明确主次的图文，分别展示已知用途和实际外观'},
+  {camera:'高机位偏侧',detail:'用有空间关系的俯拍展示布局，避免增加商品未包含的配件'},
+  {camera:'略低机位偏侧',detail:'利用留白突出一处可见特点，辅以在同一光线下的特写证据'},
+  {camera:'接近正面的小角度偏轴',detail:'主画面突出已确认的一个使用关系，后续以不同景别展示真实细节'},
+  {camera:'较大角度俯视',detail:'采用从可见细节到完整形态的顺序，突出外观和用途之间的关系'}
+];
 // shortcut: one-image phrases are scoped here; explicit slots and larger counts use per-slot directives.
 function requirementsForSet(text,sections,blocks) {
   const clauses=String(text || '').split(/[；;，。\n]+|,\s*(?=(?:every|each|all|one|a single)\b)/i).map(s=>s.trim()).filter(Boolean);
@@ -71,6 +84,9 @@ export function buildPlan(payload, designReferences = []) {
   const mode=generationMode(payload),master=mode==='master',styleId=visualStyleId(payload);
   const styled=styleId==='scene_advertising',styleGuide=styleGuideFor(payload);
   const thd=/^thd(?:_|$)/.test(payload.design_scope || '');
+  const independent=payload.design_scope===INDEPENDENT_IMAGE_SCOPE;
+  const variation=independent?Math.max(0,(payload.design_set_index||1)-1):0;
+  const independentDirection=independent?independentDirections[variation%independentDirections.length]:null;
   const factFor=index=>facts[(Math.max(1,index)-1)%Math.max(1,facts.length)] || '资料未提供具体卖点，只展示可见外观';
   const describe=describeStoryboard;
   const usedDesigns=new Set();
@@ -84,8 +100,10 @@ export function buildPlan(payload, designReferences = []) {
       });
       return {...section,panels,detail:section.detail+'\n'+panels.map((p,i)=>`分镜${i+1}（独立画面）：${p.detail}`).join('\n\n')};
     }
-    const index=section.slot,layout=layouts[index%layouts.length],aplus=isAplusSlot(payload,index);
-    let primary=factFor(index);
+    const index=section.slot,aplus=isAplusSlot(payload,index);
+    const layoutIndex=section.imageType==='detail'?section.imageIndex+variation:index+variation;
+    const layout=layouts[layoutIndex%layouts.length];
+    let primary=factFor(layoutIndex);
     const candidates=(payload.categorized_images || []).filter(m=>index===0?/主体/.test(m.filename):index===2?/材质|细节/.test(m.filename):index===4?/尺寸|参数|结构/.test(m.filename):index===3?/功能|互动/.test(m.filename):/主体/.test(m.filename));
     const refs=[...new Set([...(payload.categorized_images || []).filter(m=>/主体/.test(m.filename)).slice(0,1),...candidates.slice(0,2)].map(m=>m.filename))];
     const role=aplus?'aplus':index===0?'main':'gallery';
@@ -99,11 +117,12 @@ export function buildPlan(payload, designReferences = []) {
     if(borrowed)usedDesigns.add(borrowed.id || borrowed.layout);
     const styleOnly=borrowed?.matchType==='style-only';
     const designNote=borrowed?(styleOnly?`跨类目风格观察：${crossCategoryGuidance(borrowed)}。只借鉴这些通用方法，当前产品场景与动作按本图分镜。`:`参考库设计观察（仅借鉴设计方法）：${borrowed.layout}；镜头：${borrowed.camera}；光影：${borrowed.lighting}；配色：${borrowed.palette}；文字层级：${borrowed.textDensity}；${borrowed.transferableGuidance}。同类目观察仍须适配当前商品；配色以当前素材和整套风格为准，不复制参考商品的结构与功效。`):'';
-    const main=index===0;
-    const storyboard=styled&&!main&&!thd?storyboardFor(payload,index,primary):null;
+    const main=independent?section.imageType==='main'&&section.imageIndex===1:index===0;
+    const storyboard=styled&&!main&&!thd?storyboardFor(payload,independent?Math.max(1,layoutIndex):index,primary):null;
     if(storyboard)primary=storyboard.primaryFact;
     const purpose=isSharedTemuDesign(payload)&&payload.design_scope==='main_count'&&storyboard?storyboard.buyerQuestion:aplus?'A+ 模块 '+(index-6):layout.name;
-    const detail=main?[section.detail,designNote].filter(Boolean).join('\n'):[
+    const detail=main?[section.detail,independentDirection?`首张主图用${independentDirection.camera}镜头，商品完整入镜。由于原图缺失而无法证实时，保留可核实的角度。`:'',designNote].filter(Boolean).join('\n'):[
+      independent?section.detail:'',
       `本图职责：${purpose}；本图重点资料：${primary}。`,
       storyboard?describe(storyboard):`本图构图：${!styleOnly&&borrowed?.layout || (aplus?aplusLayouts[(index-7)%aplusLayouts.length]:layout.view)}。`,
       !styled?(master?'视觉执行：少字、大留白、强调产品光影与摄影质感。':'视觉执行：清晰的信息层级，图标与文字围绕本图重点组织。'):'',
@@ -116,6 +135,8 @@ export function buildPlan(payload, designReferences = []) {
   const directives = payload.slot_directives || [];
   const requirements=requirementsForSet(payload.strict_requirements,sections);
   const heading = [
+    independent?`本套为商品的第 ${variation+1} 套，共 ${payload.main_count} 张方形主图、${payload.detail_count} 张纵向详情图。按各自职责和画幅构思，详情图独立呈现卖点和视觉证据。`:'',
+    independentDirection?`本套取景：首张主图优先${independentDirection.camera}。详情图组织方式：${independentDirection.detail}。保持所选整体视觉风格，各图按资料内容安排不同景别。`:'',
     payload.design_scope==='main_count'?`本套只生成 ${payload.image_count} 张商品主图组图片，不生成 A+ 模块。${isTemu(payload)?'详情页复用同组同序图片。':''}每张安排不同的内容重点与镜头。`:'',
     isLegacyTemu(payload)?`平台：Temu。只生成一组 ${payload.image_count} 张商品图，统一 ${payload.image_ratio}；详情页使用同一组图片、相同顺序，不另做详情模块。首图突出完整商品，其余图补充卖点、场景和细节。`:'',
     isTemu(payload)?`Temu 设计方案（${designReferences.length?'参考库辅助':'本地规则'}，可编辑）`:`本地设计方案（${designReferences.length?'参考库辅助规则':'规则生成'}，可编辑；未读取原站私有提示词）`,
@@ -144,7 +165,7 @@ export function buildPlan(payload, designReferences = []) {
 
 export function splitPlan(text) {
   text=String(text);
-  const pattern=/^[ \t]*(?:(?:#{1,6}[ \t]+|(?:\d+[.)、]|[-*+])[ \t]+))*(?:\*\*|__)?【(主图|卖点图[ \t]*[0-9０-９]+|(?:老版|高级)[ \t]*A[ \t]*[+＋][ \t]*模块[ \t]*[0-9０-９]+|THD白底图[ \t]*[0-9０-９]+|THD场景图[ \t]*[0-9０-９]+|极速合图)(?:[:：|｜ \t][^】\r\n]*)?】[^\r\n]*/gm;
+  const pattern=/^[ \t]*(?:(?:#{1,6}[ \t]+|(?:\d+[.)、]|[-*+])[ \t]+))*(?:\*\*|__)?【(主图(?:[ \t]*[0-9０-９]+)?|详情图[ \t]*[0-9０-９]+|卖点图[ \t]*[0-9０-９]+|(?:老版|高级)[ \t]*A[ \t]*[+＋][ \t]*模块[ \t]*[0-9０-９]+|THD白底图[ \t]*[0-9０-９]+|THD场景图[ \t]*[0-9０-９]+|极速合图)(?:[:：|｜ \t][^】\r\n]*)?】[^\r\n]*/gm;
   const matches=[...String(text).matchAll(pattern)];
   const blocks=new Map();
   matches.forEach((m,i)=>{const title='【'+m[1].normalize('NFKC').replace(/[ \t]/g,'')+'】';if(blocks.has(title))throw new Error('设计方案包含重复槽位：'+title);blocks.set(title,text.slice(m.index,matches[i+1]?.index ?? text.length).trim());});
@@ -216,7 +237,7 @@ export async function planProduct(payload, configuration = process.env, designRe
     diagnostics.returnedSections=parsed.blocks.size;
     diagnostics.missingTitles=plan.sections.filter(s=>!parsed.blocks.has(s.title)).map(s=>s.title);
     diagnostics.emptyTitles=plan.sections.filter(s=>parsed.blocks.has(s.title)&&!parsed.blocks.get(s.title).replace(/^[^\n]*(?:\n|$)/,'').trim()).map(s=>s.title);
-    if(isTemu(payload) && [...parsed.blocks.keys()].some(title=>!plan.sections.some(s=>s.title===title)))throw failure('PLANNER_FORMAT','Temu 方案包含本套范围以外的图片段落，请重新构思。');
+    if((isTemu(payload)||payload.design_scope===INDEPENDENT_IMAGE_SCOPE)&&[...parsed.blocks.keys()].some(title=>!plan.sections.some(s=>s.title===title)))throw failure('PLANNER_FORMAT','构思方案包含本套范围以外的图片段落，请重新构思。');
     if(choice.finish_reason==='length')throw failure('PLANNER_TRUNCATED','构思服务返回的方案被截断，已保存返回内容；尚未作为完整方案使用。');
     if(diagnostics.missingTitles.length||diagnostics.emptyTitles.length)throw failure('PLANNER_INCOMPLETE','构思方案缺少完整段落：'+[...diagnostics.missingTitles,...diagnostics.emptyTitles].join('、')+'。已保存返回内容，请补齐方案后再生图。');
     let copyHeadlines;

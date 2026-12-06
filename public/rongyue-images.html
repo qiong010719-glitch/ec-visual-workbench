@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>AI 生图 · 融悦工作台</title>
+  <link rel="stylesheet" href="/local/rongyue-images.css">
+  <script src="/vendor/jszip.min.js" defer></script>
+  <script src="/local/rongyue-images.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <a href="/" class="brand" aria-label="融悦生图首页"><span class="brand-mark" aria-hidden="true">融</span><span>融悦生图工作台</span></a>
+    <nav aria-label="工作台导航">
+      <a href="/" data-view="creation">AI 生图</a>
+      <a href="/products" data-view="products">商品素材</a>
+      <a href="/tasks" data-view="tasks">生图任务</a>
+      <a href="/works" data-view="works">历史作品</a>
+      <a href="/settings" data-view="settings">服务设置</a>
+    </nav>
+    <button type="button" id="theme" class="theme" aria-label="切换深浅色外观">浅色</button>
+  </header>
+
+  <main>
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+    <section data-page="creation">
+      <header class="heading">
+        <div><h1>AI 生图</h1><p>从商品原图构思并生成主图、详情图。</p></div>
+        <a class="button" href="/tasks">查看任务</a>
+      </header>
+      <div class="creation-layout">
+        <section class="panel">
+          <div class="panel-heading"><h2>本次商品</h2><div class="actions"><button type="button" id="choose-products">从素材库选取</button><button type="button" id="new-inline">添加商品</button></div></div>
+          <div id="selected-products"></div>
+          <div class="empty" id="creation-empty">添加商品资料和原图，或从素材库选择已有商品。</div>
+        </section>
+        <section class="panel parameters">
+          <h2>生成设置</h2>
+          <form id="generation" autocomplete="off">
+            <div class="field-pair">
+              <label>主图张数 <input required type="number" name="mainCount" min="0" value="2" step="1"></label>
+              <label>详情图张数 <input required type="number" name="detailCount" min="0" value="3" step="1"></label>
+            </div>
+            <div class="field-pair">
+              <label>每件生成套数 <input required type="number" name="setCount" min="1" value="1" step="1"></label>
+              <label>构思模式<select name="mode"><option value="fast">快速设计</option><option value="master">大师设计</option></select></label>
+            </div>
+            <label>视觉风格<select name="style"></select></label>
+            <label>生图模型<select name="model"></select></label>
+            <label>附加要求 <textarea name="requirements" maxlength="2000" rows="3" placeholder="例如保持商品颜色，详情图突出使用场景"></textarea></label>
+            <p id="estimate" class="estimate" aria-live="polite"></p>
+            <p id="channel-status" class="muted"></p>
+            <div class="actions">
+              <button type="submit" class="primary" disabled>开始构思</button>
+              <button type="button" id="resume-submit" hidden>核对上次提交</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </section>
+
+    <section data-page="products" hidden>
+      <header class="heading">
+        <div><h1>商品素材</h1><p>管理商品资料与原图，选中商品后开始生图。</p></div>
+        <div class="actions"><button type="button" id="import-folder" hidden>导入文件夹</button><button type="button" class="primary" id="new-product">添加商品</button></div>
+      </header>
+      <div class="library-bar">
+        <label class="search"><span class="sr-only">搜索商品</span><input type="search" id="product-search" placeholder="搜索商品名称或货号"></label>
+        <button type="button" id="use-products" class="primary">使用已选商品</button>
+      </div>
+      <div id="library" class="library"></div>
+    </section>
+
+    <section data-page="tasks" hidden>
+      <header class="heading">
+        <div><h1>生图任务</h1><p>查看构思、生成和图片下载进度。</p></div>
+        <a class="button primary" href="/">新建任务</a>
+      </header>
+      <div id="tasks" class="task-history"></div>
+      <div id="task-detail" hidden></div>
+    </section>
+
+    <section data-page="works" hidden>
+      <header class="heading"><div><h1>历史作品</h1><p>按商品、套次和图片类型查看成图与导出。</p></div></header>
+      <div id="works" class="task-history"></div>
+    </section>
+
+    <section data-page="settings" hidden>
+      <header class="heading"><div><h1>服务设置</h1><p>配置构思与图片生成所需的服务密钥。</p></div></header>
+      <form id="settings" class="panel settings" autocomplete="off">
+        <label>图片生成密钥 <input name="SUANZHOU_IMAGE_API_KEY" type="password" maxlength="4000" autocomplete="new-password" spellcheck="false"><span class="muted" id="image-key-status"></span></label>
+        <div class="actions"><button type="button" data-clear-key="SUANZHOU_IMAGE_API_KEY" hidden>清除图片生成密钥</button></div>
+        <label>文本构思密钥 <input name="PLANNER_API_KEY" type="password" maxlength="4000" autocomplete="new-password" spellcheck="false"><span class="muted" id="planner-key-status"></span></label>
+        <div class="actions"><button type="button" data-clear-key="PLANNER_API_KEY" hidden>清除文本构思密钥</button></div>
+        <div class="actions"><button type="submit" class="primary">保存设置</button><button type="button" id="reload-settings">刷新设置</button></div>
+      </form>
+    </section>
+  </main>
+
+  <dialog id="product-editor" aria-labelledby="product-editor-title">
+    <form id="product-form">
+      <div class="panel-heading"><h2 id="product-editor-title">添加商品</h2><button type="button" data-close>关闭</button></div>
+      <label>商品名称 <input required name="name" maxlength="240"></label>
+      <label>商品资料 <textarea name="description" required rows="4" maxlength="30000" placeholder="填写可核实的规格、材质、用途和卖点"></textarea></label>
+      <label>货号 <input name="productCode" maxlength="80"></label>
+      <label>商品原图 <input type="file" name="imageFiles" accept="image/png,image/jpeg,image/webp" multiple></label>
+      <div id="originals" class="thumbs"></div>
+      <p id="product-error" role="status" class="error"></p>
+      <div class="actions"><button type="submit" class="primary">保存商品</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="product-picker" aria-labelledby="picker-title">
+    <div class="panel-heading"><h2 id="picker-title">选择商品</h2><button type="button" data-close>关闭</button></div>
+    <div id="picker-list" class="picker-list"></div>
+    <div class="actions"><button type="button" class="primary" id="apply-selection">确定</button></div>
+  </dialog>
+
+  <dialog id="preview" class="preview" aria-labelledby="preview-title">
+    <div class="panel-heading"><h2 id="preview-title">图片预览</h2><button type="button" data-close>关闭</button></div>
+    <img id="preview-image" alt="">
+  </dialog>
+
+  <dialog id="image-editor" aria-labelledby="image-editor-title">
+    <form id="image-form">
+      <div class="panel-heading"><h2 id="image-editor-title">修改图片</h2><button type="button" data-close>关闭</button></div>
+      <label>修改要求 <textarea required rows="4" maxlength="2000" name="prompt" placeholder="例如将背景改为浅灰，保留产品与文字"></textarea></label>
+      <p class="muted">使用当前图片作为参考继续生成，会使用图片服务额度。</p>
+      <p id="image-error" class="error" role="status"></p>
+      <div class="actions"><button type="submit" class="primary">提交修改</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

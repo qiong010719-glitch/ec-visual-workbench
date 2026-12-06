@@ -1,5 +1,5 @@
 {
-  "name": "ec-visual-workbench-local",
+  "name": "rongyue-image-workbench",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -25,6 +25,6 @@
     "playwright": "^1.65.1"
   },
   "main": "desktop/main.cjs",
-  "description": "跨境电商内容制作与上架工作台",
+  "description": "融悦电商图片生成工作台",
   "author": "Workbench"
 }

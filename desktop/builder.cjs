@@ -1,10 +1,24 @@
-module.exports={
-  appId:'com.local.productworkbench',productName:'商品裂变工作台',
-  directories:{output:'dist'},electronDist:'node_modules/electron/dist',asar:true,
-  files:['desktop/**','src/**','public/**','package.json','!**/*.map'],
-  extraResources:[{from:'../scripts',to:'erp-scripts',filter:['lib/*.mjs','inspect-draft.mjs']}],
-  asarUnpack:['**/node_modules/sharp/**','**/node_modules/@img/**'],
-  win:{target:[{target:'portable',arch:['x64']}],signAndEditExecutable:false},
-  portable:{artifactName:'CrossBorder-Workbench-${version}-win-x64.exe'},
-  npmRebuild:false
+const {APP_ID, WORKBENCH_TITLE} = require('./profile.cjs');
+
+module.exports = {
+  appId: APP_ID,
+  productName: WORKBENCH_TITLE,
+  directories: {output: 'dist'},
+  electronDist: 'node_modules/electron/dist',
+  asar: true,
+  files: [
+    'desktop/main.cjs',
+    'desktop/preload.cjs',
+    'desktop/profile.cjs',
+    'src/**/*.mjs',
+    'public/rongyue-images.html',
+    'public/local/rongyue-images.css',
+    'public/local/rongyue-images.js',
+    'public/vendor/jszip.min.js',
+    'package.json',
+  ],
+  asarUnpack: ['**/node_modules/sharp/**', '**/node_modules/@img/**'],
+  win: {target: [{target: 'portable', arch: ['x64']}], signAndEditExecutable: false},
+  portable: {artifactName: 'Rongyue-Image-Workbench-${version}-win-x64.exe'},
+  npmRebuild: false,
 };

@@ -1,11 +1,23 @@
-import path from 'node:path';
-import {startWorkbench,root} from '../src/server.mjs';
+import profileModule from '../desktop/profile.cjs';
+import {startWorkbench, WORKSPACE_REVISION} from '../src/server.mjs';
 
-const port=4196;
-try {
-  await startWorkbench(port,{dataDirectory:path.resolve(root,'../desktop-preview-data'),configuration:{WORKBENCH_FRESH:'true',WORKBENCH_ADAPTER_ROOT:path.resolve(root,'../scripts')}});
-} catch (error) {
-  if(error.code==='EADDRINUSE')throw new Error('工作台端口 4196 已被占用，本次启动未打开工作台数据。',{cause:error});
-  throw error;
+const {APP_ID, WORKBENCH_TITLE, desktopProfile, loadConfiguration, matchingService} = profileModule;
+const profile = desktopProfile();
+
+if (process.argv.includes('--profile')) {
+  const {profileDirectory, profileId, port} = profile;
+  console.log(JSON.stringify({appId: APP_ID, revision: WORKSPACE_REVISION, profileDirectory, profileId, port}));
+} else {
+  try {
+    const configuration = loadConfiguration(profile.profileDirectory);
+    const app = await startWorkbench(profile.port, {dataDirectory: profile.dataDirectory, configuration});
+    console.log(`${WORKBENCH_TITLE}：http://127.0.0.1:${app.server.address().port}/`);
+  } catch (error) {
+    if (error.code !== 'EADDRINUSE') throw error;
+    const origin = 'http://127.0.0.1:' + profile.port;
+    if (!await matchingService(origin, {profileId: profile.profileId, revision: WORKSPACE_REVISION})) {
+      throw new Error(`端口 ${profile.port} 已被其他应用或其他工作台占用。`, {cause: error});
+    }
+    console.log(`${WORKBENCH_TITLE}已在运行：${origin}/`);
+  }
 }
-console.log('Crossborder workspace: http://127.0.0.1:4196/cockpit.html');
