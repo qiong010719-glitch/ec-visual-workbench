@@ -89,13 +89,43 @@
     <section data-page="products" hidden>
       <header class="heading">
         <div><h1>商品素材</h1><p>管理商品资料与原图，选中商品后开始生图。</p></div>
-        <div class="actions"><button type="button" id="import-folder" hidden>导入文件夹</button><button type="button" class="primary" id="new-product">添加商品</button></div>
+        <div class="actions">
+          <button type="button" id="import-folder" hidden>导入文件夹</button>
+          <button type="button" id="new-product">添加商品</button>
+          <button type="button" class="primary" id="use-products" disabled>选中该商品去 AI 生图</button>
+        </div>
       </header>
       <div class="library-bar">
         <label class="search"><span class="sr-only">搜索商品</span><input type="search" id="product-search" placeholder="搜索商品名称或货号"></label>
-        <button type="button" id="use-products" class="primary">使用已选商品</button>
       </div>
       <div id="library" class="library"></div>
+    </section>
+
+    <section data-page="product-materials" hidden>
+      <header class="heading">
+        <h1>商品素材管理</h1>
+        <div class="actions">
+          <a class="button" href="/products">返回商品素材</a>
+          <a class="button primary" id="manage-product-start" hidden>选中该商品去 AI 生图</a>
+        </div>
+      </header>
+      <div id="managed-content" class="material-workspace" hidden>
+        <section class="panel">
+          <div class="panel-heading">
+            <div><h2 id="managed-product-name"></h2><p class="muted" id="managed-product-code" hidden></p></div>
+            <button type="button" id="edit-managed-product">编辑商品资料</button>
+          </div>
+          <p id="managed-product-description" class="managed-description muted" hidden></p>
+        </section>
+        <section class="panel">
+          <div class="panel-heading"><h2>商品原图</h2><button type="button" id="upload-product-originals">上传原图</button></div>
+          <div id="managed-originals"></div>
+        </section>
+        <section class="panel">
+          <div class="panel-heading"><h2>AI 生成图片</h2></div>
+          <div id="managed-generations"></div>
+        </section>
+      </div>
     </section>
 
     <section data-page="tasks" hidden>

@@ -15,12 +15,12 @@ import {createWorkspace} from './workspace.mjs';
 import {createRongyueImages} from './rongyue-images.mjs';
 
 export const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-export const WORKSPACE_REVISION = 'rongyue-images-6';
+export const WORKSPACE_REVISION = 'rongyue-images-7';
 const {APP_ID, dataProfileId} = profile;
 const localImage = /^\/media\/[a-f0-9-]+\.(png|jpg|webp)$/;
 const validId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,120}$/.test(value);
 const fail = (status, message) => Object.assign(new Error(message), {status});
-const pages = new Set(['/', '/design', '/content', '/products', '/tasks', '/works', '/settings', '/rongyue-images.html']);
+const pages = new Set(['/', '/design', '/content', '/products', '/products/manage', '/tasks', '/works', '/settings', '/rongyue-images.html']);
 const assets = new Map([
   ['/local/rongyue-images.js', 'text/javascript; charset=utf-8'],
   ['/local/rongyue-images.css', 'text/css; charset=utf-8'],
@@ -268,6 +268,11 @@ export function createWorkbench({dataDirectory, configuration = {}, provider, do
       }
       const product = /^\/api\/workspace\/products\/([\w-]+)$/.exec(route);
       if (product && method === 'GET') return json(response, 200, workspace.getProduct(product[1]));
+      const materials = /^\/api\/workspace\/products\/([\w-]+)\/materials$/.exec(route);
+      if (materials && method === 'GET') {
+        const product = workspace.getProduct(materials[1]);
+        return json(response, 200, {product, generations:images.productGenerations(product.id)});
+      }
       if (method === 'POST') {
         if (route === '/api/settings') {
           const input = await readJson(request, 20000);

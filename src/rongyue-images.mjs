@@ -39,8 +39,14 @@ function localFile(url, mediaDirectory) {
   return typeof url === 'string' && mediaUrl.test(url) ? path.join(mediaDirectory, path.basename(url)) : null;
 }
 
+function matchesImageTask(task, batch, product, set, image) {
+  return task.imageType === image.type && task.imageIndex === image.index && task.designBatchId === batch.id &&
+    task.designProductId === product.id && task.designSetIndex === set.index && task.slot === image.slot;
+}
+
 export function createRongyueImages({store,configuration,mediaDirectory,submitPlan,submitImages,publicTask,retryDownload,imageAvailable}) {
   const batches = store.state.rongyueImages ??= {};
+  const orderedBatches = () => Object.values(batches).sort((a,b) => b.createdAt.localeCompare(a.createdAt));
   const agent = set => set.planId ? store.state.tasks['agent_tasks/'+set.planId] : null;
   const currentAttempt = image => image.attempts.at(-1);
   const imageTask = taskId => taskId ? store.state.tasks['hyrule_tasks/'+taskId] : null;
@@ -315,6 +321,30 @@ export function createRongyueImages({store,configuration,mediaDirectory,submitPl
     return submitAttempt(batch,product,set,image,{kind:'edit',taskId:id('image_'),requestId:selectors.requestId,prompt,sourceImageUrl});
   }
 
+  function productGenerations(productId) {
+    const generations = [];
+    for (const batch of orderedBatches()) {
+      const product = batch.products.find(item => item.id === productId);
+      if (!product) continue;
+      const images = [];
+      for (const set of product.sets) {
+        for (const image of set.images) {
+          let version = 0;
+          for (const {taskId} of image.attempts) {
+            const task = imageTask(taskId);
+            if (task?.status !== 'completed' || !matchesImageTask(task,batch,product,set,image)) continue;
+            version++;
+            const file = localFile(task.imageUrl,mediaDirectory);
+            if (!file || !fs.statSync(file,{throwIfNoEntry:false})?.isFile()) continue;
+            images.push({taskId,setIndex:set.index,type:image.type,index:image.index,version,url:task.imageUrl});
+          }
+        }
+      }
+      if (images.length) generations.push({batchId:batch.id,createdAt:batch.createdAt,images});
+    }
+    return generations;
+  }
+
   async function exportFiles(key, selector = {}) {
     const batch = find(key);
     const {productId,setIndex,type} = selector;
@@ -331,8 +361,7 @@ export function createRongyueImages({store,configuration,mediaDirectory,submitPl
       const url = task?.imageUrl;
       const file = localFile(url,mediaDirectory);
       if (task?.status !== 'completed' || !file) throw fail(409,'请先完成所选范围内的全部图片');
-      if (task.imageType !== image.type || task.imageIndex !== image.index || task.designBatchId !== batch.id ||
-          task.designProductId !== product.id || task.designSetIndex !== set.index || task.slot !== image.slot) {
+      if (!matchesImageTask(task,batch,product,set,image)) {
         throw fail(409,'图片归属与任务清单不一致，请核对后再导出');
       }
       let bytes;
@@ -357,9 +386,9 @@ export function createRongyueImages({store,configuration,mediaDirectory,submitPl
   }
 
   return {
-    create,generate,updatePlan,retry,edit,exportFiles,
+    create,generate,updatePlan,retry,edit,exportFiles,productGenerations,
     get:key => view(find(key)),
     plan:(key,options) => planMissing(find(key),options),
-    list:() => ({batches:Object.values(batches).sort((a,b) => b.createdAt.localeCompare(a.createdAt)).map(batch => view(batch,{summary:true}))})
+    list:() => ({batches:orderedBatches().map(batch => view(batch,{summary:true}))})
   };
 }

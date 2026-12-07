@@ -375,8 +375,122 @@ try {
   await page.locator('#estimate').filter({hasText:'0 件商品 · 0 套'}).waitFor();
   assert.equal(await selectedProduct(temporaryName).count(),0);
   assert.ok(!app.workspace.view().products.some(item => item.name === temporaryName));
+
+  await page.setViewportSize({width:1370,height:960});
+  await uploadButton.click();
+  await syncLibrary.uncheck();
+  const unrelatedDraft = '未提交的参考图草稿';
+  await uploadFields.locator('[name="name"]').fill(unrelatedDraft);
+  await uploadFiles.setInputFiles(originals[0]);
+  await uploadSubmit.click();
+  await selectedProduct(unrelatedDraft).waitFor();
+
+  await navigation.getByRole('link',{name:'商品素材'}).click();
+  await page.waitForURL(origin + '/products');
+  const productCard = name => page.locator('#library .product-card').filter({
+    has:page.getByRole('heading',{name,exact:true})
+  });
+  const deskName = '桌面收纳盒';
+  const deskCard = productCard(deskName);
+  const potCard = productCard('室内花盆');
+  await deskCard.getByRole('checkbox').check();
+  await potCard.getByRole('checkbox').check();
+  const desk = app.workspace.view().products.find(item => item.name === deskName);
+  const deskMaterialsAddress = origin + '/products/manage?product=' + encodeURIComponent(desk.id);
+  await deskCard.getByRole('link',{name:'商品素材管理'}).click();
+  await page.waitForURL(deskMaterialsAddress);
+  await page.getByRole('heading',{name:'商品素材管理',exact:true}).waitFor();
+  assert.deepEqual((await navigation.getByRole('link').allTextContents()).map(text => text.trim()), mainNavigation);
+  assert.equal(await navigation.getByRole('link',{name:'商品素材'}).getAttribute('aria-current'),'page');
+  const managedOriginals = page.locator('#managed-originals img');
+  await managedOriginals.first().waitFor();
+  assert.equal(await managedOriginals.count(),1);
+  assert.equal(await managedOriginals.first().getAttribute('src'),desk.images[0].url);
+
+  const deskBatchImages = app.images.get(new URL(taskAddress).searchParams.get('batch')).products
+    .find(item => item.id === desk.id).sets.flatMap(set => set.images);
+  const deskFinishedUrls = deskBatchImages.flatMap(item => [item.imageUrl,item.previousImageUrl].filter(Boolean));
+  assert.equal(deskFinishedUrls.length,11,'同一商品包含十张成图和一张改图前版本');
+  const managedGenerations = page.locator('#managed-generations');
+  const generatedLinks = managedGenerations.locator('a[download]');
+  await generatedLinks.first().waitFor();
+  assert.deepEqual((await generatedLinks.evaluateAll(elements => elements.map(element => element.getAttribute('href')))).sort(),
+    deskFinishedUrls.sort(),'素材管理仅列当前商品的全部成图版本');
+  const managedBatchLink = managedGenerations.locator('a[href^="/tasks?batch="]');
+  assert.equal(await managedBatchLink.count(),1);
+  assert.equal(new URL(await managedBatchLink.getAttribute('href'),origin).href,taskAddress);
+  await managedGenerations.locator('button[data-preview]').first().click();
+  const managedPreview = page.locator('#preview');
+  await managedPreview.waitFor();
+  await page.waitForFunction(() => document.getElementById('preview-image').naturalWidth > 0);
+  await managedPreview.getByRole('button',{name:'关闭'}).click();
+  const [materialDownload] = await Promise.all([page.waitForEvent('download'),generatedLinks.first().click()]);
+  const materialDownloadPath = path.join(directory,'商品素材成图.png');
+  await materialDownload.saveAs(materialDownloadPath);
+  assert.deepEqual(await fs.readFile(materialDownloadPath),sample);
+  await checkWidth(page,'桌面商品素材管理');
+
+  await page.getByRole('link',{name:'选中该商品去 AI 生图',exact:true}).click();
+  await page.waitForURL(origin + '/?product=' + encodeURIComponent(desk.id));
+  await selectedProduct(deskName).waitFor();
+  assert.equal(await page.locator('#selected-products .selected-product').count(),1,
+    '管理页跳转只带入当前商品，不混入之前勾选的商品或参考图草稿');
+  await page.getByRole('button',{name:'开始构思'}).click();
+  await page.waitForURL(/\/tasks\?batch=/);
+  const resumedDesk = app.images.get(new URL(page.url()).searchParams.get('batch')).products;
+  assert.deepEqual(resumedDesk.map(item => item.id),[desk.id]);
+  assert.deepEqual(resumedDesk[0].images.map(item => item.url),desk.images.map(item => item.url));
+  await page.goto(origin);
+  await selectedProduct(unrelatedDraft).waitFor();
+  await selectedProduct(deskName).waitFor();
+  await selectedProduct('室内花盆').waitFor();
+
+  await navigation.getByRole('link',{name:'商品素材'}).click();
+  await page.waitForURL(origin + '/products');
+  const freshName = '先建档再上传商品';
+  await page.getByRole('button',{name:'添加商品',exact:true}).click();
+  const addProduct = page.getByRole('dialog',{name:'添加商品'});
+  await addProduct.getByLabel('商品名称').fill(freshName);
+  await addProduct.getByRole('button',{name:'保存商品'}).click();
+  await addProduct.waitFor({state:'hidden'});
+  const freshCard = productCard(freshName);
+  await freshCard.getByRole('link',{name:'商品素材管理'}).click();
+  const fresh = app.workspace.view().products.find(item => item.name === freshName);
+  const freshMaterialsAddress = origin + '/products/manage?product=' + encodeURIComponent(fresh.id);
+  await page.waitForURL(freshMaterialsAddress);
+  await page.getByRole('button',{name:'上传原图',exact:true}).click();
+  const editOriginals = page.getByRole('dialog',{name:'编辑商品'});
+  await editOriginals.getByLabel('商品原图').setInputFiles(originals);
+  await editOriginals.getByRole('button',{name:'保存商品'}).click();
+  await editOriginals.waitFor({state:'hidden'});
+  await managedOriginals.first().waitFor();
+  assert.equal(await managedOriginals.count(),2);
+  assert.deepEqual(app.workspace.view().products.find(item => item.id === fresh.id).images.map(item => item.filename),originalNames);
+
+  await page.setViewportSize({width:390,height:844});
+  await checkWidth(page,'手机商品素材管理');
+  await page.getByRole('link',{name:'返回商品素材'}).click();
+  await page.waitForURL(origin + '/products');
+  await checkWidth(page,'手机商品列表');
+  await freshCard.waitFor();
+  const checkedProducts = page.locator('#library .product-card input:checked');
+  while (await checkedProducts.count()) await checkedProducts.first().uncheck();
+  await freshCard.getByRole('checkbox').check();
+  const useSelected = page.getByRole('button',{name:'选中该商品去 AI 生图',exact:true});
+  await useSelected.click();
+  await page.waitForURL(origin + '/?product=' + encodeURIComponent(fresh.id));
+  await selectedProduct(freshName).waitFor();
+  assert.equal(await page.locator('#selected-products .selected-product').count(),1);
+  assert.equal(await selectedProduct(freshName).locator('.reference-thumb').count(),2);
+  assert.equal(app.workspace.view().products.find(item => item.id === fresh.id).description,'');
+  await page.getByRole('button',{name:'开始构思'}).click();
+  await page.waitForURL(/\/tasks\?batch=/);
+  const freshBatchProducts = app.images.get(new URL(page.url()).searchParams.get('batch')).products;
+  assert.deepEqual(freshBatchProducts.map(item => item.id),[fresh.id]);
+  assert.deepEqual(freshBatchProducts[0].images.map(item => item.filename),originalNames);
+  assert.match(freshBatchProducts[0].description,/以参考图为准/);
   assert.deepEqual(errors,[]);
-  console.log('Playwright 浏览器通过：多图上传和素材库同步、临时参考图、未完成任务与生成历史、部分成图留在任务列表、整批完成后轮询归档、桌面和手机布局、配色记忆、构思保存、重开恢复、补下载、图片修改、ZIP 对账和设置。');
+  console.log('Playwright 浏览器通过：商品素材管理、成图历史版本与下载、选中商品去 AI 生图、多图上传和素材库同步、临时参考图、任务归档、桌面和手机布局、构思、补下载、改图、ZIP 对账和设置。');
 } finally {
   if (browser) await browser.close();
   if (app?.server.listening) await new Promise(resolve => app.server.close(resolve));

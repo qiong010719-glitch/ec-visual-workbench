@@ -9,7 +9,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import sharp from 'sharp';
 import {startWorkbench} from '../src/server.mjs';
 
-test('融悦生图隔离入口、素材、20 张套图、按图恢复、编辑和导出', async t => {
+test('融悦生图隔离入口、商品素材管理、20 张套图、按图恢复、编辑和导出', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'rongyue-images-http-'));
   const sample = await sharp({create:{width:8,height:8,channels:3,background:'#dfccad'}}).png().toBuffer();
   const calls = [];
@@ -67,7 +67,7 @@ test('融悦生图隔离入口、素材、20 张套图、按图恢复、编辑�
     assert.fail('等待生图状态超时');
   }
 
-  for (const route of ['/','/design','/products','/tasks','/works','/settings']) {
+  for (const route of ['/','/design','/products','/products/manage','/tasks','/works','/settings']) {
     assert.match(await (await get(route)).text(), /融悦生图工作台/);
   }
   for (const route of ['/sourcing','/listings','/free-sourcing.html','/api/temu/erp/config','/api/sourcing','/api/listing-workflow','/api/research/status','/api/orders']) {
@@ -97,6 +97,10 @@ test('融悦生图隔离入口、素材、20 张套图、按图恢复、编辑�
   for (const name of ['室内花盆','桌面收纳盒']) {
     products.push(await success(await post('/api/workspace/products',{name,description:'哑光材质，可见圆角',images:[{url:media.url,filename:'主体图.png'}]})));
   }
+  const materialsPath = productId => '/api/workspace/products/' + productId + '/materials';
+  const readMaterials = async productId => success(await get(materialsPath(productId)));
+  assert.equal((await get(materialsPath('missing-product'))).status,404);
+  assert.deepEqual(await readMaterials(products[0].id), {product:products[0],generations:[]});
   const endpoint = '/api/rongyue/images/batches';
   const input = {requestId:'twenty-pictures',products,setCount:2,mainCount:2,detailCount:3,model:'gpt-image-2.5-sunburst'};
   const invalid = await post(endpoint,{...input,mainCount:0,detailCount:0});
@@ -116,6 +120,16 @@ test('融悦生图隔离入口、素材、20 张套图、按图恢复、编辑�
   assert.equal(calls.filter(call=>call.ratio==='1:1').length,8);
   assert.equal(calls.filter(call=>call.ratio==='2:3').length,12);
   assert.equal((await post(route+'/export',{})).status,409);
+
+  // 部分完成的批次也应按商品展示已下载的图片。
+  for (const [index, product] of products.entries()) {
+    const expected = failed.products[index].sets.flatMap(set => set.images
+      .filter(image => image.status === 'completed')
+      .map(({taskId,type,index,imageUrl}) => ({taskId,setIndex:set.index,type,index,version:1,url:imageUrl})));
+    const materials = await readMaterials(product.id);
+    assert.deepEqual(materials.product,product);
+    assert.deepEqual(materials.generations,[{batchId:created.id,createdAt:created.createdAt,images:expected}]);
+  }
 
   const selected = failed.products.flatMap(product => product.sets.flatMap(set =>
     set.images.filter(image=>image.status==='failed').map(image=>({image,productId:product.id,setIndex:set.index,slot:image.slot}))));
@@ -147,6 +161,9 @@ test('融悦生图隔离入口、素材、20 张套图、按图恢复、编辑�
   const waiting = currentImage(editFailed);
   assert.equal(waiting.canRetryDownload,true);
   assert.ok(waiting.previousImageUrl);
+  const pendingVersions = (await readMaterials(edited.productId)).generations[0].images
+    .filter(image => image.setIndex === edited.setIndex && image.type === edited.type && image.index === edited.index);
+  assert.deepEqual(pendingVersions,[{taskId:edited.taskId,setIndex:edited.setIndex,type:edited.type,index:edited.index,version:1,url:edited.url}]);
   await success(await post(route+'/edit',edit));
   const editAgain = await post(route+'/edit',{...edit,requestId:'new-edit-detail'});
   assert.equal(editAgain.status,409);
@@ -161,11 +178,36 @@ test('融悦生图隔离入口、素材、20 张套图、按图恢复、编辑�
   assert.equal(calls.at(-1).kind,'inpaint');
   assert.equal((await success(await post(route+'/export',{}))).files.length,20);
 
+  const materials = await readMaterials(edited.productId);
+  const versions = materials.generations[0].images
+    .filter(image => image.setIndex === edited.setIndex && image.type === edited.type && image.index === edited.index);
+  assert.deepEqual(versions,[pendingVersions[0],{
+    ...pendingVersions[0],taskId:waiting.taskId,version:2,url:currentImage(recovered).imageUrl
+  }]);
+  assert.equal(materials.generations[0].images.length,11);
+  assert.equal((await get(versions[0].url)).status,200);
+  assert.equal((await get(versions[1].url)).status,200);
+  assert.notEqual(versions[0].url,versions[1].url);
+
+  const newer = await success(await post(endpoint,{
+    ...input,requestId:'newer-product-materials',products:[products[0]],setCount:1,mainCount:1,detailCount:0
+  }));
+  const newerRoute = endpoint + '/' + newer.id;
+  await waitFor(newerRoute, result => result.phase==='ready');
+  await success(await post(newerRoute+'/generate',{}));
+  await waitFor(newerRoute, result => result.phase==='completed');
+  const expanded = await readMaterials(edited.productId);
+  assert.deepEqual(expanded.generations.map(batch => batch.batchId),[newer.id,created.id]);
+  assert.equal(expanded.generations[0].images.length,1);
+  assert.deepEqual(expanded.generations[1],materials.generations[0]);
+  assert.deepEqual((await readMaterials(products[1].id)).generations.map(batch=>batch.batchId),[created.id]);
+
   await new Promise(resolve=>app.server.close(resolve));
   await boot();
   const reopened = await success(await get(route));
   assert.equal(reopened.counts.completed,20);
-  assert.equal(calls.length,22);
+  assert.equal(calls.length,23);
+  assert.deepEqual(await readMaterials(edited.productId),expanded);
   assert.equal((await success(await get('/api/workspace'))).products.length,3);
 });
 

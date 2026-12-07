@@ -5,14 +5,17 @@
   const batchApi = '/api/rongyue/images/batches';
   const prefix = 'rongyue-images:';
   const typeLabel = {main: '主图', detail: '详情图'};
+  const referenceProductDescription = '以参考图为准，保留商品外观，按图中可见信息设计，不编造商品规格或卖点。';
   const phaseLabel = {planning: '正在构思', ready: '等待生图', generating: '生成中', completed: '已完成', failed: '需要处理'};
   const statusLabel = {not_started: '尚未开始', pending: '排队中', running: '处理中', completed: '已完成', failed: '未完成'};
-  const pages = {'/products': 'products', '/tasks': 'tasks', '/works': 'works', '/settings': 'settings'};
+  const pages = {'/products': 'products', '/products/manage': 'product-materials', '/tasks': 'tasks', '/works': 'works', '/settings': 'settings'};
   const view = pages[location.pathname] || 'creation';
   const query = new URLSearchParams(location.search);
   const batchId = view === 'tasks' ? query.get('batch') : null;
+  const requestedProducts = view === 'creation' ? [...new Set(query.getAll('product').filter(Boolean))] : [];
+  const draftStorageKey = prefix + 'draft-products' + (requestedProducts.length ? ':' + requestedProducts.join(',') : '');
   let generation;
-  const selected = new Set(readLocal('products', []));
+  const selected = new Set(requestedProducts.length ? requestedProducts : readLocal('products', []));
   const overrides = new Map(Object.entries(readLocal('product-counts', {})));
   const draftProducts = loadDraftProducts();
   for (const [id, product] of draftProducts) {
@@ -20,7 +23,7 @@
   }
   const savedPlans = new Map();
   let products = [], status, settings, session, batch, listMarkup, busy = false, pollTimer;
-  let editingProduct, originals = [], productRequest, editingImage, upload;
+  let editingProduct, originals = [], productUploads, productRequest, editingImage, upload, managedMaterials;
   const accents = new Set(['ocean', 'emerald', 'violet']);
   const root = document.documentElement;
   let appearance = readLocal('appearance', {});
@@ -43,7 +46,7 @@
 
   function loadDraftProducts() {
     try {
-      const drafts = JSON.parse(sessionStorage.getItem(prefix + 'draft-products'));
+      const drafts = JSON.parse(sessionStorage.getItem(draftStorageKey));
       if (Array.isArray(drafts)) {
         return new Map(drafts.filter(product => typeof product?.id === 'string' && product.id.startsWith('draft_') &&
           typeof product.name === 'string' && typeof product.description === 'string' && Array.isArray(product.images))
@@ -54,7 +57,7 @@
   }
 
   function saveDraftProducts() {
-    try { sessionStorage.setItem(prefix + 'draft-products', JSON.stringify([...draftProducts.values()])); } catch {}
+    try { sessionStorage.setItem(draftStorageKey, JSON.stringify([...draftProducts.values()])); } catch {}
   }
 
   function saveProductCounts() {
@@ -118,7 +121,6 @@
 
   async function refreshProducts() {
     products = (await api('/api/workspace')).products || [];
-    if (query.has('product') && products.some(product => product.id === query.get('product'))) selected.add(query.get('product'));
   }
 
   function selectedProducts() {
@@ -129,7 +131,7 @@
   function selectProduct(id, checked) {
     if (checked) selected.add(id);
     else selected.delete(id);
-    saveLocal('products', [...selected]);
+    if (!requestedProducts.length) saveLocal('products', [...selected]);
   }
 
   function renderSelected() {
@@ -256,16 +258,79 @@
   function renderProducts() {
     const keyword = byId('product-search').value.trim().toLowerCase();
     const visible = products.filter(product => [product.name, product.productCode].some(value => String(value || '').toLowerCase().includes(keyword)));
-    byId('use-products').textContent = '使用已选商品（' + selectedProducts().length + '）';
-    byId('use-products').disabled = !selectedProducts().length;
+    updateLibraryAction();
     byId('library').innerHTML = visible.map(product => {
       const image = media(product.images?.[0]?.url), name = escape(product.name), id = escape(product.id);
       return `<article class="panel product-card">
         ${image ? `<button type="button" class="cover" data-preview="${image}" data-title="${name}" aria-label="预览${name}原图"><img src="${image}" alt="" loading="lazy"></button>` : '<div class="cover">无原图</div>'}
         <div class="product-info"><h3>${name}</h3><p class="muted">${product.images?.length || 0} 张原图${product.productCode ? ' · ' + escape(product.productCode) : ''}</p>
-          <div class="actions"><label class="choice"><input type="checkbox" data-library-id="${id}" ${selected.has(product.id) ? 'checked' : ''}>选取</label><button type="button" class="compact" data-edit-product="${id}">编辑商品</button></div>
+          <div class="actions"><label class="choice"><input type="checkbox" data-library-id="${id}" ${selected.has(product.id) ? 'checked' : ''}>选取</label>
+            <a class="button compact" href="/products/manage?product=${encodeURIComponent(product.id)}">商品素材管理</a>
+            <button type="button" class="compact" data-edit-product="${id}">编辑商品</button></div>
         </div></article>`;
     }).join('') || '<p class="empty">没有符合条件的商品。可以添加商品或修改搜索词。</p>';
+  }
+
+  function updateLibraryAction() {
+    const count = selectedProducts().length;
+    const action = byId('use-products');
+    action.textContent = count > 1 ? `选中商品去 AI 生图（${count}）` : '选中该商品去 AI 生图';
+    action.disabled = count === 0;
+  }
+
+  function productCreationUrl(ids) {
+    return '/?' + new URLSearchParams(ids.map(id => ['product', id]));
+  }
+
+  function materialCard(source, title, filename, info = '') {
+    if (!media(source)) return '';
+    const label = escape(title);
+    return `<article class="material-card">
+      <button type="button" class="image-link" data-preview="${source}" data-title="${label}" aria-label="预览 ${label}">
+        <img src="${source}" alt="" loading="lazy">
+      </button>
+      <div class="material-info">
+        <strong>${label}</strong>
+        ${info ? `<p class="muted">${escape(info)}</p>` : ''}
+        <div class="actions"><a class="button compact" href="${source}" download="${escape(filename)}">下载图片</a></div>
+      </div>
+    </article>`;
+  }
+
+  function renderManagedProduct() {
+    const {product, generations} = managedMaterials;
+    const start = byId('manage-product-start');
+    start.href = productCreationUrl([product.id]);
+    start.hidden = false;
+    byId('managed-product-name').textContent = product.name;
+    const code = byId('managed-product-code');
+    code.textContent = product.productCode ? `货号 ${product.productCode}` : '';
+    code.hidden = !product.productCode;
+    const description = byId('managed-product-description');
+    description.textContent = product.description || '';
+    description.hidden = !product.description;
+    const originalsHtml = product.images.map(({url, filename}) => {
+      if (!media(url)) return '';
+      const name = filename || '原图';
+      const stem = safeName(name.replace(/\.[^.]+$/, ''));
+      return materialCard(url, name, stem + url.slice(url.lastIndexOf('.')));
+    }).join('');
+    byId('managed-originals').innerHTML = originalsHtml ? `<div class="material-gallery">${originalsHtml}</div>` :
+      '<p class="empty">暂无原图。可上传商品原图后去 AI 生图。</p>';
+    byId('managed-generations').innerHTML = generations.map(group => `<section class="material-batch">
+      <header class="material-batch-heading">
+        <h3>${escape(dateLabel(group.createdAt))} · ${group.images.length} 张</h3>
+        <a class="button compact" href="${taskUrl(group.batchId)}">查看生成任务</a>
+      </header>
+      <div class="material-gallery">${group.images.map(image => {
+        const title = typeLabel[image.type] + ' ' + image.index;
+        const info = `第 ${image.setIndex} 套 · 版本 ${image.version}`;
+        const filename = `${safeName(product.name)}-第${image.setIndex}套-${title}-版本${image.version}` +
+          image.url.slice(image.url.lastIndexOf('.'));
+        return materialCard(image.url, title, filename, info);
+      }).join('')}</div>
+    </section>`).join('') || '<p class="empty">该商品暂无已下载的 AI 图片。</p>';
+    byId('managed-content').hidden = false;
   }
 
   function renderOriginals() {
@@ -278,9 +343,11 @@
   function openProduct(product) {
     editingProduct = product || null;
     originals = [...(product?.images || [])];
+    productUploads = new Map();
     productRequest = null;
     const form = byId('product-form');
     form.reset();
+    form.elements.description.required = view === 'creation';
     for (const key of ['name', 'description', 'productCode']) form.elements[key].value = product?.[key] || '';
     byId('product-editor-title').textContent = product ? '编辑商品' : '添加商品';
     byId('product-error').textContent = '';
@@ -311,18 +378,26 @@
     submit.disabled = true;
     for (const control of controls) control.disabled = true;
     try {
-      if (originals.length + priorFiles.length < 1 || originals.length + priorFiles.length > 8) throw new Error('每件商品须有 1–8 张原图。');
+      const imageCount = originals.length + priorFiles.length;
+      if (imageCount > 8) throw new Error('每件商品最多可添加 8 张原图。');
+      if (view === 'creation' && !imageCount) throw new Error('用于生图的商品须有至少 1 张原图。');
       if (priorFiles.some(file => file.size > 25 * 1024 * 1024)) throw new Error('单张原图不能超过 25 MB。');
-      if (!values.name || !values.description) throw new Error('请填写商品名称和商品资料。');
-      const filenames = [...originals.map(image => image.filename), ...priorFiles.map(file => file.name)];
+      if (!values.name) throw new Error('请填写商品名称。');
+      if (view === 'creation' && !values.description) throw new Error('请填写商品资料。');
+      const filenames = [...originals.map(image => image.filename), ...priorFiles.map(file => file.name.trim())];
+      if (filenames.some(name => !name || name.length > 240)) throw new Error('图片文件名须为 1–240 个字符。');
       if (new Set(filenames).size !== filenames.length) throw new Error('同一商品不能保存同名原图，请先调整文件名。');
       const current = originals.slice();
       for (const file of priorFiles) {
-        const {url} = await api('/api/media/up', undefined, file);
-        current.push({filename: file.name, url, category: '产品主体图'});
+        if (!productUploads.has(file)) {
+          const {url} = await api('/api/media/up', undefined, file);
+          productUploads.set(file, url);
+        }
+        current.push({filename: file.name.trim(), url: productUploads.get(file), category: '产品主体图'});
       }
       originals = current;
       fields.imageFiles.value = '';
+      productUploads.clear();
       renderOriginals();
       values.images = originals;
       const fingerprint = JSON.stringify(values);
@@ -330,10 +405,13 @@
       const saved = await api(editingProduct ? '/api/workspace/products/' + encodeURIComponent(editingProduct.id) : '/api/workspace/products',
         editingProduct ? {...values, revision: editingProduct.revision} : {...values, requestId: productRequest.id});
       rememberProduct(saved);
-      if (view === 'creation' || !editingProduct) selectProduct(saved.id, true);
+      if (view === 'creation' || (!editingProduct && saved.images.length)) selectProduct(saved.id, true);
       byId('product-editor').close();
       if (view === 'creation') renderSelected();
-      else renderProducts();
+      else if (view === 'product-materials') {
+        managedMaterials = {...managedMaterials, product: saved};
+        renderManagedProduct();
+      } else renderProducts();
       notice('商品资料已保存。');
     } catch (error) { byId('product-error').textContent = error.message; }
     finally {
@@ -427,7 +505,7 @@
       return;
     }
     const name = fields.name.value.trim() || uploadName(upload.images[0].filename) || '参考商品';
-    const description = fields.description.value.trim() || '以参考图为准，保留商品外观，按图中可见信息设计，不编造商品规格或卖点。';
+    const description = fields.description.value.trim() || referenceProductDescription;
     const syncLibrary = fields.syncLibrary.checked;
     const controls = [...form.querySelectorAll('button, input, textarea')].filter(control => !control.disabled);
     for (const control of controls) control.disabled = true;
@@ -511,15 +589,16 @@
     event.preventDefault();
     if (busy || readLocal('batch-request', {}).id) return;
     const items = selectedProducts();
-    if (!items.length || items.some(product => !product.name?.trim() || !product.description?.trim() || !product.images?.length)) {
-      return notice('请至少选择一件商品，并补齐每件商品的名称、资料和原图。', true);
+    if (!items.length || items.some(product => !product.name?.trim() || !product.images?.length)) {
+      return notice('请至少选择一件商品，并补齐每件商品的名称和原图。', true);
     }
     const draft = getDraft();
     const values = {
       ...draft,
       products: items.map(product => {
         const {id, name, description, images} = product;
-        return {id, name, description, ...productCounts(product, draft), images: images.map(({filename, url}) => ({filename, url}))};
+        return {id, name, description: description?.trim() || referenceProductDescription, ...productCounts(product, draft),
+          images: images.map(({filename, url}) => ({filename, url}))};
       })
     };
     await submitBatch({id: crypto.randomUUID(), values});
@@ -960,7 +1039,8 @@
     initShell();
     const activePage = batchId ? 'task-detail' : view;
     for (const page of document.querySelectorAll('[data-page]')) page.hidden = page.dataset.page !== activePage;
-    document.querySelector(`[data-view="${view}"]`).setAttribute('aria-current', 'page');
+    const navigationView = view === 'product-materials' ? 'products' : view;
+    document.querySelector(`[data-view="${navigationView}"]`).setAttribute('aria-current', 'page');
     document.title = document.querySelector(`[data-page="${activePage}"] h1`).textContent + ' · 融悦工作台';
     document.addEventListener('click', event => {
       const element = event.target.closest('button');
@@ -1012,13 +1092,17 @@
     byId('library').addEventListener('change', event => {
       if (event.target.dataset.libraryId) {
         selectProduct(event.target.dataset.libraryId, event.target.checked);
-        byId('use-products').textContent = '使用已选商品（' + selectedProducts().length + '）';
-        byId('use-products').disabled = !selectedProducts().length;
+        updateLibraryAction();
       }
     });
     byId('product-search').oninput = renderProducts;
     byId('selected-products').addEventListener('input', updateOverrides);
-    byId('use-products').onclick = () => location.assign('/');
+    byId('use-products').onclick = () => {
+      const items = selectedProducts();
+      if (!items.length) return;
+      if (items.length > 30) return notice('每批最多 30 件商品，请减少所选商品。', true);
+      location.assign(productCreationUrl(items.map(item => item.id)));
+    };
     byId('settings').addEventListener('submit', saveSettings);
     byId('reload-settings').onclick = () => reloadSettings().catch(report);
     generation.addEventListener('input', () => { saveLocal('generation', getDraft()); updateEstimate(); });
@@ -1031,6 +1115,17 @@
     }
     if (view === 'settings') return reloadSettings();
     if (view === 'products') { await refreshProducts(); return renderProducts(); }
+    if (view === 'product-materials') {
+      const id = query.get('product');
+      if (!id) return notice('请从商品素材列表选择要管理的商品。', true);
+      managedMaterials = await api('/api/workspace/products/' + encodeURIComponent(id) + '/materials');
+      byId('edit-managed-product').onclick = () => openProduct(managedMaterials.product);
+      byId('upload-product-originals').onclick = () => {
+        openProduct(managedMaterials.product);
+        byId('product-form').elements.imageFiles.focus();
+      };
+      return renderManagedProduct();
+    }
     if (view === 'creation') {
       [status] = await Promise.all([api('/api/status'), refreshProducts()]);
       initUpload();
