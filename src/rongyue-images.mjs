@@ -162,7 +162,7 @@ export function createRongyueImages({store,configuration,mediaDirectory,submitPl
       for (const set of product.sets) {
         const task = agent(set);
         const status = task?.status;
-        if (busy(status) || status === 'completed' || set.images.some(image => image.attempts.length)) continue;
+        if (busy(status) || status === 'completed') continue;
         if (unknownPlan(task) && confirmed !== true) {
           unknown = true;
           continue;
@@ -255,6 +255,7 @@ export function createRongyueImages({store,configuration,mediaDirectory,submitPl
   }
 
   function submitAttempt(batch, product, set, image, attempt) {
+    if (agent(set)?.status !== 'completed') throw fail(409,'请先完成本商品与套次的构思');
     if (!imageAvailable()) throw fail(503,'请先在设置中配置图片服务密钥');
     const payload = payloadFor(batch,product,set);
     image.attempts.push(attempt);
@@ -304,6 +305,9 @@ export function createRongyueImages({store,configuration,mediaDirectory,submitPl
     }
     const task = imageTask(currentAttempt(image)?.taskId);
     if (busy(task?.status)) return view(batch);
+    if (task?.status === 'failed' && task.resultUrl) {
+      throw fail(409,'当前图片已生成，请先重试下载，取回成图后再修改。');
+    }
     if (task?.generationUnconfirmed) throw fail(409,'请先核对当前图片的生成结果');
     const sourceImageUrl = lastSuccess(image)?.imageUrl;
     const file = localFile(sourceImageUrl,mediaDirectory);

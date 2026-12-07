@@ -350,33 +350,37 @@
     return `<button type="button" data-job-action="${name}" ${extra}>${title}</button>`;
   }
 
-  function imageCard(image) {
+  function imageCard(image, planReady) {
     const label = typeLabel[image.type] + ' ' + image.index;
     const src = media(image.imageUrl);
     const previous = media(image.previousImageUrl);
     const slot = 'data-slot="' + escape(image.slot) + '"';
+    const canDownload = image.status === 'completed' && src;
+    const canRetry = image.status === 'failed' && (image.canRetryDownload || planReady);
     const imgStatus = (image.phase === 'downloading' && image.status === 'running' ? '正在下载' : statusLabel[image.status]) || '处理中';
     return `<article class="image-card">
       ${src ? `<button type="button" class="image-link" data-preview="${src}" data-title="${label}" aria-label="预览${label}"><img src="${src}" alt="" loading="lazy"></button>` : `<div class="image-link">${escape(imgStatus)}</div>`}
       <div class="image-info"><strong>${label}</strong><p class="muted">${escape(image.ratio || '')} · ${escape(imgStatus)}</p>
       ${image.error ? `<p class="error">${escape(image.error)}</p>` : ''}
       <div class="actions">
-        ${image.status === 'completed' && src ? `<a class="button" href="${src}" download="${escape(label + src.slice(src.lastIndexOf('.')))}">下载</a>${action('edit', '修改图片', slot)}` : ''}
-        ${image.status === 'failed' ? action('retry', image.canRetryDownload ? '重试下载' : image.requiresConfirmation ? '确认并重试' : '重新生成', slot) : ''}
+        ${canDownload ? `<a class="button" href="${src}" download="${escape(label + src.slice(src.lastIndexOf('.')))}">下载</a>` : ''}
+        ${canDownload && planReady ? action('edit', '修改图片', slot) : ''}
+        ${canRetry ? action('retry', image.canRetryDownload ? '重试下载' : image.requiresConfirmation ? '确认并重试' : '重新生成', slot) : ''}
         ${previous && previous !== src ? `<button type="button" data-preview="${previous}" data-title="${label}旧版">上次成图</button>` : ''}
       </div></div></article>`;
   }
 
   function setCard(product, set) {
     const key = product.id + '/' + set.index, plan = set.planning, complete = set.images.every(image => image.status === 'completed');
-    const planEditable = plan.status === 'completed' && set.images.every(image => image.status === 'not_started');
+    const planReady = plan.status === 'completed';
+    const planEditable = planReady && set.images.every(image => image.status === 'not_started');
     const categories = Object.entries(typeLabel).map(([type, label]) => {
       const images = set.images.filter(image => image.type === type);
       if (!images.length) return '';
       const canExport = images.every(image => image.status === 'completed');
       return `<section class="image-group">
         <header><h4>${label}（${images.length} 张）</h4>${canExport ? action('export', '导出' + label, `data-type="${type}" class="compact"`) : ''}</header>
-        <div class="gallery">${images.map(imageCard).join('')}</div>
+        <div class="gallery">${images.map(image => imageCard(image, planReady)).join('')}</div>
       </section>`;
     }).join('');
     return `<section class="set" data-set-index="${escape(set.index)}">

@@ -27,7 +27,7 @@ try {
     configuration: {},
     provider: async ({onProgress}) => {
       generated++;
-      if (generated === 1) {
+      if (generated === 1 || generated === 21) {
         await onProgress({phase:'downloading',resultUrl:'https://fixture.invalid/image.png'});
         throw new Error('模拟下载中断');
       }
@@ -120,9 +120,15 @@ try {
   await page.getByRole('button',{name:'修改图片'}).first().click();
   await page.getByRole('dialog',{name:'修改图片'}).getByLabel('修改要求').fill('调亮背景，保留商品外形。');
   await page.getByRole('button',{name:'提交修改'}).click();
-  await page.getByRole('button',{name:'上次成图'}).first().waitFor();
+  const editDownload = page.getByRole('button',{name:'重试下载'});
+  await editDownload.waitFor();
+  const failedEdit = page.locator('.image-card').filter({has:editDownload});
+  assert.equal(await failedEdit.getByRole('button',{name:'修改图片'}).count(),0);
+  await failedEdit.getByRole('button',{name:'上次成图'}).waitFor();
+  await editDownload.click();
   await page.getByRole('button',{name:'导出全部'}).waitFor();
   assert.equal(generated,21);
+  assert.equal(downloaded,2);
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('button',{name:'导出全部'}).click()

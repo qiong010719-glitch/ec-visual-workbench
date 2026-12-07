@@ -11,8 +11,15 @@ export class Store {
     };
     // 保留已取得的图片地址。可能抵达服务商的请求需要人工核对。
     for (const [key, task] of Object.entries(this.state.tasks)) {
+      const planning = key.startsWith('agent_tasks/');
+      // 旧版可能将带完整段落的失败响应保存为已完成。
+      if (planning && task.status === 'completed' && ['error','failed'].includes(task.plan?.diagnostics?.finishReason)) {
+        task.status = 'failed';
+        task.phase = 'planning_failed';
+        task.errorCode = 'PLANNER_REJECTED';
+        task.error = '构思服务曾报告失败，请重新构思。';
+      }
       if (['pending', 'running'].includes(task.status)) {
-        const planning = key.startsWith('agent_tasks/');
         task.status = 'failed';
         task.generationUnconfirmed = !task.resultUrl && Boolean(task.submissionStarted);
         task.phase = task.resultUrl ? 'download_failed' : planning ? 'planning_failed' : 'generation_failed';

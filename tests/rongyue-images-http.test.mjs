@@ -33,6 +33,10 @@ test('融悦生图隔离入口、素材、20 张套图、按图恢复、编辑�
         await onProgress({phase:'generating'});
         throw new Error('等待结果超时');
       }
+      if (kind === 'inpaint' && calls.filter(call => call.kind === 'inpaint').length === 1) {
+        await onProgress({phase:'downloading',resultUrl:'https://fixture.invalid/edited-image.png'});
+        throw new Error('改图结果下载中断');
+      }
       return sample;
     },
     download: async () => {downloads++;return sample;},
@@ -134,8 +138,26 @@ test('融悦生图隔离入口、素材、20 张套图、按图恢复、编辑�
   const subset = await success(await post(route+'/export',{productId:products[0].id,setIndex:1,type:'detail'}));
   assert.equal(subset.files.length,3);
   const edited = subset.files[0];
-  await success(await post(route+'/edit',{productId:edited.productId,setIndex:edited.setIndex,slot:2,prompt:'保持商品形状，弱化背景亮度',requestId:'edit-detail'}));
-  await waitFor(route,result=>result.counts.completed===20);
+  const editTarget = {productId:edited.productId,setIndex:edited.setIndex,slot:2};
+  const edit = {...editTarget,prompt:'保持商品形状，弱化背景亮度',requestId:'edit-detail'};
+  await success(await post(route+'/edit',edit));
+  const editFailed = await waitFor(route,result=>result.counts.failed===1);
+  const currentImage = batch => batch.products.find(product=>product.id===edited.productId)
+    .sets.find(set=>set.index===edited.setIndex).images.find(image=>image.slot===editTarget.slot);
+  const waiting = currentImage(editFailed);
+  assert.equal(waiting.canRetryDownload,true);
+  assert.ok(waiting.previousImageUrl);
+  await success(await post(route+'/edit',edit));
+  const editAgain = await post(route+'/edit',{...edit,requestId:'new-edit-detail'});
+  assert.equal(editAgain.status,409);
+  assert.match((await editAgain.json()).error,/先重试下载/);
+  assert.equal(calls.length,22);
+  assert.equal(downloads,1);
+  await success(await post(route+'/retry',{...editTarget,requestId:'recover-edit-download'}));
+  const recovered = await waitFor(route,result=>result.counts.completed===20);
+  assert.equal(currentImage(recovered).taskId,waiting.taskId);
+  assert.equal(calls.length,22);
+  assert.equal(downloads,2);
   assert.equal(calls.at(-1).kind,'inpaint');
   assert.equal((await success(await post(route+'/export',{}))).files.length,20);
 

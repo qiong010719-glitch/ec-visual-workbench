@@ -10,7 +10,10 @@ import {createRongyueImages} from '../src/rongyue-images.mjs';
 
 async function fixture(t) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(),'rongyue-images-unit-'));
-  t.after(() => fs.rm(directory,{recursive:true,force:true}));
+  t.after(async () => {
+    await fs.rm(directory,{recursive:true,force:true});
+    await assert.rejects(fs.access(directory),{code:'ENOENT'});
+  });
   const mediaDirectory = path.join(directory,'media');
   await fs.mkdir(mediaDirectory);
   const good = await sharp({create:{width:20,height:20,channels:3,background:'#ffffff'}}).png().toBuffer();
@@ -114,6 +117,38 @@ test('构思超时保留任务，人工确认后才允许重试',async t => {
   assert.equal(events.length,1);
   assert.equal(service.plan(id,{confirmed:true}).phase,'ready');
   assert.equal(events.length,2);
+});
+
+test('重开时纠正误判完成的旧构思，保留已生成的图片',async t => {
+  const {service,store,open,input,events} = await fixture(t);
+  const options = {...input,products:[input.products[0]],setCount:1,mainCount:1,detailCount:0};
+  const waiting = service.create(options);
+  const generated = service.create({...options,requestId:'legacy-completed'});
+  const original = service.generate(generated.id).products[0].sets[0].images[0];
+  for (const [event,payload] of events) {
+    if (event !== 'plan') continue;
+    const key = 'agent_tasks/'+payload.agent_task_id;
+    store.task(key,{plan:{...store.state.tasks[key].plan,diagnostics:{finishReason:'error'}}});
+  }
+
+  const {service:reopened} = open();
+  const firstSet = id => reopened.get(id).products[0].sets[0];
+  assert.equal(firstSet(waiting.id).planning.status,'failed');
+  assert.equal(firstSet(waiting.id).planning.requiresConfirmation,false);
+  assert.throws(() => reopened.generate(waiting.id),{status:409});
+  assert.equal(events.filter(([event]) => event==='generate').length,1);
+  assert.equal(reopened.plan(waiting.id).phase,'ready');
+
+  assert.equal(firstSet(generated.id).planning.status,'failed');
+  const edit = {productId:'goods-1',setIndex:1,slot:0,requestId:'legacy-edit',prompt:'改为浅灰背景'};
+  assert.throws(() => reopened.edit(generated.id, edit),{status:409});
+  assert.equal(firstSet(generated.id).images[0].taskId,original.taskId);
+  assert.equal((await reopened.exportFiles(generated.id)).files[0].taskId,original.taskId);
+  reopened.plan(generated.id);
+  assert.equal(firstSet(generated.id).planning.status,'completed');
+  assert.equal(firstSet(generated.id).images[0].imageUrl,original.imageUrl);
+  reopened.edit(generated.id,edit);
+  assert.equal(events.filter(([event]) => event==='inpaint').length,1);
 });
 
 test('只补下载，核对未知生成结果后单图重试，编辑保留上次成品',async t => {

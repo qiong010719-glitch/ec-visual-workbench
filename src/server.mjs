@@ -15,7 +15,7 @@ import {createWorkspace} from './workspace.mjs';
 import {createRongyueImages} from './rongyue-images.mjs';
 
 export const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-export const WORKSPACE_REVISION = 'rongyue-images-2';
+export const WORKSPACE_REVISION = 'rongyue-images-3';
 const {APP_ID, dataProfileId} = profile;
 const localImage = /^\/media\/[a-f0-9-]+\.(png|jpg|webp)$/;
 const validId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,120}$/.test(value);
@@ -90,7 +90,7 @@ export function createWorkbench({dataDirectory, configuration = {}, provider, do
     fs.writeFileSync(path.join(mediaDirectory, filename), bytes);
     return '/media/' + filename;
   }
-  const workspace = createWorkspace({store, mediaDirectory, saveImage});
+  const workspace = createWorkspace({store, mediaDirectory});
 
   function errorMessage(error) {
     let message = String(error?.message || '任务失败');

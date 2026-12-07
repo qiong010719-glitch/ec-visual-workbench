@@ -1,7 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import sharp from 'sharp';
 import {planProduct,splitPlan,promptForSlot,buildPlan} from '../src/planner.mjs';
+import {startWorkbench} from '../src/server.mjs';
 
 const product={product_name:'测试收纳盒',product_desc:'蓝色盒身，透明盖',generation_mode:'master',design_scope:'main_6_premium_aplus'};
 const titles=['【主图】','【卖点图1】','【卖点图2】','【卖点图3】','【卖点图4】','【卖点图5】','【卖点图6】','【高级A+模块1】','【高级A+模块2】','【高级A+模块3】','【高级A+模块4】','【高级A+模块5】'];
@@ -19,6 +25,11 @@ async function upstream(t,respond){
 function reply(res,content=completeText,finishReason='stop'){
   res.writeHead(200,{'Content-Type':'application/json'});
   res.end(JSON.stringify({model:'test-planner',choices:[{message:{content},finish_reason:finishReason}],usage:{prompt_tokens:100,completion_tokens:200,total_tokens:300}}));
+}
+
+function replyResponses(res, status, content, error = null){
+  res.writeHead(200,{'Content-Type':'application/json'});
+  res.end(JSON.stringify({status,error,model:'test-planner',output:[{content:[{type:'output_text',text:content}]}]}));
 }
 
 test('shared Temu sends its hero policy to the text planner while preserving requested A+ sections',async t=>{
@@ -173,4 +184,100 @@ test('构思服务的超时和服务端错误标记为待确认，明确拒绝�
     });
   }
   assert.equal(api.requests.length,cases.length);
+});
+
+test('Responses 区分正常完成、截断、明确失败与结果未确认', async t => {
+  const cases = [
+    ['completed', null],
+    [undefined, null],
+    ['incomplete', 'PLANNER_TRUNCATED'],
+    ['failed', 'PLANNER_REJECTED'],
+    ['cancelled', 'PLANNER_REJECTED'],
+    ['in_progress', 'PLANNER_RESPONSE'],
+    ['queued', 'PLANNER_RESPONSE']
+  ];
+  let responseIndex = 0;
+  const api = await upstream(t, res => replyResponses(res, cases[responseIndex++][0], completeText));
+  const config = {...api.configuration, PLANNER_API_FORMAT:'responses'};
+  for (const [status, code] of cases) {
+    if (!code) {
+      const plan = await planProduct(product, config);
+      assert.equal(plan.text, completeText);
+      assert.equal(plan.diagnostics.finishReason, 'stop');
+    } else {
+      await assert.rejects(planProduct(product, config), error => {
+        assert.equal(error.code, code);
+        assert.equal(error.partialPlanText, status === 'incomplete' ? completeText : undefined);
+        return true;
+      });
+    }
+  }
+  assert.equal(api.requests.length, cases.length);
+});
+
+test('明确失败的完整构思被工作台拦截，重新构思成功后才放行生图', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'rongyue-planner-rejected-'));
+  let app;
+  t.after(async () => {
+    if (app?.server.listening) await new Promise(resolve => app.server.close(resolve));
+    await fs.rm(directory, {recursive:true,force:true});
+    await assert.rejects(fs.access(directory), {code:'ENOENT'});
+  });
+  const content = '【主图1】\n平视展示蓝色盒身与透明盖。\n\n【详情图1】\n近景展示盖与盒身的连接。';
+  const vendorError = '替身私有错误内容，含假密钥 planner-test-key';
+  let responseCount = 0, imageCalls = 0;
+  const api = await upstream(t, res => {
+    if (++responseCount === 1) return replyResponses(res,'failed',content,{message:vendorError});
+    replyResponses(res,'completed',content);
+  });
+  const sample = await sharp({create:{width:8,height:8,channels:3,background:'#6fa3c7'}}).png().toBuffer();
+  app = await startWorkbench(0, {
+    dataDirectory:directory,
+    configuration:{...api.configuration,PLANNER_API_FORMAT:'responses'},
+    provider:async () => { imageCalls++; return sample; }
+  });
+  const origin = 'http://127.0.0.1:' + app.server.address().port;
+  const {token} = await (await fetch(origin+'/api/session')).json();
+  const post = (route, data, raw = false) => fetch(origin+route, {
+    method:'POST',
+    headers:{'X-Workbench-Token':token,...(raw ? {} : {'Content-Type':'application/json'})},
+    body:raw ? data : JSON.stringify(data)
+  });
+  const upload = await post('/api/media/up',sample,true);
+  assert.equal(upload.status,200);
+  const {url} = await upload.json();
+  const endpoint = '/api/rongyue/images/batches';
+  const created = await post(endpoint,{
+    requestId:'planner-failed-result',mainCount:1,detailCount:1,setCount:1,
+    products:[{name:'测试收纳盒',description:'蓝色盒身，透明盖',images:[{url,filename:'主体.png'}]}]
+  });
+  assert.equal(created.status,201);
+  const route = endpoint + '/' + (await created.json()).id;
+  async function waitFor(phase) {
+    for (let i=0;i<120;i++) {
+      const response = await fetch(origin+route);
+      assert.equal(response.status,200);
+      const batch = await response.json();
+      if (batch.phase === phase) return batch;
+      await delay(25);
+    }
+    assert.fail(`未等到批次阶段 ${phase}`);
+  }
+  const failed = await waitFor('failed');
+  const planning = failed.products[0].sets[0].planning;
+  assert.equal(planning.status,'failed');
+  assert.equal(planning.requiresConfirmation,false);
+  assert.equal(planning.text,undefined);
+  assert.match(planning.error,/明确返回失败/);
+  assert.doesNotMatch(JSON.stringify(failed),/替身私有错误内容|planner-test-key/);
+  assert.equal((await post(route+'/generate',{})).status,409);
+  assert.equal(api.requests.length,1);
+  assert.equal(imageCalls,0);
+
+  assert.equal((await post(route+'/plan',{})).status,200);
+  await waitFor('ready');
+  assert.equal((await post(route+'/generate',{})).status,200);
+  await waitFor('completed');
+  assert.equal(api.requests.length,2);
+  assert.equal(imageCalls,2);
 });

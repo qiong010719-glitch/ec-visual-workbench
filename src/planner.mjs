@@ -8,6 +8,8 @@ import https from 'node:https';
 import {normalizeDirection,directionGuide,CREATIVE_DIRECTION_VERSION,readCreativeCopy} from './creative-direction.mjs';
 import {mainImageCount,isAplusSlot,isSharedTemuDesign,TEMU_DESIGN_REVISION,INDEPENDENT_IMAGE_SCOPE,independentImageSlots} from './image-scope.mjs';
 
+const failedFinishReasons = new Set(['error','failed','cancelled','content_filter','tool_calls','function_call']);
+
 export function slotPlan(payload) {
   if (payload.design_scope === INDEPENDENT_IMAGE_SCOPE) return independentImageSlots(payload);
   if (isLegacyTemu(payload)) return temuSlotPlan(payload);
@@ -235,12 +237,25 @@ export async function planProduct(payload, configuration = process.env, designRe
     let json;
     try {response.setEncoding('utf8');let text='';for await(const chunk of response)text+=chunk;json=textResult(JSON.parse(text),configuration);}
     catch(error) {if(signal.aborted)throw error;throw failure('PLANNER_RESPONSE','构思服务返回的内容不完整或格式无效，请稍后重试。');}
+    if (!json || typeof json !== 'object' || Array.isArray(json)) {
+      throw failure('PLANNER_RESPONSE','构思服务返回的内容不完整或格式无效，请先核对请求结果。');
+    }
     const choice=json.choices?.[0];
+    const content=choice?.message?.content;
+    const legacyCompletion=choice?.finish_reason===undefined && typeof content==='string' && !!content.trim();
+    const finishReason=legacyCompletion?'stop':choice?.finish_reason;
     diagnostics.responseModel=typeof json.model==='string'?json.model.slice(0,120):null;
-    diagnostics.finishReason=choice?.finish_reason ?? null;
+    diagnostics.finishReason=failedFinishReasons.has(finishReason)||finishReason==='stop'||finishReason==='length'?finishReason:'unknown';
     diagnostics.usage=Object.fromEntries(['prompt_tokens','completion_tokens','total_tokens'].filter(k=>Number.isFinite(json.usage?.[k])).map(k=>[k,json.usage[k]]));
-    if(typeof choice?.message?.content!=='string'||!choice.message.content.trim())throw failure('PLANNER_EMPTY','构思服务没有返回设计文本，资料已保留。');
-    generated=choice.message.content;
+    // 即使有完整段落，也要先核对服务是否确认完成。服务商错误详情不传给界面。
+    if (json.error || failedFinishReasons.has(finishReason)) {
+      throw failure('PLANNER_REJECTED','构思服务明确返回失败，资料已保留。请检查文本服务设置或请求记录后重试。');
+    }
+    if (finishReason !== 'stop' && finishReason !== 'length') {
+      throw failure('PLANNER_RESPONSE','构思服务未确认完成。请先核对构思服务的请求记录，再确认重试。');
+    }
+    if(typeof content!=='string'||!content.trim())throw failure('PLANNER_EMPTY','构思服务没有返回设计文本，资料已保留。');
+    generated=content;
     diagnostics.outputCharacters=generated.length;
     let parsed;
     try {parsed=splitPlan(generated);}
@@ -249,7 +264,7 @@ export async function planProduct(payload, configuration = process.env, designRe
     diagnostics.missingTitles=plan.sections.filter(s=>!parsed.blocks.has(s.title)).map(s=>s.title);
     diagnostics.emptyTitles=plan.sections.filter(s=>parsed.blocks.has(s.title)&&!parsed.blocks.get(s.title).replace(/^[^\n]*(?:\n|$)/,'').trim()).map(s=>s.title);
     if((isTemu(payload)||payload.design_scope===INDEPENDENT_IMAGE_SCOPE)&&[...parsed.blocks.keys()].some(title=>!plan.sections.some(s=>s.title===title)))throw failure('PLANNER_FORMAT','构思方案包含本套范围以外的图片段落，请重新构思。');
-    if(choice.finish_reason==='length')throw failure('PLANNER_TRUNCATED','构思服务返回的方案被截断，已保存返回内容；尚未作为完整方案使用。');
+    if(finishReason==='length')throw failure('PLANNER_TRUNCATED','构思服务返回的方案被截断，已保存返回内容；尚未作为完整方案使用。');
     if(diagnostics.missingTitles.length||diagnostics.emptyTitles.length)throw failure('PLANNER_INCOMPLETE','构思方案缺少完整段落：'+[...diagnostics.missingTitles,...diagnostics.emptyTitles].join('、')+'。已保存返回内容，请补齐方案后再生图。');
     let copyHeadlines;
     if(plan.creativeDirection){try{copyHeadlines=readCreativeCopy(parsed.blocks,plan.sections,plan.strictRequirements,{allowDuplicates:!!payload.group_id});}catch(error){throw failure('PLANNER_COPY',error.message+'；方案已保存，尚未进入生图。');}}
