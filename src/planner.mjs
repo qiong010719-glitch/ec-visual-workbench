@@ -188,6 +188,10 @@ export function promptForSlot(payload,section,plan) {
   const creative=!constrained&&plan.creativeGuide&&!heading.includes(plan.creativeGuide)?plan.creativeGuide:'';
   return [heading,guide&&!heading.includes(guide)?guide:'',creative,block,contract,`只制作当前这一张 ${section.title}，保持本图的独立镜头和版式。`,scoped,constraint,plan.outputRatio?`画幅最终要求：${section.ratio}。在这个画幅内重新组织原方案的全部内容，不沿用该模块默认宽高比，不裁掉商品和文字。`:''].filter(Boolean).join('\n\n');
 }
+export function isUnconfirmedPlannerHttpStatus(status) {
+  return status === 408 || (status >= 500 && status <= 599);
+}
+
 export async function planProduct(payload, configuration = process.env, designReferences = []) {
   const plan = buildPlan(payload,designReferences);
   if (!configuration.PLANNER_BASE_URL || !configuration.PLANNER_API_KEY || !configuration.PLANNER_MODEL) return plan;
@@ -219,8 +223,15 @@ export async function planProduct(payload, configuration = process.env, designRe
       request.on('error',reject);
       request.end(body);
     });
-    diagnostics.httpStatus=response.statusCode;
-    if (response.statusCode<200||response.statusCode>=300) {response.destroy();throw failure('PLANNER_HTTP',`构思服务返回 HTTP ${response.statusCode}，本次未完成；资料已保留，不会自动重复提交。`);}
+    const status = response.statusCode;
+    diagnostics.httpStatus = status;
+    if (status < 200 || status >= 300) {
+      response.destroy();
+      if (isUnconfirmedPlannerHttpStatus(status)) {
+        throw failure('PLANNER_HTTP_UNCONFIRMED', `构思服务返回 HTTP ${status}，本次结果尚未确认。请先核对构思服务的请求记录，再确认重试。`);
+      }
+      throw failure('PLANNER_HTTP', `构思服务返回 HTTP ${status}，本次未完成。资料已保留，不会自动重复提交。`);
+    }
     let json;
     try {response.setEncoding('utf8');let text='';for await(const chunk of response)text+=chunk;json=textResult(JSON.parse(text),configuration);}
     catch(error) {if(signal.aborted)throw error;throw failure('PLANNER_RESPONSE','构思服务返回的内容不完整或格式无效，请稍后重试。');}

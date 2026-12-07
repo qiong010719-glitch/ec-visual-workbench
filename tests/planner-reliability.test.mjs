@@ -152,13 +152,25 @@ test('an empty final section is incomplete, not a successful twelve-image plan',
   });
 });
 
-test('upstream HTTP failures remain explicit and are not automatically resubmitted',async t=>{
-  const api=await upstream(t,res=>{res.writeHead(503);res.end('unavailable');});
-  await assert.rejects(planProduct(product,api.configuration),error=>{
-    assert.equal(error.code,'PLANNER_HTTP');
-    assert.equal(error.planningDiagnostics.httpStatus,503);
-    assert.match(error.message,/HTTP 503/);
-    return true;
+test('构思服务的超时和服务端错误标记为待确认，明确拒绝保留普通失败',async t=>{
+  const cases = [
+    [401, 'PLANNER_HTTP'], [429, 'PLANNER_HTTP'],
+    [408, 'PLANNER_HTTP_UNCONFIRMED'], [502, 'PLANNER_HTTP_UNCONFIRMED'],
+    [503, 'PLANNER_HTTP_UNCONFIRMED'], [504, 'PLANNER_HTTP_UNCONFIRMED']
+  ];
+  let index = 0;
+  const api = await upstream(t, res => {
+    res.writeHead(cases[index++][0]);
+    res.end();
   });
-  assert.equal(api.requests.length,1);
+  for (const [status, code] of cases) {
+    await assert.rejects(planProduct(product,api.configuration),error=>{
+      assert.equal(error.code,code);
+      assert.equal(error.planningDiagnostics.httpStatus,status);
+      assert.match(error.message,new RegExp(`HTTP ${status}`));
+      assert.equal(error.message.includes('结果尚未确认'),code==='PLANNER_HTTP_UNCONFIRMED');
+      return true;
+    });
+  }
+  assert.equal(api.requests.length,cases.length);
 });

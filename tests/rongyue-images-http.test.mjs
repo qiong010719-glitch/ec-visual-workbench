@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import {once} from 'node:events';
+import {createServer} from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -144,3 +146,100 @@ test('融悦生图隔离入口、素材、20 张套图、按图恢复、编辑�
   assert.equal(calls.length,22);
   assert.equal((await success(await get('/api/workspace'))).products.length,3);
 });
+
+for (const upstreamStatus of [408, 502, 504]) {
+  test(`构思 HTTP ${upstreamStatus} 必须确认后才能重新请求`, async t => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'rongyue-planner-http-'));
+    let app, origin, token;
+    let requests = 0, imageCalls = 0;
+    const upstream = createServer((request, response) => {
+      request.resume();
+      if (++requests === 1) {
+        response.writeHead(upstreamStatus);
+        response.end();
+        return;
+      }
+      response.writeHead(200, {'Content-Type':'application/json'});
+      response.end(JSON.stringify({
+        choices:[{message:{content:'【主图1】\n平视呈现灰色收纳盒的完整外形。'},finish_reason:'stop'}]
+      }));
+    });
+    t.after(async () => {
+      if (app?.server.listening) await new Promise(resolve => app.server.close(resolve));
+      if (upstream.listening) await new Promise(resolve => upstream.close(resolve));
+      await fs.rm(directory, {recursive:true,force:true});
+      await assert.rejects(fs.access(directory), {code:'ENOENT'});
+    });
+    await once(upstream.listen(0, '127.0.0.1'), 'listening');
+    const sample = await sharp({create:{width:8,height:8,channels:3,background:'#8b8b8b'}}).png().toBuffer();
+    async function boot() {
+      app = await startWorkbench(0, {
+        dataDirectory:directory,
+        configuration:{
+          PLANNER_API_FORMAT:'chat_completions',
+          PLANNER_BASE_URL:`http://127.0.0.1:${upstream.address().port}/v1`,
+          PLANNER_API_KEY:'local-test-key',
+          PLANNER_TIMEOUT_MS:'3000'
+        },
+        provider:async () => { imageCalls++; return sample; }
+      });
+      origin = 'http://127.0.0.1:' + app.server.address().port;
+      token = (await (await fetch(origin + '/api/session')).json()).token;
+    }
+    await boot();
+    function request(route, data, raw = false) {
+      return fetch(origin + route, data === undefined ? {} : {
+        method:'POST',
+        headers:{'X-Workbench-Token':token,...(raw ? {} : {'Content-Type':'application/json'})},
+        body:raw ? data : JSON.stringify(data)
+      });
+    }
+    async function waitFor(route, phase) {
+      for (let i=0;i<150;i++) {
+        const response = await request(route);
+        assert.equal(response.status,200);
+        const batch = await response.json();
+        if (batch.phase === phase) return batch;
+        await delay(25);
+      }
+      assert.fail(`未等到批次阶段 ${phase}`);
+    }
+    const upload = await request('/api/media/up',sample,true);
+    assert.equal(upload.status,200);
+    const {url} = await upload.json();
+    const created = await request('/api/rongyue/images/batches',{
+      requestId:'planner-gateway-test',setCount:1,mainCount:1,detailCount:0,
+      products:[{name:'灰色收纳盒',description:'灰色，圆角',images:[{url,filename:'主体.png'}]}]
+    });
+    assert.equal(created.status,201);
+    const route = '/api/rongyue/images/batches/' + (await created.json()).id;
+
+    async function verifyNeedsConfirmation() {
+      const failed = await waitFor(route,'failed');
+      const plan = failed.products[0].sets[0].planning;
+      assert.match(plan.error,new RegExp(`HTTP ${upstreamStatus}`));
+      assert.equal(plan.requiresConfirmation,true);
+      assert.equal((await request(route+'/plan',{})).status,409);
+      assert.equal(requests,1);
+    }
+    await verifyNeedsConfirmation();
+
+    if (upstreamStatus === 502) {
+      // 模拟旧版本留下的同类失败，确认重启后仍能识别错误文案。
+      const planKey = Object.keys(app.store.state.tasks).find(key => key.startsWith('agent_tasks/'));
+      assert.ok(planKey);
+      app.store.task(planKey, {
+        errorCode:'PLANNER_HTTP',generationUnconfirmed:undefined,
+        error:'构思服务返回 HTTP 502，本次未完成；资料已保留，不会自动重复提交。'
+      });
+      await new Promise(resolve => app.server.close(resolve));
+      await boot();
+      await verifyNeedsConfirmation();
+    }
+
+    assert.equal((await request(route+'/plan',{confirmed:true})).status,200);
+    await waitFor(route,'ready');
+    assert.equal(requests,2);
+    assert.equal(imageCalls,0);
+  });
+}

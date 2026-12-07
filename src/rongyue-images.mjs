@@ -4,7 +4,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import {INDEPENDENT_IMAGE_SCOPE, independentImageSlots} from './image-scope.mjs';
 import {resolveImageModel} from './image-models.mjs';
-import {splitPlan} from './planner.mjs';
+import {isUnconfirmedPlannerHttpStatus, splitPlan} from './planner.mjs';
 import {imageType} from './provider.mjs';
 
 const fail = (status, message) => Object.assign(new Error(message), {status});
@@ -15,8 +15,17 @@ const productKey = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$
 const busy = status => ['pending','running'].includes(status);
 const mediaUrl = /^\/media\/[a-f0-9-]+\.(?:png|jpg|webp)$/;
 const labels = {main:'主图',detail:'详情图'};
-const unknownPlan = task => task?.status === 'failed' &&
-  (Boolean(task.generationUnconfirmed) || ['PLANNER_TIMEOUT','PLANNER_NETWORK','PLANNER_RESPONSE'].includes(task.errorCode));
+const unconfirmedPlanCodes = new Set(['PLANNER_TIMEOUT','PLANNER_NETWORK','PLANNER_RESPONSE','PLANNER_HTTP_UNCONFIRMED']);
+
+function unknownPlan(task) {
+  if (task?.status !== 'failed') return false;
+  if (task.generationUnconfirmed || unconfirmedPlanCodes.has(task.errorCode)) return true;
+  if (task.errorCode !== 'PLANNER_HTTP') return false;
+
+  // 旧任务的 HTTP 状态只保存在错误提示中。
+  const status = /^构思服务返回 HTTP (\d{3})，/.exec(task.error)?.[1];
+  return isUnconfirmedPlannerHttpStatus(Number(status));
+}
 
 function inputText(value, max, label, optional = false) {
   if (optional && value === undefined) return '';
