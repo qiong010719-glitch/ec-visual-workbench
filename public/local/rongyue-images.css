@@ -183,8 +183,27 @@ h4 { font-size: 14px; }
 .panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
 .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .actions :is(a, button) { white-space: nowrap; }
-.parameters form, .settings, #product-form, #image-form { display: grid; gap: 14px; }
+.parameters form, .settings, #product-form, #image-form, #upload-form { display: grid; gap: 14px; }
 .parameters h2 { margin-bottom: 16px; }
+.reference-heading { margin-bottom: 16px; }
+.reference-drop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: clamp(14px, 2vw, 22px);
+  border: 1px dashed color-mix(in srgb, var(--accent) 36%, var(--line));
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--accent) 4%, var(--input));
+}
+.reference-drop:is(:focus-within, .is-dragover) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--input));
+}
+.reference-drop-copy { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.reference-drop-copy strong { font-weight: 600; }
+.reference-drop #upload-images { white-space: nowrap; }
+.reference-tools { margin: 12px 0 18px; }
 label { display: grid; gap: 6px; min-width: 0; color: var(--muted); font-size: 13px; }
 .field-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 input:not([type="checkbox"]), select, textarea {
@@ -239,11 +258,41 @@ input[type="checkbox"], progress { accent-color: var(--accent); }
 .product-info h3, .job-heading strong, .selected-product strong { overflow-wrap: anywhere; }
 .choice { display: flex; align-items: center; gap: 6px; }
 .selected-product > header, .job-heading { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
-.selected-product { padding: 10px 0; border-bottom: 1px solid var(--line); }
-.selected-product:last-child { border: 0; }
-.selected-product img { width: 56px; height: 56px; object-fit: contain; border-radius: 7px; background: var(--input); }
+.selected-product { display: grid; gap: 10px; padding: 14px 0; border-top: 1px solid var(--line); }
+.selected-product:last-child { padding-bottom: 0; }
 .selected-title { flex: 1; min-width: 0; }
+.reference-images {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 102px), 1fr));
+  gap: 8px;
+}
+.reference-thumb {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+  padding: 5px;
+  background: var(--input);
+  font-size: 12px;
+  text-align: left;
+}
+.reference-thumb img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  border-radius: 5px;
+  background: var(--hover);
+}
+.reference-thumb span, #upload-preview :is(span, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reference-thumb span { padding-inline: 3px; }
 .product-overrides { color: var(--muted); font-size: 13px; }
+.selected-product .product-overrides > summary { margin-top: 0; }
 .product-overrides > .choice { margin-top: 8px; }
 .override-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 100px)); gap: 10px; margin-top: 8px; }
 .picker-list { display: grid; gap: 8px; margin-bottom: 16px; }
@@ -313,6 +362,21 @@ dialog::backdrop { background: color-mix(in srgb, var(--page) 72%, transparent);
 .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 8px; }
 .thumbs img { width: 100%; height: 72px; object-fit: contain; border-radius: 6px; background: var(--input); }
 .thumbs button { width: 100%; }
+.upload-fields { display: grid; gap: 12px; }
+#upload-form > .panel-heading { margin-bottom: 0; }
+#upload-form input[type="file"] { font-size: 0; }
+#upload-form input[type="file"]::file-selector-button {
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--hover);
+  font-size: 13px;
+}
+#upload-preview > * { min-width: 0; }
+#upload-preview:empty, #upload-error:empty { display: none; }
+#upload-error[data-progress="true"] { color: var(--muted); }
+#upload-form > .choice { color: var(--text); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 1100px) {
   .library { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -349,7 +413,10 @@ dialog::backdrop { background: color-mix(in srgb, var(--page) 72%, transparent);
   .panel, dialog, .settings { padding: 18px; }
   .product-card, .service-panel { padding: 0; }
   .service-heading { padding-inline: 18px; }
-  #appearance-dialog .panel-heading { flex-direction: row; align-items: center; }
+  .reference-drop { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .selected-product > header { align-items: flex-start; flex-wrap: wrap; }
+  .selected-title { flex: 1 1 120px; }
+  :is(#image-upload, #appearance-dialog) .panel-heading { flex-direction: row; align-items: center; }
   .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .task-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 12px; }
   .task-row-action { grid-area: 1 / 2 / span 2; }

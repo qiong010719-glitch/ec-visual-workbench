@@ -12,6 +12,7 @@ const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE || (await fs.stat(edge).catch(() => null) ? edge : undefined);
 const mainNavigation = ['AI 生图','商品素材','生图任务','生成历史','服务设置'];
 let app, browser, generated = 0, downloaded = 0;
+let lastReferences = [];
 
 async function checkWidth(page, label) {
   const widths = await page.evaluate(() => ({
@@ -25,8 +26,9 @@ try {
   app = await startWorkbench(0, {
     dataDirectory: path.join(directory, 'profile'),
     configuration: {},
-    provider: async ({onProgress}) => {
+    provider: async ({onProgress,references}) => {
       generated++;
+      lastReferences = references;
       if (generated === 1 || generated === 21) {
         await onProgress({phase:'downloading',resultUrl:'https://fixture.invalid/image.png'});
         throw new Error('模拟下载中断');
@@ -273,8 +275,108 @@ try {
   await newCompletedLink.waitFor();
   assert.equal(new URL(await newCompletedLink.getAttribute('href'),origin).href,readyAddress);
   assert.equal(await page.locator('#works a').count(),2);
+
+  await page.setViewportSize({width:1370,height:960});
+  await page.goto(origin);
+  const referencePanel = page.locator('.reference-panel');
+  const parameters = page.locator('.parameters');
+  const referenceBox = await referencePanel.boundingBox();
+  const settingsBox = await parameters.boundingBox();
+  assert.ok(referenceBox && settingsBox && referenceBox.x + referenceBox.width <= settingsBox.x,
+    '桌面参考图片在生成设置左侧');
+  await checkWidth(page,'桌面参考图片区');
+
+  const uploadButton = page.getByRole('button',{name:'上传图片',exact:true});
+  const upload = page.getByRole('dialog',{name:'上传图片',exact:true});
+  const uploadFields = upload.locator('#upload-form');
+  const uploadFiles = uploadFields.locator('[name="imageFiles"]');
+  const syncLibrary = uploadFields.getByRole('checkbox',{name:'同步到素材库',exact:true});
+  const uploadSubmit = uploadFields.getByRole('button',{name:'上传并使用',exact:true});
+  const selectedProduct = name => page.locator('#selected-products .selected-product')
+    .filter({has:page.getByText(name,{exact:true})});
+  const payload = name => ({name,mimeType:'image/png',buffer:sample});
+  const originalNames = ['正面.png','背面.png'];
+  const originals = originalNames.map(payload);
+
+  await uploadButton.click();
+  await upload.waitFor();
+  assert.ok(await syncLibrary.isChecked(),'第一次上传默认同步至素材库');
+  assert.ok(await uploadFiles.evaluate(element => element.multiple));
+  const mediaBefore = (await fs.readdir(app.mediaDirectory)).length;
+  await uploadFields.locator('[name="name"]').fill('待校验的参考图');
+  await uploadFiles.setInputFiles([
+    originals[0],
+    {name:'损坏.png',mimeType:'image/png',buffer:Buffer.from('损坏的图片')}
+  ]);
+  await uploadSubmit.click();
+  await upload.locator('#upload-error').filter({hasText:/无效|损坏|不可读取|无法读取/}).waitFor();
+  assert.ok(!app.workspace.view().products.some(item => item.name === '待校验的参考图'));
+  assert.equal(await selectedProduct('待校验的参考图').count(),0);
+
+  const syncedName = '多角度展示盒';
+  await uploadFields.locator('[name="name"]').fill(syncedName);
+  await uploadFields.locator('[name="description"]').fill('同一商品的正面和背面。');
+  await upload.getByRole('button',{name:'移除 损坏.png',exact:true}).click();
+  await uploadFiles.setInputFiles(originals[1]);
+  await uploadSubmit.click();
+  await upload.waitFor({state:'hidden'});
+  await selectedProduct(syncedName).waitFor();
+  assert.equal(await selectedProduct(syncedName).locator('.reference-thumb').count(),2);
+  const saved = app.workspace.view().products.find(item => item.name === syncedName);
+  assert.deepEqual(saved?.images.map(item => item.filename),originalNames);
+  assert.equal((await fs.readdir(app.mediaDirectory)).length,mediaBefore + 2,'重试复用已上传的第一张原图');
+  await page.locator('#choose-products').click();
+  await page.locator('#picker-list').getByText(/多角度展示盒/).waitFor();
+  await page.locator('#product-picker').getByRole('button',{name:'关闭'}).click();
+  await page.goto(origin + '/products');
+  await page.getByRole('heading',{name:syncedName,exact:true}).waitFor();
+
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(origin);
+  await selectedProduct(syncedName).waitFor();
+  const remove = page.locator('#selected-products').getByRole('button',{name:'移出本次',exact:true});
+  while (await remove.count()) await remove.first().click();
+  await uploadButton.click();
+  await upload.waitFor();
+  assert.ok(await syncLibrary.isChecked(),'每次打开默认同步至素材库');
+  await syncLibrary.uncheck();
+  const temporaryName = '仅用于本次的展示盒';
+  await uploadFields.locator('[name="name"]').fill(temporaryName);
+  await uploadFiles.setInputFiles(originals);
+  await checkWidth(page,'手机上传对话框');
+  await uploadSubmit.click();
+  await upload.waitFor({state:'hidden'});
+  await selectedProduct(temporaryName).waitFor();
+  await checkWidth(page,'手机多图参考区');
+  await page.reload();
+  await selectedProduct(temporaryName).waitFor();
+  assert.equal(await selectedProduct(temporaryName).locator('.reference-thumb').count(),2);
+  await page.locator('#choose-products').click();
+  await page.locator('#picker-list').getByText(/多角度展示盒/).waitFor();
+  assert.equal(await page.locator('#picker-list').getByText(new RegExp(temporaryName)).count(),0);
+  await page.locator('#product-picker').getByRole('button',{name:'关闭'}).click();
+  assert.ok(!app.workspace.view().products.some(item => item.name === temporaryName));
+
+  await page.getByLabel('每件生成套数').fill('1');
+  await page.getByLabel('主图张数').fill('1');
+  await page.getByLabel('详情图张数').fill('0');
+  await page.getByRole('button',{name:'开始构思'}).click();
+  await page.waitForURL(/\/tasks\?batch=/);
+  const submittedId = new URL(page.url()).searchParams.get('batch');
+  const expected = app.images.get(submittedId).products.find(item => item.name === temporaryName);
+  assert.deepEqual(expected?.images.map(item => item.filename),originalNames);
+  const started = generated;
+  await page.getByRole('button',{name:'开始生图'}).click();
+  await page.getByRole('button',{name:'导出全部'}).waitFor();
+  assert.equal(generated,started + 1);
+  assert.deepEqual(lastReferences,expected.images.map(item => item.url));
+  await page.goto(origin);
+  await page.getByRole('heading',{name:'AI 生图',exact:true}).waitFor();
+  await page.locator('#estimate').filter({hasText:'0 件商品 · 0 套'}).waitFor();
+  assert.equal(await selectedProduct(temporaryName).count(),0);
+  assert.ok(!app.workspace.view().products.some(item => item.name === temporaryName));
   assert.deepEqual(errors,[]);
-  console.log('Playwright 浏览器通过：未完成任务与生成历史、部分成图留在任务列表、整批完成后轮询归档、桌面和手机布局、配色记忆、构思保存、重开恢复、补下载、图片修改、ZIP 对账和设置。');
+  console.log('Playwright 浏览器通过：多图上传和素材库同步、临时参考图、未完成任务与生成历史、部分成图留在任务列表、整批完成后轮询归档、桌面和手机布局、配色记忆、构思保存、重开恢复、补下载、图片修改、ZIP 对账和设置。');
 } finally {
   if (browser) await browser.close();
   if (app?.server.listening) await new Promise(resolve => app.server.close(resolve));

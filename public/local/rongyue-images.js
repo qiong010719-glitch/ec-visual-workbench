@@ -14,9 +14,13 @@
   let generation;
   const selected = new Set(readLocal('products', []));
   const overrides = new Map(Object.entries(readLocal('product-counts', {})));
+  const draftProducts = loadDraftProducts();
+  for (const [id, product] of draftProducts) {
+    if (product.counts) overrides.set(id, product.counts);
+  }
   const savedPlans = new Map();
   let products = [], status, settings, session, batch, listMarkup, busy = false, pollTimer;
-  let editingProduct, originals = [], productRequest, editingImage;
+  let editingProduct, originals = [], productRequest, editingImage, upload;
   const accents = new Set(['ocean', 'emerald', 'violet']);
   const root = document.documentElement;
   let appearance = readLocal('appearance', {});
@@ -35,6 +39,33 @@
 
   function forgetLocal(name) {
     try { localStorage.removeItem(prefix + name); } catch {}
+  }
+
+  function loadDraftProducts() {
+    try {
+      const drafts = JSON.parse(sessionStorage.getItem(prefix + 'draft-products'));
+      if (Array.isArray(drafts)) {
+        return new Map(drafts.filter(product => typeof product?.id === 'string' && product.id.startsWith('draft_') &&
+          typeof product.name === 'string' && typeof product.description === 'string' && Array.isArray(product.images))
+          .map(product => [product.id, product]));
+      }
+    } catch {}
+    return new Map();
+  }
+
+  function saveDraftProducts() {
+    try { sessionStorage.setItem(prefix + 'draft-products', JSON.stringify([...draftProducts.values()])); } catch {}
+  }
+
+  function saveProductCounts() {
+    saveLocal('product-counts', Object.fromEntries([...overrides].filter(([id]) => !draftProducts.has(id))));
+  }
+
+  function removeDraftProduct(id) {
+    if (!draftProducts.delete(id)) return false;
+    overrides.delete(id);
+    saveDraftProducts();
+    return true;
   }
 
   function escape(value) {
@@ -91,7 +122,8 @@
   }
 
   function selectedProducts() {
-    return Array.from(selected, id => products.find(product => product.id === id)).filter(Boolean);
+    const library = Array.from(selected, id => products.find(product => product.id === id)).filter(Boolean);
+    return view === 'creation' ? [...library, ...draftProducts.values()] : library;
   }
 
   function selectProduct(id, checked) {
@@ -104,14 +136,21 @@
     const items = selectedProducts();
     byId('creation-empty').hidden = !!items.length;
     byId('selected-products').innerHTML = items.map(product => {
-      const image = media(product.images?.[0]?.url);
+      const images = (product.images || []).map(({url, filename}) => {
+        const source = media(url);
+        const label = escape(filename || '参考图');
+        return source ? `<button type="button" class="reference-thumb" data-preview="${source}" data-title="${label}" aria-label="预览 ${label}">
+          <img src="${source}" alt="" loading="lazy"><span>${label}</span>
+        </button>` : '';
+      }).join('');
       const values = overrides.get(product.id);
       return `<article class="selected-product" data-counts-for="${escape(product.id)}">
         <header>
-          ${image ? `<img src="${image}" alt="" loading="lazy">` : ''}
-          <div class="selected-title"><strong>${escape(product.name)}</strong><p class="muted">${product.images?.length || 0} 张原图${product.productCode ? ' · ' + escape(product.productCode) : ''}</p></div>
+          <div class="selected-title"><strong>${escape(product.name)}</strong><p class="muted">${product.images?.length || 0} 张原图${draftProducts.has(product.id) ? ' · 仅本次使用' : ''}
+            ${product.productCode ? ' · ' + escape(product.productCode) : ''}</p></div>
           <div class="actions"><button type="button" class="compact" data-edit-product="${escape(product.id)}">编辑</button><button type="button" class="compact" data-unselect="${escape(product.id)}">移出本次</button></div>
         </header>
+        ${images ? `<div class="reference-images">${images}</div>` : ''}
         <details class="product-overrides" ${values ? 'open' : ''}>
           <summary>${values ? '单独设置套数与张数 · 已启用' : '单独设置套数与张数'}</summary>
           <label class="choice"><input type="checkbox" data-override ${values ? 'checked' : ''}>对该商品使用单独设置</label>
@@ -191,7 +230,11 @@
     } else if (field.dataset.count && overrides.has(id)) {
       overrides.get(id)[field.dataset.count] = field.value;
     } else return;
-    saveLocal('product-counts', Object.fromEntries(overrides));
+    const product = draftProducts.get(id);
+    if (product) {
+      product.counts = overrides.get(id);
+      saveDraftProducts();
+    } else saveProductCounts();
     updateEstimate();
   }
 
@@ -251,6 +294,12 @@
     byId('product-picker').showModal();
   }
 
+  function rememberProduct(product) {
+    const index = products.findIndex(item => item.id === product.id);
+    if (index >= 0) products[index] = product;
+    else products.unshift(product);
+  }
+
   async function saveProduct(event) {
     event.preventDefault();
     const form = event.currentTarget, submit = form.querySelector('[type=submit]'), fields = form.elements;
@@ -280,9 +329,7 @@
       if (productRequest?.fingerprint !== fingerprint) productRequest = {id: crypto.randomUUID(), fingerprint};
       const saved = await api(editingProduct ? '/api/workspace/products/' + encodeURIComponent(editingProduct.id) : '/api/workspace/products',
         editingProduct ? {...values, revision: editingProduct.revision} : {...values, requestId: productRequest.id});
-      const index = products.findIndex(product => product.id === saved.id);
-      if (index >= 0) products[index] = saved;
-      else products.unshift(saved);
+      rememberProduct(saved);
       if (view === 'creation' || !editingProduct) selectProduct(saved.id, true);
       byId('product-editor').close();
       if (view === 'creation') renderSelected();
@@ -293,6 +340,169 @@
       submit.disabled = false;
       for (const control of controls) control.disabled = false;
     }
+  }
+
+  function uploadName(filename) {
+    return filename?.replace(/\.[^.]+$/, '').trim().slice(0, 240) || '';
+  }
+
+  function renderUploadPreview() {
+    byId('upload-preview').innerHTML = upload.images.map((image, index) => {
+      const source = image.previewUrl || media(image.url);
+      const filename = escape(image.filename);
+      return `<div>
+        <img src="${escape(source)}" alt="">
+        <span>${filename}</span>
+        <button type="button" class="compact" data-remove-upload="${index}" aria-label="移除 ${filename}">移除</button>
+      </div>`;
+    }).join('');
+  }
+
+  function fillUploadName() {
+    const field = byId('upload-form').elements.name;
+    const next = uploadName(upload.images[0]?.filename);
+    if (!field.value.trim() || field.value === upload.automaticName) field.value = next;
+    upload.automaticName = next;
+  }
+
+  function clearUpload() {
+    for (const image of upload?.images || []) {
+      if (image.previewUrl) URL.revokeObjectURL(image.previewUrl);
+    }
+    upload = null;
+  }
+
+  function openUpload(product) {
+    const dialog = byId('image-upload');
+    if (dialog.open) return;
+    clearUpload();
+    const form = byId('upload-form');
+    form.reset();
+    upload = {
+      id: product?.id || 'draft_' + crypto.randomUUID(),
+      images: (product?.images || []).map(image => ({...image})),
+      automaticName: '',
+      request: null
+    };
+    form.elements.name.value = product?.name || '';
+    form.elements.description.value = product?.description || '';
+    form.elements.syncLibrary.checked = !product;
+    byId('upload-error').textContent = '';
+    renderUploadPreview();
+    dialog.showModal();
+  }
+
+  function addUploadImages(files) {
+    if (!files.length || byId('upload-form').querySelector('[type=submit]').disabled) return;
+    const feedback = byId('upload-error');
+    const filenames = files.map(file => file.name.trim());
+    if (upload.images.length + files.length > 8) {
+      feedback.textContent = '每件商品最多可上传 8 张参考图。';
+      return;
+    }
+    if (files.some(file => !file.size || file.size > 25 * 1024 * 1024)) {
+      feedback.textContent = '请选择非空图片，单张不能超过 25 MB。';
+      return;
+    }
+    if (filenames.some(name => !name || name.length > 240) ||
+        new Set([...upload.images.map(image => image.filename), ...filenames]).size !== upload.images.length + files.length) {
+      feedback.textContent = '请使用不同的图片文件名，文件名不能超过 240 个字符。';
+      return;
+    }
+    upload.images.push(...files.map((file, index) => ({
+      file, filename: filenames[index], previewUrl: URL.createObjectURL(file)
+    })));
+    feedback.textContent = '';
+    fillUploadName();
+    renderUploadPreview();
+  }
+
+  async function saveUpload(event) {
+    event.preventDefault();
+    const form = event.currentTarget, fields = form.elements;
+    const submit = form.querySelector('[type=submit]'), feedback = byId('upload-error');
+    if (submit.disabled) return;
+    if (!upload.images.length) {
+      feedback.textContent = '请先选择至少一张参考图。';
+      return;
+    }
+    const name = fields.name.value.trim() || uploadName(upload.images[0].filename) || '参考商品';
+    const description = fields.description.value.trim() || '以参考图为准，保留商品外观，按图中可见信息设计，不编造商品规格或卖点。';
+    const syncLibrary = fields.syncLibrary.checked;
+    const controls = [...form.querySelectorAll('button, input, textarea')].filter(control => !control.disabled);
+    for (const control of controls) control.disabled = true;
+    feedback.dataset.progress = 'true';
+    try {
+      for (const [index, image] of upload.images.entries()) {
+        if (image.url) continue;
+        feedback.textContent = `正在上传第 ${index + 1} / ${upload.images.length} 张图片…`;
+        try {
+          const {url} = await api('/api/media/up', undefined, image.file);
+          if (!media(url)) throw new Error('未收到有效的图片地址，请重试。');
+          image.url = url;
+        } catch (error) {
+          throw new Error(`「${image.filename}」上传失败。${error.message}`);
+        }
+      }
+      const images = upload.images.map(({filename, url}) => ({filename, url}));
+      const values = {name, description, images};
+      if (syncLibrary) {
+        feedback.textContent = '正在保存到素材库…';
+        const fingerprint = JSON.stringify(values);
+        if (upload.request?.fingerprint !== fingerprint) upload.request = {id: crypto.randomUUID(), fingerprint};
+        const saved = await api('/api/workspace/products', {...values, requestId: upload.request.id});
+        const counts = overrides.get(upload.id);
+        removeDraftProduct(upload.id);
+        if (counts) {
+          overrides.set(saved.id, counts);
+          saveProductCounts();
+        }
+        rememberProduct(saved);
+        selectProduct(saved.id, true);
+      } else {
+        draftProducts.set(upload.id, {id: upload.id, ...values, counts: overrides.get(upload.id)});
+        saveDraftProducts();
+      }
+      feedback.textContent = '';
+      byId('image-upload').close();
+      renderSelected();
+      notice(syncLibrary ? '图片已加入本次作图，并保存到素材库。' : '图片已加入本次作图。');
+    } catch (error) { feedback.textContent = error.message; }
+    finally {
+      delete feedback.dataset.progress;
+      for (const control of controls) control.disabled = false;
+    }
+  }
+
+  function initUpload() {
+    const dialog = byId('image-upload');
+    const form = byId('upload-form');
+    const zone = byId('reference-drop-zone');
+    const files = form.elements.imageFiles;
+    byId('upload-images').onclick = () => openUpload();
+    files.addEventListener('change', () => {
+      addUploadImages([...files.files]);
+      files.value = '';
+    });
+    form.addEventListener('submit', saveUpload);
+    dialog.addEventListener('close', () => {
+      if (!dialog.open) clearUpload();
+    });
+    zone.addEventListener('dragover', event => {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      zone.classList.add('is-dragover');
+    });
+    zone.addEventListener('dragleave', () => zone.classList.remove('is-dragover'));
+    zone.addEventListener('drop', event => {
+      const droppedFiles = [...event.dataTransfer.files];
+      zone.classList.remove('is-dragover');
+      if (!droppedFiles.length) return;
+      event.preventDefault();
+      openUpload();
+      addUploadImages(droppedFiles);
+    });
   }
 
   function taskUrl(id) { return '/tasks?batch=' + encodeURIComponent(id); }
@@ -325,6 +535,7 @@
     try {
       const result = await api(batchApi, {...values, requestId});
       forgetLocal('batch-request');
+      for (const product of values.products) removeDraftProduct(product.id);
       location.assign(taskUrl(result.id));
     } catch (error) {
       if (error.status >= 400 && error.status < 500 && error.status !== 409) forgetLocal('batch-request');
@@ -759,18 +970,34 @@
         if (!dialog.querySelector('[type=submit]:disabled')) dialog.close();
       }
       if (element.hasAttribute('data-preview')) preview(element.dataset.preview, element.dataset.title);
-      if (element.hasAttribute('data-edit-product')) openProduct(products.find(product => product.id === element.dataset.editProduct));
-      if (element.hasAttribute('data-unselect')) { selectProduct(element.dataset.unselect, false); renderSelected(); }
+      if (element.hasAttribute('data-edit-product')) {
+        const id = element.dataset.editProduct;
+        const draft = draftProducts.get(id);
+        if (draft) openUpload(draft);
+        else openProduct(products.find(product => product.id === id));
+      }
+      if (element.hasAttribute('data-unselect')) {
+        const id = element.dataset.unselect;
+        if (!removeDraftProduct(id)) selectProduct(id, false);
+        renderSelected();
+      }
       if (element.hasAttribute('data-remove-original') && !byId('product-form').querySelector('[type=submit]:disabled')) {
         originals.splice(Number(element.dataset.removeOriginal), 1);
         renderOriginals();
+      }
+      if (element.hasAttribute('data-remove-upload')) {
+        const [image] = upload.images.splice(Number(element.dataset.removeUpload), 1);
+        if (image?.previewUrl) URL.revokeObjectURL(image.previewUrl);
+        byId('upload-error').textContent = '';
+        fillUploadName();
+        renderUploadPreview();
       }
       if (element.hasAttribute('data-job-action')) performTaskAction(element);
       if (element.hasAttribute('data-clear-key')) clearSetting(element);
     });
     byId('product-form').addEventListener('submit', saveProduct);
     byId('image-form').addEventListener('submit', editImage);
-    for (const dialog of [byId('product-editor'), byId('image-editor')]) {
+    for (const dialog of [byId('product-editor'), byId('image-editor'), byId('image-upload')]) {
       dialog.addEventListener('cancel', event => {
         if (dialog.querySelector('[type=submit]:disabled')) event.preventDefault();
       });
@@ -806,6 +1033,7 @@
     if (view === 'products') { await refreshProducts(); return renderProducts(); }
     if (view === 'creation') {
       [status] = await Promise.all([api('/api/status'), refreshProducts()]);
+      initUpload();
       renderGeneration();
       return;
     }

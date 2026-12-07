@@ -45,10 +45,21 @@
         <a class="button" href="/tasks">查看任务</a>
       </header>
       <div class="creation-layout">
-        <section class="panel">
-          <div class="panel-heading"><h2>本次商品</h2><div class="actions"><button type="button" id="choose-products">从素材库选取</button><button type="button" id="new-inline">添加商品</button></div></div>
+        <section class="panel reference-panel" aria-labelledby="reference-title">
+          <header class="reference-heading"><h2 id="reference-title">参考图片</h2></header>
+          <div class="reference-drop" id="reference-drop-zone">
+            <div class="reference-drop-copy">
+              <strong>可拖入同一商品的多张原图</strong>
+              <p class="muted">PNG、JPG、WebP · 每件最多 8 张</p>
+            </div>
+            <button type="button" class="primary" id="upload-images">上传图片</button>
+          </div>
+          <div class="actions reference-tools">
+            <button type="button" id="choose-products">从素材库选取</button>
+            <button type="button" id="new-inline">添加商品</button>
+          </div>
           <div id="selected-products"></div>
-          <div class="empty" id="creation-empty">添加商品资料和原图，或从素材库选择已有商品。</div>
+          <p class="muted" id="creation-empty">添加原图后，可在这里查看每件商品的参考图片。</p>
         </section>
         <section class="panel parameters">
           <h2>生成设置</h2>
@@ -152,6 +163,23 @@
       </div>
     </fieldset>
     <button type="button" class="appearance-done" data-close>完成设置</button>
+  </dialog>
+
+  <dialog id="image-upload" aria-labelledby="image-upload-title">
+    <form id="upload-form">
+      <div class="panel-heading"><h2 id="image-upload-title">上传图片</h2><button type="button" data-close>关闭</button></div>
+      <label>选择图片 <input type="file" name="imageFiles" accept="image/png,image/jpeg,image/webp" multiple aria-describedby="upload-limit"></label>
+      <p class="muted" id="upload-limit">每次可选同一商品的 1–8 张原图，单张不超过 25 MB。</p>
+      <div id="upload-preview" class="thumbs"></div>
+      <div class="upload-fields">
+        <label>商品名称（选填） <input name="name" maxlength="240" placeholder="留空时使用第一张图片的文件名"></label>
+        <label>商品资料（选填） <textarea name="description" rows="3" maxlength="30000" placeholder="可补充材质、用途或需要保留的细节"></textarea></label>
+      </div>
+      <label class="choice"><input type="checkbox" name="syncLibrary" checked aria-describedby="upload-sync-hint">同步到素材库</label>
+      <p class="muted" id="upload-sync-hint">取消勾选时，原图仅用于本次作图。</p>
+      <p id="upload-error" class="error" role="status"></p>
+      <div class="actions"><button type="submit" class="primary">上传并使用</button></div>
+    </form>
   </dialog>
 
   <dialog id="product-editor" aria-labelledby="product-editor-title">
