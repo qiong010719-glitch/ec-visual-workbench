@@ -356,11 +356,12 @@
   function batchList(items) {
     const works = view === 'works';
     const target = byId(works ? 'works' : 'tasks');
-    const html = works ? items.filter(item => item.counts.completed > 0).map(item => `<a class="button job-heading" href="${taskUrl(item.id)}">
+    const records = items.filter(item => works ? item.phase === 'completed' : item.phase !== 'completed');
+    const html = works ? records.map(item => `<a class="button job-heading" href="${taskUrl(item.id)}">
       <span><strong>${escape(item.title || '生图批次')}</strong><br><small class="muted">${countText(item.counts)} · ${escape(dateLabel(item.createdAt))}</small></span>
       <span>${item.counts.completed} 张成图</span>
-    </a>`).join('') || '<div class="empty">完成生成后，成图会显示在这里。</div>' :
-      items.map(taskRow).join('') || '<li class="empty">暂无生图任务。</li>';
+    </a>`).join('') || '<div class="empty">暂无已完成的生图任务。</div>' :
+      records.map(taskRow).join('') || '<li class="empty">暂无未完成的生图任务。</li>';
     if (listMarkup === html) return;
     const focusedLink = target.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
     target.innerHTML = html;
@@ -430,6 +431,10 @@
 
   function renderBatch(value) {
     const detail = byId('task-detail');
+    const back = byId('task-back');
+    const completed = value.phase === 'completed';
+    back.href = completed ? '/works' : '/tasks';
+    back.textContent = completed ? '返回生成历史' : '返回任务列表';
     const opened = new Set([...detail.querySelectorAll('details[open]')].map(element => element.dataset.planKey));
     const counts = value.counts, items = value.products;
     const canGenerate = items.every(product => product.sets.every(set => set.planning.status === 'completed')) &&

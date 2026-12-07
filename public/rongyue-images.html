@@ -24,7 +24,7 @@
         <a href="/" data-view="creation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13 3 1.8 5.6 5.7 1.7-5.7 1.8-1.8 5.6-1.7-5.6-5.7-1.8 5.7-1.7ZM5 15l1 3 3 1-3 1-1 3-1-3-3-1 3-1ZM20 2v4m-2-2h4"/></svg><span>AI 生图</span></a>
         <a href="/products" data-view="products"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5Zm-9 5v9l9 5 9-5V8M12 13v9M7.5 5.5l9 5"/></svg><span>商品素材</span></a>
         <a href="/tasks" data-view="tasks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h12M8 12h12M8 19h12m-17-14 1 1 2-3m-3 9 1 1 2-3m-3 9 1 1 2-3"/></svg><span>生图任务</span></a>
-        <a href="/works" data-view="works"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m21 15-5-5-7 8-2-2-4 3"/></svg><span>历史作品</span></a>
+        <a href="/works" data-view="works"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m21 15-5-5-7 8-2-2-4 3"/></svg><span>生成历史</span></a>
         <a href="/settings" data-view="settings"><svg viewBox="0 0 28 24" aria-hidden="true"><path d="M9 3h6l.7 2.4 2.4.6 2-1.3 3 5-2 1.6v2.4l2 1.6-3 5-2-1.3-2.4.6L15 23H9l-.7-2.4-2.4-.6-2 1.3-3-5 2-1.6v-2.4l-2-1.6 3-5 2 1.3 2.4-.6Z" transform="translate(1.7 0) scale(.88)"/><circle cx="12.25" cy="11.45" r="2.7"/></svg><span>服务设置</span></a>
       </nav>
       <div class="ws-shell-bottom">
@@ -89,7 +89,7 @@
 
     <section data-page="tasks" hidden>
       <header class="heading">
-        <div><h1>生图任务</h1><p>查看构思、生成和图片下载进度。</p></div>
+        <div><h1>生图任务</h1><p>查看未完成任务的构思、生成和下载进度。</p></div>
         <a class="button primary" href="/">新建任务</a>
       </header>
       <ul id="tasks" class="task-history task-list" role="list" aria-label="生图任务列表"></ul>
@@ -98,13 +98,13 @@
     <section data-page="task-detail" hidden>
       <header class="heading">
         <h1>任务详情</h1>
-        <a class="button" href="/tasks">返回任务列表</a>
+        <a class="button" id="task-back" href="/tasks">返回任务列表</a>
       </header>
       <div id="task-detail" hidden></div>
     </section>
 
     <section data-page="works" hidden>
-      <header class="heading"><div><h1>历史作品</h1><p>按商品、套次和图片类型查看成图与导出。</p></div></header>
+      <header class="heading"><div><h1>生成历史</h1><p>查看已完成的生图批次并导出成图。</p></div></header>
       <div id="works" class="task-history"></div>
     </section>
 

@@ -10,7 +10,7 @@ const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'rongyue-browser-'));
 const sample = await sharp({create:{width:16,height:16,channels:3,background:'#b8d1e4'}}).png().toBuffer();
 const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE || (await fs.stat(edge).catch(() => null) ? edge : undefined);
-const mainNavigation = ['AI 生图','商品素材','生图任务','历史作品','服务设置'];
+const mainNavigation = ['AI 生图','商品素材','生图任务','生成历史','服务设置'];
 let app, browser, generated = 0, downloaded = 0;
 
 async function checkWidth(page, label) {
@@ -85,7 +85,7 @@ try {
 
   await navigation.getByRole('link',{name:'生图任务'}).click();
   await page.waitForURL(origin + '/tasks');
-  await page.getByText('暂无生图任务。',{exact:true}).waitFor();
+  await page.getByText('暂无未完成的生图任务。',{exact:true}).waitFor();
   await page.locator('#task-detail').waitFor({state:'hidden'});
   assert.deepEqual(readsFrom(origin + '/tasks'),[batchApi]);
   await navigation.getByRole('link',{name:'AI 生图'}).click();
@@ -129,6 +129,21 @@ try {
   await page.getByText('构思方案已保存。',{exact:true}).waitFor();
   await page.getByRole('button',{name:'开始生图'}).click();
   await page.getByRole('button',{name:'重试下载'}).waitFor();
+  await page.getByText('19 / 20 张完成 · 1 张未完成',{exact:true}).waitFor();
+  await page.getByRole('link',{name:'返回任务列表'}).click();
+  await page.waitForURL(origin + '/tasks');
+  const taskRows = page.locator('#tasks > li.task-row');
+  const partialRow = taskRows.filter({hasText:'19 / 20'});
+  await partialRow.waitFor();
+  const partialLink = partialRow.getByRole('link',{name:'查看详情'});
+  assert.equal(new URL(await partialLink.getAttribute('href'),origin).href,taskAddress);
+  assert.equal(await taskRows.count(),1);
+  await navigation.getByRole('link',{name:'生成历史'}).click();
+  await page.waitForURL(origin + '/works');
+  await page.getByRole('heading',{name:'生成历史',exact:true}).waitFor();
+  await page.getByText('暂无已完成的生图任务。',{exact:true}).waitFor();
+  assert.equal(await page.locator('#works a').count(),0);
+  await page.goto(taskAddress);
   await page.getByRole('button',{name:'重试下载'}).click();
   await page.getByRole('button',{name:'导出全部'}).waitFor();
   assert.equal(generated,20);
@@ -161,15 +176,15 @@ try {
   assert.equal(names.filter(name => name.includes('/详情图/')).length,12);
   assert.equal(new Set(names).size,20);
 
-  await page.getByRole('link',{name:'返回任务列表'}).click();
-  await page.waitForURL(origin + '/tasks');
-  const taskRows = page.locator('#tasks > li');
-  const completedRow = taskRows.filter({has:page.getByText('已完成',{exact:true})});
-  await completedRow.waitFor();
-  assert.equal(await taskRows.count(),1);
-  await completedRow.getByText('已完成 20 / 20 张',{exact:true}).waitFor();
-  const completedLink = completedRow.getByRole('link',{name:'查看详情'});
+  await page.getByRole('link',{name:'返回生成历史'}).click();
+  await page.waitForURL(origin + '/works');
+  const completedLink = page.locator('#works').getByRole('link',{name:/20 张成图/});
+  await completedLink.waitFor();
   assert.equal(new URL(await completedLink.getAttribute('href'),origin).href,taskAddress);
+  await navigation.getByRole('link',{name:'生图任务'}).click();
+  await page.waitForURL(origin + '/tasks');
+  await page.getByText('暂无未完成的生图任务。',{exact:true}).waitFor();
+  assert.equal(await taskRows.count(),0);
   await page.locator('#task-detail').waitFor({state:'hidden'});
 
   const product = app.workspace.view().products.find(item => item.name === '室内花盆');
@@ -177,7 +192,7 @@ try {
   const readyAddress = origin + '/tasks?batch=' + encodeURIComponent(readyBatch.id);
   const readyRow = taskRows.filter({has:page.getByText('等待生图',{exact:true})});
   await readyRow.waitFor();
-  assert.equal(await taskRows.count(),2);
+  assert.equal(await taskRows.count(),1);
   await readyRow.getByText('已完成 0 / 1 张',{exact:true}).waitFor();
   assert.deepEqual(readsFrom(origin + '/tasks'),[batchApi]);
   await checkWidth(page,'桌面任务列表');
@@ -191,14 +206,15 @@ try {
   assert.deepEqual(readsFrom(readyAddress),[batchApi + '/' + readyBatch.id]);
   await page.getByRole('link',{name:'返回任务列表'}).click();
   await page.waitForURL(origin + '/tasks');
+  await navigation.getByRole('link',{name:'生成历史'}).click();
+  await page.waitForURL(origin + '/works');
+  await completedLink.waitFor();
+  assert.equal(await page.locator('#works a').count(),1);
   await completedLink.click();
   await page.waitForURL(taskAddress);
   await page.getByRole('button',{name:'导出全部'}).waitFor();
   assert.equal(generated,21);
 
-  await page.getByRole('link',{name:'历史作品'}).click();
-  await page.getByRole('link',{name:/20 张成图/}).click();
-  assert.equal(page.url(),taskAddress);
   await page.getByRole('link',{name:'商品素材'}).click();
   await page.getByRole('heading',{name:'桌面收纳盒'}).waitFor();
   await page.getByRole('link',{name:'服务设置'}).click();
@@ -244,8 +260,21 @@ try {
   await page.waitForURL(readyAddress);
   await page.getByRole('button',{name:'开始生图'}).waitFor();
   await checkWidth(page,'手机任务详情');
+  await page.getByRole('link',{name:'返回任务列表'}).click();
+  await page.waitForURL(origin + '/tasks');
+  await readyLink.waitFor();
+  app.images.generate(readyBatch.id);
+  await page.getByText('暂无未完成的生图任务。',{exact:true}).waitFor();
+  assert.equal(await taskRows.count(),0);
+  await drawer.click();
+  await navigation.getByRole('link',{name:'生成历史'}).click();
+  await page.waitForURL(origin + '/works');
+  const newCompletedLink = page.locator('#works').getByRole('link',{name:/1 张成图/});
+  await newCompletedLink.waitFor();
+  assert.equal(new URL(await newCompletedLink.getAttribute('href'),origin).href,readyAddress);
+  assert.equal(await page.locator('#works a').count(),2);
   assert.deepEqual(errors,[]);
-  console.log('Playwright 浏览器通过：任务列表和详情、桌面和手机布局、配色记忆、二十张分类成图、构思保存、重开恢复、补下载、图片修改、ZIP 对账和设置。');
+  console.log('Playwright 浏览器通过：未完成任务与生成历史、部分成图留在任务列表、整批完成后轮询归档、桌面和手机布局、配色记忆、构思保存、重开恢复、补下载、图片修改、ZIP 对账和设置。');
 } finally {
   if (browser) await browser.close();
   if (app?.server.listening) await new Promise(resolve => app.server.close(resolve));
