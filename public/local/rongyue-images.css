@@ -250,9 +250,24 @@ input[type="checkbox"], progress { accent-color: var(--accent); }
 .picker-list .choice { background: var(--input); padding: 8px 10px; border-radius: 8px; overflow-wrap: anywhere; }
 .task-history { display: grid; margin-bottom: 20px; overflow: hidden; border: 1px solid var(--line); border-radius: 17px; background: var(--panel); }
 .task-history > .empty { border: 0; padding: 40px 20px; text-align: center; background: transparent; }
+.task-list { margin-top: 0; padding: 0; list-style: none; }
+.task-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(8rem, 24%) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 20px;
+  min-height: 68px;
+}
+.task-row + .task-row { border-top: 1px solid var(--line); }
+.task-row:hover, .task-row:focus-within { background: var(--hover); }
+.task-row-title, .task-row-progress { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.task-status[data-phase="completed"] { color: var(--accent); }
+.task-status[data-phase="failed"] { color: var(--error); }
+.task-row-action { white-space: nowrap; }
 .job-heading { text-align: left; padding: 14px 20px; min-height: 68px; border: 0; border-radius: 0; background: transparent; }
 .job-heading + .job-heading { border-top: 1px solid var(--line); }
-.job-heading:hover, .job-heading[data-active="true"] { background: var(--soft); color: var(--accent); }
+.job-heading:hover { background: var(--soft); color: var(--accent); }
 .job-heading span:last-child { white-space: nowrap; }
 #task-detail { display: grid; gap: 16px; }
 .job-overview progress { display: block; width: 100%; margin-top: 8px; height: 10px; }
@@ -336,6 +351,8 @@ dialog::backdrop { background: color-mix(in srgb, var(--page) 72%, transparent);
   .service-heading { padding-inline: 18px; }
   #appearance-dialog .panel-heading { flex-direction: row; align-items: center; }
   .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .task-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 12px; }
+  .task-row-action { grid-area: 1 / 2 / span 2; }
   .job-heading { align-items: flex-start; }
   .job-heading span:last-child { white-space: normal; }
 }

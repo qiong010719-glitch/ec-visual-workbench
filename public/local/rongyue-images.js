@@ -10,11 +10,12 @@
   const pages = {'/products': 'products', '/tasks': 'tasks', '/works': 'works', '/settings': 'settings'};
   const view = pages[location.pathname] || 'creation';
   const query = new URLSearchParams(location.search);
+  const batchId = view === 'tasks' ? query.get('batch') : null;
   let generation;
   const selected = new Set(readLocal('products', []));
   const overrides = new Map(Object.entries(readLocal('product-counts', {})));
   const savedPlans = new Map();
-  let products = [], status, settings, session, batch, batchId, busy = false, pollTimer;
+  let products = [], status, settings, session, batch, listMarkup, busy = false, pollTimer;
   let editingProduct, originals = [], productRequest, editingImage;
   const accents = new Set(['ocean', 'emerald', 'violet']);
   const root = document.documentElement;
@@ -336,14 +337,37 @@
     return Number.isNaN(date.getTime()) ? '' : Intl.DateTimeFormat('zh-CN', {dateStyle: 'short', timeStyle: 'short'}).format(date);
   }
 
-  function batchList(items, works = false) {
-    const records = works ? items.filter(item => item.counts?.completed > 0) : items;
+  function taskRow(item) {
+    const {id, title, counts, phase, createdAt} = item;
+    const labelId = 'task-title-' + escape(id);
+    return `<li class="task-row">
+      <div class="task-row-title">
+        <strong id="${labelId}">${escape(title || '生图批次')}</strong>
+        <small class="muted">${countText(counts)} · ${escape(dateLabel(createdAt))}</small>
+      </div>
+      <div class="task-row-progress">
+        <strong class="task-status" data-phase="${escape(phase)}">${escape(phaseLabel[phase] || phase)}</strong>
+        <small class="muted">已完成 ${counts.completed} / ${counts.total} 张${counts.failed ? ` · ${counts.failed} 张失败` : ''}</small>
+      </div>
+      <a class="button task-row-action" href="${taskUrl(id)}" aria-describedby="${labelId}">查看详情</a>
+    </li>`;
+  }
+
+  function batchList(items) {
+    const works = view === 'works';
     const target = byId(works ? 'works' : 'tasks');
-    const html = records.map(item => `<a class="button job-heading" href="${taskUrl(item.id)}" data-active="${item.id === batchId}">
+    const html = works ? items.filter(item => item.counts.completed > 0).map(item => `<a class="button job-heading" href="${taskUrl(item.id)}">
       <span><strong>${escape(item.title || '生图批次')}</strong><br><small class="muted">${countText(item.counts)} · ${escape(dateLabel(item.createdAt))}</small></span>
-      <span>${works ? `${item.counts.completed} 张成图` : escape(phaseLabel[item.phase] || item.phase)}</span>
-    </a>`).join('') || `<div class="empty">${works ? '完成生成后，成图会显示在这里。' : '暂无生图任务。'}</div>`;
-    if (target.innerHTML !== html) target.innerHTML = html;
+      <span>${item.counts.completed} 张成图</span>
+    </a>`).join('') || '<div class="empty">完成生成后，成图会显示在这里。</div>' :
+      items.map(taskRow).join('') || '<li class="empty">暂无生图任务。</li>';
+    if (listMarkup === html) return;
+    const focusedLink = target.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
+    target.innerHTML = html;
+    listMarkup = html;
+    if (focusedLink) {
+      Array.from(target.querySelectorAll('a')).find(link => link.getAttribute('href') === focusedLink)?.focus({preventScroll: true});
+    }
   }
 
   function action(name, title, extra = '') {
@@ -433,11 +457,10 @@
   }
 
   async function refreshTasks() {
-    const {batches} = await api(batchApi);
-    if (view === 'works') return batchList(batches, true);
-    if (!batchId && batches.length) batchId = batches[0].id;
-    batchList(batches);
-    if (!batchId) return;
+    if (!batchId) {
+      const {batches} = await api(batchApi);
+      return batchList(batches);
+    }
     const value = await api(batchApi + '/' + encodeURIComponent(batchId));
     if (busy) return;
     collectPlans();
@@ -719,9 +742,10 @@
   async function init() {
     generation = byId('generation');
     initShell();
-    for (const page of document.querySelectorAll('[data-page]')) page.hidden = page.dataset.page !== view;
+    const activePage = batchId ? 'task-detail' : view;
+    for (const page of document.querySelectorAll('[data-page]')) page.hidden = page.dataset.page !== activePage;
     document.querySelector(`[data-view="${view}"]`).setAttribute('aria-current', 'page');
-    document.title = document.querySelector(`[data-page="${view}"] h1`).textContent + ' · 融悦工作台';
+    document.title = document.querySelector(`[data-page="${activePage}"] h1`).textContent + ' · 融悦工作台';
     document.addEventListener('click', event => {
       const element = event.target.closest('button');
       if (!element) return;
@@ -780,8 +804,7 @@
       renderGeneration();
       return;
     }
-    batchId = query.get('batch');
-    status = await api('/api/status');
+    if (batchId) status = await api('/api/status');
     await refreshTasks();
     schedulePoll();
   }

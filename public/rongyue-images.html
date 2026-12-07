@@ -92,7 +92,14 @@
         <div><h1>生图任务</h1><p>查看构思、生成和图片下载进度。</p></div>
         <a class="button primary" href="/">新建任务</a>
       </header>
-      <div id="tasks" class="task-history"></div>
+      <ul id="tasks" class="task-history task-list" role="list" aria-label="生图任务列表"></ul>
+    </section>
+
+    <section data-page="task-detail" hidden>
+      <header class="heading">
+        <h1>任务详情</h1>
+        <a class="button" href="/tasks">返回任务列表</a>
+      </header>
       <div id="task-detail" hidden></div>
     </section>
 
