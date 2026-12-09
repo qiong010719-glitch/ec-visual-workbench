@@ -23,12 +23,16 @@ async function findProfileId(name, config) {
   return matches.values().next().value;
 }
 
-export async function connectOpenBitProfile(name, api = 'http://127.0.0.1:54345') {
+export async function connectOpenBitProfile(name, api = 'http://127.0.0.1:54345', { openIfClosed = false, onProfile } = {}) {
   if (typeof name !== 'string' || !name.trim()) throw new Error('请提供比特窗口名称');
   const config = { localApi: api.replace(/\/+$/, '') };
   const profileId = await findProfileId(name, config);
   const ports = await bit('/browser/ports', {}, config);
-  const port = Number(ports?.[profileId]);
+  let port = Number(ports?.[profileId]);
+  if (!port && openIfClosed) {
+    const opened = await bit('/browser/open', { id: profileId }, config);
+    port = Number(new URL(opened.ws).port);
+  }
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`比特窗口「${name}」没有可连接的调试端口，请确认该窗口已打开`);
   }
@@ -40,5 +44,7 @@ export async function connectOpenBitProfile(name, api = 'http://127.0.0.1:54345'
   if (endpoint.protocol !== 'ws:' || !['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname) || Number(endpoint.port) !== port) {
     throw new Error('比特窗口返回的调试地址与本机窗口端口不匹配');
   }
-  return chromium.connectOverCDP(endpoint.href, { timeout: 10000 });
+  const browser = await chromium.connectOverCDP(endpoint.href, { timeout: 10000 });
+  onProfile?.(profileId);
+  return browser;
 }

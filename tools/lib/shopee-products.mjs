@@ -1,3 +1,5 @@
+import { createPace } from '../rongyue/pace.mjs';
+
 // 分页器会先切换页码，再替换商品行。页码、行数和商品编号要取自同一次页面读取。
 function readRenderedPage({ pageNumber, previousFirstId }) {
   const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
@@ -29,7 +31,8 @@ function readRenderedPage({ pageNumber, previousFirstId }) {
   return { total, pageSize, products, hasNext };
 }
 
-export async function readShopeeProducts(page, { allPages = false, onProgress } = {}) {
+export async function readShopeeProducts(page, { allPages = false, onProgress, pace = createPace() } = {}) {
+  await pace();
   const products = [];
   const ids = new Set();
   let firstPage;
@@ -66,6 +69,7 @@ export async function readShopeeProducts(page, { allPages = false, onProgress } 
       return { total, pagesRead: pageNumber, products };
     }
     previousFirstId = rows[0].productId;
+    await pace();
     await page.locator('.ssc-pagination:visible .pager-next').click({ timeout: 10000 });
   }
 }

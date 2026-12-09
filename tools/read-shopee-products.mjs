@@ -4,29 +4,32 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { connectOpenBitProfile } from './lib/open-bit-profile.mjs';
 import { readShopeeProducts } from './lib/shopee-products.mjs';
+import { withReadLimits } from './rongyue/pace.mjs';
 
 const listUrl = 'https://seller.scs.shopee.cn/product/item/list';
 
 async function collect(profile, allPages) {
   const browser = await connectOpenBitProfile(profile);
   try {
-    const [context] = browser.contexts();
-    // 使用同一环境的新标签页，卖家当前的筛选和浏览位置会保留。
-    const page = await context.newPage();
-    try {
-      await page.goto(listUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
-      const result = await readShopeeProducts(page, {
-        allPages,
-        onProgress({ pageNumber, pageCount, readCount, total }) {
-          if (allPages && (pageNumber % 10 === 0 || pageNumber === pageCount)) {
-            console.error(`已读取 ${pageNumber}/${pageCount} 页，累计 ${readCount}/${total} 件商品`);
-          }
-        },
-      });
-      return { profile, capturedAt: new Date().toISOString(), ...result };
-    } finally {
-      await page.close();
-    }
+    return await withReadLimits(browser, ['shopee.cn'], async () => {
+      const [context] = browser.contexts();
+      // 使用同一环境的新标签页，卖家当前的筛选和浏览位置会保留。
+      const page = await context.newPage();
+      try {
+        await page.goto(listUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+        const result = await readShopeeProducts(page, {
+          allPages,
+          onProgress({ pageNumber, pageCount, readCount, total }) {
+            if (allPages && (pageNumber % 10 === 0 || pageNumber === pageCount)) {
+              console.error(`已读取 ${pageNumber}/${pageCount} 页，累计 ${readCount}/${total} 件商品`);
+            }
+          },
+        });
+        return { profile, capturedAt: new Date().toISOString(), ...result };
+      } finally {
+        await page.close();
+      }
+    });
   } finally {
     await browser.close();
   }
