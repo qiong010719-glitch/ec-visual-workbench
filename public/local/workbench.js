@@ -103,12 +103,41 @@
     if(['pending','running'].includes(task.status)) {
       const label=slot.querySelector('.animate-pulse');
       if(label)label.textContent=task.status==='pending'?'排队中…':task.phase==='downloading'?(task.downloadAttempt>1?`下载重试（${task.downloadAttempt}/3）…`:'正在下载图片…'):'正在生成图片…';
+    } else if(task.status==='failed' && task.canRetryExport) {
+      slot.classList.remove('standby');slot.classList.add('failed');
+      slot.innerHTML=`<div style="padding:16px;text-align:center"><strong>原图已生成，导出需要调整</strong><p class="local-muted">${escape(task.error||'请检查导出设置')}</p><button type="button" class="local-action" data-export-retry>调整图片并导出</button><p class="local-muted">使用已有原图，不重新提交生成。</p></div>`;
+      slot.querySelector('[data-export-retry]').onclick=()=>window.TaobaoImageOutput?.open({url:task.rawImageUrl,taskId:task.taskId,outputSpec:task.outputSpec,textLayers:task.textLayers,forbiddenTerms:task.forbiddenTerms,hasBakedText:task.hasBakedText});
     } else if(task.status==='failed' && task.canRetryDownload) {
       slot.classList.remove('standby');slot.classList.add('failed');
       slot.innerHTML=`<div style="padding:16px;text-align:center"><strong>图片已生成，下载未完成</strong><p class="local-muted">${escape(task.error || '下载失败')}</p><button type="button" class="local-action" data-download-retry>重试下载</button><p class="local-muted">只取回已有图片，不重新生图</p></div>`;
       if(slot.id.startsWith('ultra-'))slot.firstElementChild.classList.add('ultra-card-img-wrap');
       slot.querySelector('[data-download-retry]').onclick=event=>recoverSlot(task,event.currentTarget,slot.id.startsWith('ultra-'));
     }
+  });
+  window.addEventListener('taobao-image-export-saved',async event=>{
+    const project=event.detail;if(!project?.outputUrl||typeof imageSlots==='undefined')return;
+    const sources=new Set([project.sourceUrl,project.parentSourceUrl,project.previousOutputUrl,...(project.outputHistory||[]).map(v=>typeof v==='string'?v:v.outputUrl)].filter(Boolean));
+    let changed=false;
+    for(let i=0;i<imageSlots.length;i++){
+      const item=imageSlots[i];if(!item)continue;
+      const current=item.history?.[item.currentIndex]||item.url;
+      if(!sources.has(current))continue;
+      if(item.history){item.history=[...item.history,project.outputUrl];item.currentIndex=item.history.length-1;}
+      item.url=project.outputUrl;changed=true;if(typeof renderSlot==='function')renderSlot(i);
+    }
+    if(!changed){
+      // A pending export had no gallery image yet. Recover only the task currently
+      // shown by that slot, so an old product cannot overwrite a new workspace.
+      const nodes=[...document.querySelectorAll('[data-local-task-id]')];
+      for(const node of nodes){try{
+        const task=await api('/api/tasks/hyrule_tasks/'+encodeURIComponent(node.dataset.localTaskId));
+        if(task?.exportProjectId!==project.id||task.status!=='completed')continue;
+        imageSlots[task.slot]={url:project.outputUrl,id:task.taskId,finalPrompt:task.prompt||''};
+        activeKieTasks=activeKieTasks.filter(t=>t.taskId!==task.taskId);changed=true;
+        if(typeof renderSlot==='function')renderSlot(task.slot);
+      }catch{}}
+    }
+    if(changed&&typeof saveAppState==='function')saveAppState();
   });
   async function openDownloadRecovery() {
     try {
@@ -123,6 +152,11 @@
           card.innerHTML=`<b>${escape(current.createdAt?new Date(current.createdAt).toLocaleString('zh-CN'):'图片任务')} · 图片 ${Number(current.slot)+1}</b><p class="local-muted">${escape(current.taskId)}</p><div data-result></div>`;
           const result=card.querySelector('[data-result]');
           if(current.status==='completed' && current.imageUrl){result.innerHTML=`<img class="local-thumb" src="${escape(current.imageUrl)}" alt="已恢复图片"><a class="local-action" href="${escape(current.imageUrl)}" download>下载图片</a>`;return;}
+          if(current.canRetryExport&&current.rawImageUrl){
+            result.innerHTML=`<p>${escape(current.error||'原图已生成，请调整导出设置。')}</p><button class="local-action" data-export-retry>继续处理原图并导出</button>`;
+            result.querySelector('[data-export-retry]').onclick=()=>{dialog.close();window.TaobaoImageOutput?.open({url:current.rawImageUrl,taskId:current.taskId,outputSpec:current.outputSpec,textLayers:current.textLayers,forbiddenTerms:current.forbiddenTerms,hasBakedText:current.hasBakedText});};
+            return;
+          }
           if(current.status==='failed') {
             result.innerHTML=`<p>${escape(current.error || '下载未完成')}</p><button class="local-action" data-retry>重试下载</button>`;
             result.querySelector('[data-retry]').onclick=async event=>{
@@ -207,7 +241,7 @@
       const result=await api('/api/drafts',read());
       const persisted=(await api('/api/drafts')).find(v=>v.id===result.id);
       if(!persisted || persisted.updatedAt!==result.updatedAt) throw new Error('保存后的草稿未能重新读取');
-      currentDraft=persisted;notify('草稿已保存并重新读取核对');return persisted;
+      window.TaobaoActiveDraftId=persisted.id;currentDraft=persisted;notify('草稿已保存并重新读取核对');return persisted;
     }
     $('draftForm').onsubmit=async event=>{event.preventDefault();try {await save();$('draftError').textContent='已保存 · 未发布';}catch(error){$('draftError').textContent=error.message;}};
     $('draftExport').onclick=async()=>{try {const saved=await save();await exportDraft(saved);}catch(error){$('draftError').textContent=error.message;}};

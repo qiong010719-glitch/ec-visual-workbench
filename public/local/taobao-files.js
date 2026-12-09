@@ -30,7 +30,7 @@
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   }
   async function download(item) {
-    const file = await read(item.url);
+    const file = await read(item.original?item.url:await latestExport(item.url));
     save(file.blob, name(item.label, file));
   }
   async function bundle(items, progress) {
@@ -38,7 +38,7 @@
     let count = 0;
     for (const item of items) {
       try {
-        const file = await read(item.url);
+        const file = await read(item.original?item.url:await latestExport(item.url));
         zip.file(name(item.label, file), file.blob);
         count++;
       } catch { failed.push(item.label); }
@@ -50,5 +50,11 @@
     save(blob, `淘宝图片_${count}张.zip`);
     return {count, failed};
   }
-  window.TaobaoFiles = {read, name, download, bundle};
+  async function latestExport(url){
+    if(!/^\/media\/[a-f\d-]{36}\.(png|jpg|webp)$/i.test(url))return url;
+    const response=await fetch('/api/image-exports?sourceUrl='+encodeURIComponent(url));
+    if(!response.ok)throw Error('无法确认图片的最新导出，请刷新后重试下载。');
+    return (await response.json()).project?.outputUrl||url;
+  }
+  window.TaobaoFiles = {read, name, download, bundle,latestExport};
 })();

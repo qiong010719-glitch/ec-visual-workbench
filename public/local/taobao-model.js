@@ -12,10 +12,12 @@
   const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
   function render(){
     if(!$('tbModelPresence'))return;
+    if($('tbModelKind')){$('tbModelKind').value=state.kind||'person';$('tbModelKind').disabled=busy;}
+    if(state.kind==='animal')source='upload';
     $('tbModelPresence').value=state.enabled?'yes':'no';$('tbModelPresence').disabled=busy;
     $('tbModelControls').hidden=!state.enabled;
     $('tbModelUpload').disabled=busy;$('tbModelClear').disabled=busy;
-    $('tbModelSource').disabled=busy;$('tbModelSource').value=source;
+    $('tbModelSource').disabled=busy||state.kind==='animal';$('tbModelSource').value=source;
     $('tbModelUploadArea').hidden=source!=='upload';$('tbModelGenerateArea').hidden=source!=='generated';
     $('tbModelGenerate').disabled=busy||!!job&&['submitting','pending','running','unknown'].includes(job.status);
     $('tbModelDescription').disabled=busy;
@@ -82,12 +84,12 @@
     if($('modelEthnicity'))$('modelEthnicity').style.display='none';
     const panel=document.createElement('section');panel.id='taobaoModel';
     panel.style.cssText='border:1px solid #6b91a8;padding:12px;margin:12px 0;border-radius:10px;background:#101b2a88;font-size:12px';
-    panel.innerHTML=`<label style="display:flex;gap:12px;align-items:center;font-weight:bold">是否模特出镜
+    panel.innerHTML=`<label style="display:flex;gap:12px;align-items:center;font-weight:bold">人物 / 动物出镜
       <select id="tbModelPresence" style="background:#0f172a;color:#fff;padding:6px;border-radius:6px"><option value="no">否 · 只展示商品</option><option value="yes">是 · 使用固定模特</option></select></label>
       <p class="local-muted">选“是”后，人物镜头使用同一位模特，不会每张都有人。首张主图由模特辅助展示；其余按分镜保留静物、微距、结构、仅手部与场景图。SKU图只展示商品和规格。图片与后续AI视频共用此人物参考，实际结果需核对是否同一人。</p>
-      <div id="tbModelControls" hidden><p>上传或生成一位模特，选定后固定复用。后续视频使用这位模特及已确认的成图；视频生成功能尚未接入。</p>
+      <div id="tbModelControls" hidden><label>角色类型 <select id="tbModelKind"><option value="person">人物</option><option value="animal">动物 · 上传参考</option></select></label><p>上传或生成一位模特，选定后固定复用。后续视频使用这位模特及已确认的成图。</p>
       <label>模特来源 <select id="tbModelSource" style="background:#0f172a;color:#fff;padding:6px;border-radius:6px"><option value="upload">客户上传</option><option value="generated">系统生成</option></select></label>
-      <div id="tbModelUploadArea" style="margin:8px 0"><p>上传一张单人、脸部清晰的模特图。</p><button id="tbModelUpload" type="button">上传固定模特参考图</button><input id="tbModelFile" type="file" accept="image/png,image/jpeg,image/webp" hidden></div>
+      <div id="tbModelUploadArea" style="margin:8px 0"><p>人物上传脸部清晰的单人图；动物上传毛色、斑纹和体型清晰的单只动物图。</p><button id="tbModelUpload" type="button">上传固定模特参考图</button><input id="tbModelFile" type="file" accept="image/png,image/jpeg,image/webp" hidden></div>
       <div id="tbModelGenerateArea" hidden style="margin:8px 0"><label for="tbModelDescription">模特外观与服装</label><textarea id="tbModelDescription" maxlength="1200" rows="3" style="width:100%;box-sizing:border-box;background:#0f172a;color:#fff" placeholder="例如：成年女性，短发，米色衬衫与深色长裤，自然亲切"></textarea>
       <p class="local-muted">每次生成1张候选，使用现有图片服务额度。选定后反复复用；选择来源或刷新页面不会生成。</p>
       <button id="tbModelGenerate" type="button">生成1位模特候选</button><button id="tbModelCheck" type="button" hidden>查询原任务</button><button id="tbModelRetryDownload" type="button" hidden>仅重试下载</button><button id="tbModelForget" type="button" hidden>清除候选任务记录</button>
@@ -96,6 +98,7 @@
       <button id="tbModelExport" type="button">下载图片／视频共用模特包</button></div><p id="tbModelMessage" class="local-muted" aria-live="polite"></p>`;
     $('taobaoShell').append(panel);
     $('tbModelPresence').onchange=()=>{state.enabled=$('tbModelPresence').value==='yes';save();render();message('设置已更改，请重新构思。已有图片保留。');};
+    $('tbModelKind').onchange=()=>{state={version:1,enabled:true,kind:$('tbModelKind').value};source='upload';save();render();message('角色类型已更改，请上传对应人物或动物参考，然后重新构思。');};
     $('tbModelUpload').onclick=()=>$('tbModelFile').click();
     $('tbModelSource').onchange=()=>{source=$('tbModelSource').value;render();message('切换来源不会更换已选模特，也不会自动生成。');};
     $('tbModelCheck').onclick=()=>watch();
@@ -129,13 +132,13 @@
         if(job.status!=='failed')void watch();
       }catch(error){message(error.message);}finally{busy=false;render();}
     };
-    $('tbModelClear').onclick=()=>{state={version:1,enabled:state.enabled};save();render();message('模特参考已移除，已有图片保留。');};
+    $('tbModelClear').onclick=()=>{state={version:1,enabled:state.enabled,...(state.kind?{kind:state.kind}:{})};save();render();message('模特参考已移除，已有图片保留。');};
     $('tbModelFile').onchange=async event=>{
       const file=event.target.files?.[0];if(!file)return;
       busy=true;render();message('正在保存模特参考图…');
       try{
         const bytes=await file.arrayBuffer(),sha256=await digest(bytes),url=await LocalWorkbench.upload(file);
-        state={version:1,enabled:true,id:'model_'+crypto.randomUUID(),name:file.name,source:'upload',references:[{filename:file.name,url,sha256}]};
+        state={version:1,enabled:true,...(state.kind?{kind:state.kind}:{}),id:'model_'+crypto.randomUUID(),name:file.name,source:'upload',references:[{filename:file.name,url,sha256}]};
         save();message('模特参考已保存；请重新构思。图片和后续视频复用此人物，不会自动生成。');
       }catch(error){message(error.message);}finally{busy=false;event.target.value='';render();}
     };

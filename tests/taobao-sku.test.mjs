@@ -9,6 +9,18 @@ vm.runInContext(fs.readFileSync(new URL('../public/local/taobao-layout.js',impor
 const layout=context.TaobaoLayout;
 const clone=value=>JSON.parse(JSON.stringify(value));
 
+test('white SKU overrides scene style and changing background invalidates the saved plan',()=>{
+  const spec=layout.normalize({mainCount:1,skuCount:1,detailCount:1,setStyle:'lifestyle',background:'white',skuMode:'photo'});
+  const dirs=clone(layout.annotateDirectives([{slot:0},{slot:1,ref_images:['SKU图_1']},{slot:7}],spec).directives);
+  assert.match(dirs[0].requirement,/日常空间/);assert.match(dirs[2].requirement,/日常空间/);
+  assert.doesNotMatch(dirs[1].requirement,/都放进|手部或人物动作/);assert.match(dirs[1].requirement,/不透明纯白/);
+  const p={product_name:'柜子',design_scope:'custom',custom_layout:{main:1,sub:1,aplus:1},slot_directives:dirs,categorized_images:[{filename:'SKU图_1',url:'/media/sku.jpg'}]};
+  const plan=buildPlan(p),sku=plan.sections.find(s=>s.slot===1);
+  assert.match(promptForSlot(p,sku,plan),/此要求优先于整套风格及对标背景/);
+  dirs[1].sku_background='transparent';
+  assert.throws(()=>promptForSlot(p,sku,plan),/重新构思/);
+});
+
 // Mirrors the failing default webpage flow: no hand-authored SKU dimensions or SOP.
 function payloadFor(mainCount=5,skuCount=1) {
   const spec=layout.normalize({mainCount,skuCount,detailCount:3,skuMode:'photo'});

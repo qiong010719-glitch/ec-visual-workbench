@@ -5,6 +5,7 @@
   async function idle(){const s=await api('/api/status');if(!__idbRestored||s.active||s.queued||activeAgentTask||activeKieTasks.length)throw Error('请等待当前任务完成后再保存或切换草稿。');}
   async function capture(){
     if(!window.__customLayout?.taobao)return null;
+    if(typeof materialImportQueue!=='undefined')await materialImportQueue;
     await idle();
     const benchmark=window.TaobaoBenchmarkState.capture();
     for(const m of globalMaterials){
@@ -27,14 +28,16 @@
       const images=current.app.imageSlots.filter(Boolean).map(s=>s.history?.[s.currentIndex]||s.url);
       await api('/api/drafts',{title:'切换前自动备份 · '+(current.app.prodName||'未命名'),description:current.app.prodDesc,platform:'淘宝',skus:[],images,sop:current.app.sopText,workbench:current,status:'draft'});
     }
+    window.TaobaoActiveDraftId=draft.id;window.ECVideo?.contextChanged(draft.videoProjects||[]);
     const snapshot=draft.workbench,app=structuredClone(snapshot.app);
     // The legacy loader skips empty fields. Clear them explicitly so another product cannot leak in.
     for(const key of ['prodName','prodDesc','strictReq','sopText'])$(key).value='';
-    globalMaterials=[];imageSlots=new Array(14).fill(null);mobileSlots=[];activeAgentTask=null;activeKieTasks=[];lastAgentTaskId=null;window._lastAgentTaskId=null;
+    globalMaterials=[];imageSlots=[];mobileSlots=[];activeAgentTask=null;activeKieTasks=[];lastAgentTaskId=null;window._lastAgentTaskId=null;
     window.__customLayout=null;window.__categoryState=null;window.__designReferenceIds=snapshot.referenceIds||[];
-    renderMaterialGrid();$('uploadCountIndicator').textContent='0/8';
+    renderMaterialGrid();$('uploadCountIndicator').textContent='0 张';
     $('mobileGalleryContainer')?.replaceChildren();
     window.__loadAppStateFrom(JSON.stringify(app));
+    window.TaobaoDesignControls?.refresh();
     window.restoreLocalVisualStyle(snapshot.visualStyle,app.generationMode);
     window.TaobaoModelState.restore(snapshot.modelIdentity);
     await window.TaobaoBenchmarkState.restore(snapshot.benchmark);

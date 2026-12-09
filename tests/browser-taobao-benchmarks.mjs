@@ -45,7 +45,9 @@ const download=async(action,filename)=>{
 };
 const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 try {
-  await page.goto(address,{waitUntil:'networkidle'});
+  // This application polls status in the background. Verify actual UI restoration,
+  // not a network-idle window that may never occur while those reads continue.
+  await page.goto(address,{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__customLayout?.taobao?.applied && __idbRestored);
   const images=await page.evaluate(()=>{
     const specs=[['main',600,600,'image/png'],['sku',640,800,'image/jpeg'],['detail',750,1100,'image/webp']];
@@ -86,6 +88,15 @@ try {
   await page.locator('#tbBenchmarkLink').fill('https://item.taobao.com/item.htm?id=123456789');
   await page.locator('#tbBenchmarkFetch').click();
   await page.waitForFunction(()=>document.querySelector('#tbBenchmarkAssets').children.length===3);
+  for(const [slot,id] of [[0,'main_1'],[1,'sku_1'],[7,'detail_1']])assert.equal(await page.locator('select[data-benchmark-slot="'+slot+'"]').inputValue(),id,'same-group references are preselected');
+  assert.match(await page.locator('#tbBenchmarkCoverage').textContent(),/已绑定 3\/3.*已分析 0\/3/);
+  const blocked=await page.evaluate(()=>{try{prepareTaobaoBenchmarkPayload({slot_directives:[{slot:0},{slot:1},{slot:7}]});return '';}catch(e){return e.message;}});
+  assert.match(blocked,/对标尚未生效/);assert.equal(analysisCalls.length,0);assert.equal(generated.length,0);
+  await page.locator('#tbBenchmarkSkip').check();
+  const skipped=await page.evaluate(()=>prepareTaobaoBenchmarkPayload({slot_directives:[{slot:0,benchmark:{job_id:'old',asset_id:'old'}}]}));
+  assert.equal(skipped.benchmark_context.mode,'skip');assert.equal(skipped.slot_directives[0].benchmark,undefined);
+  await page.locator('#tbBenchmarkSkip').uncheck();
+  checks.push('同类参考自动预选，明确显示绑定/分析覆盖；只抓取时拦住请求，明确不用对标才放行');
   for(const [slot,id] of [[0,'main_1'],[1,'sku_1'],[7,'detail_1']])await page.locator('select[data-benchmark-slot="'+slot+'"]').selectOption(id);
   assert.equal(generated.length,0);assert.equal(analysisCalls.length,0);assert.equal(captureCalls.length,1);
   assert.equal(await page.locator('select[data-benchmark-slot="7"] option[value="main_1"]').count(),0);
@@ -94,7 +105,7 @@ try {
   assert.equal(analysisCalls.length,3);assert.equal(generated.length,0);
   assert.equal(await page.evaluate(()=>window.__workbenchMaterials().length),2,'benchmark images stay out of own-product materials');
   await page.locator('#taobaoBenchmarks').screenshot({path:path.join(output,'benchmark-panel.png')});
-  await page.reload({waitUntil:'networkidle'});
+  await page.reload({waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>__idbRestored && document.querySelector('#tbBenchmarkEnabled')?.checked && document.querySelector('#tbBenchmarkAssets').children.length===3);
   assert.equal(await page.locator('select[data-benchmark-slot="1"]').inputValue(),'sku_1');
   assert.equal(captureCalls.length,1);assert.equal(analysisCalls.length,3);
@@ -136,7 +147,7 @@ try {
   await page.locator('#nav-dash').click();await page.locator('#customEditBtn').click();
   await cards.nth(0).locator('textarea').fill('更新要求：保持客厅场景');await page.locator('#customConfirmBtn').click();
   assert.deepEqual(await page.evaluate(()=>imageSlots.map(item=>item?.url)),before);
-  await page.reload({waitUntil:'networkidle'});
+  await page.reload({waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>__idbRestored && imageSlots[7]?.url);
   assert.equal(await page.locator('#tbMainWidth').inputValue(),'800');assert.equal(await page.locator('#tbMainHeight').inputValue(),'1200');
   assert.equal(await page.locator('#tbSetStyle').inputValue(),'warm_mood');
@@ -162,7 +173,7 @@ try {
   assert.equal(await page.locator('#tbSetStyle').inputValue(),'warm_mood');
   assert.equal(await page.evaluate(()=>window.__workbenchMaterials().length),2);
   assert.equal(await page.locator('select[data-benchmark-slot="7"]').inputValue(),'detail_1');
-  await page.reload({waitUntil:'networkidle'});await page.waitForFunction(()=>__idbRestored&&document.querySelectorAll('.tb-benchmark-comparison').length===3);
+  await page.reload({waitUntil:'domcontentloaded'});await page.waitForFunction(()=>__idbRestored&&document.querySelectorAll('.tb-benchmark-comparison').length===3);
   assert.deepEqual(await page.evaluate(()=>imageSlots.map(item=>item?.url)),before);
   assert.equal(generated.length,3);assert.equal(analysisCalls.length,3);assert.equal(captureCalls.length,1);
   checks.push('完整草稿恢复本品、SKU、逐图要求、风格、对标和成图；清空旧商品字段；自动备份切换前内容；刷新无额外付费请求');

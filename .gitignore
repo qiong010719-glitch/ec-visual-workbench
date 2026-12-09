@@ -10,3 +10,10 @@ node_modules/
 /reference/
 /runs/
 /打开本次构建.cmd
+
+# Isolated local narration runtime
+.venv-video/
+
+# Desktop build artifacts contain bundled runtimes, never user data.
+desktop/build/
+release-desktop/

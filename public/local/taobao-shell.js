@@ -15,6 +15,7 @@
     #taobaoShell h3{margin:0 0 6px;font-size:14px;color:#9fffea}
     #taobaoShell p{margin:0 0 8px}
     #taobaoShell .tb-grid{display:grid;grid-template-columns:1.2fr .7fr;gap:8px;align-items:center}
+    #taobaoShell #tbCountSummary{grid-column:1 / -1;padding:8px 10px;border:1px solid rgba(255,211,106,.32);border-radius:8px;color:#ffe29a;background:rgba(255,211,106,.06)}
     #taobaoShell label{display:flex;justify-content:space-between;gap:8px;align-items:center;color:#d5deee;font-size:12px}
     #taobaoShell input[type="number"],#taobaoShell select{width:118px;background:#00000088;color:#fff;border:1px solid rgba(255,255,255,.2);border-radius:8px;padding:6px}
     #taobaoShell label.tb-style,#taobaoShell label.tb-custom{grid-column:1 / -1}
@@ -54,6 +55,7 @@
   function currentSpec() {
     const shell = window.__customLayout?.taobao;
     if (!shell?.applied || $('designScope')?.value !== 'custom') return null;
+    if (shell.planStale) window.__taobaoPlanStale = true;
     return unifiedSpec(shell);
   }
   function unifiedSpec(raw) {
@@ -68,6 +70,7 @@
   }
   function readPanel() {
     return layout.normalize({
+      ...window.__customLayout?.taobao,
       mainCount:$('tbMainCount')?.value,
       skuCount:$('tbSkuCount')?.value,
       detailCount:$('tbDetailCount')?.value,
@@ -83,11 +86,14 @@
         const specs=layout.normalize(window.__customLayout?.taobao || {}).skuSpecs;
         document.querySelectorAll('#tbSkuFields [data-sku-index]').forEach(row=>{
           const entry=specs[Number(row.dataset.skuIndex)];
+          // During draft restore the old card DOM can outlive the new saved
+          // layout until syncPanel runs. Never write those orphaned rows back.
+          if(!entry)return;
           row.querySelectorAll('[data-sku-field]').forEach(input=>{entry[input.dataset.skuField]=input.value;});
         });
         return specs;
       })(),
-      background:document.querySelector('input[name="tbBg"]:checked')?.value || 'off',
+      backgrounds:[...document.querySelectorAll('input[name="tbBg"]:checked')].map(input=>input.value),
       setStyle:$('tbSetStyle')?.value
     });
   }
@@ -96,8 +102,8 @@
   }
   function styleHint(spec) {
     const choice = layout.styleOf(spec);
-    if (choice.id === 'off') return '不强制：主图、SKU图、详情仍按现在的生图规则，不额外改风格。';
-    return `已选「${choice.label}」。主图、SKU图、详情整套共用这一条风格说明，仍走现在的生图。不承诺成图质量。`;
+    if (choice.id === 'off') return '不强制额外风格。同套SKU统一模板：沿用首张的标题、边框和规格栏，只替换本款商品与规格；背景按勾选的版本分别生成。';
+    return `已选「${choice.label}」。同套SKU统一模板：沿用首张的标题、边框和规格栏，只替换本款商品与规格；背景按勾选的版本分别生成。主图和详情保留各自的构图变化。`;
   }
   function sizeOptions(selected) {
     return layout.SIZE_CHOICES.map(choice => `<option value="${choice.id}" ${choice.id === selected ? 'selected' : ''}>${escapeHtml(choice.label.replace('工作台可选尺寸 · ', ''))} · ${choice.ratio}</option>`).join('');
@@ -111,7 +117,7 @@
       const choice = layout.SIZE_CHOICES.find(item => item.id === value.sizes[zone]);
       return `${names[zone]} ${choice?.ratio || ''}`;
     });
-    return `构图目标：${parts.join('，')}。宽和高都填上（${layout.CUSTOM_MIN}–${layout.CUSTOM_MAX} px）才启用自定义目标。生成仍使用方图 1024×1024、横图 1536×1024、竖图 1024×1536 档位；竖向比例会选就近支持档。实际像素以成图标注为准，下载保留原文件，不自动裁切或拉伸到目标尺寸。改快捷尺寸会清空该组自定义值。`;
+    return `输出设置：${parts.join('，')}。宽和高都填上（${layout.CUSTOM_MIN}–${layout.CUSTOM_MAX} px）后按填写值导出。默认等比完整放入画布，不拉伸商品；原始生成图另行保留。留白包含在最终总高度内。改快捷尺寸会清空该组自定义值。`;
   }
   function syncCustom(widthId, heightId, size) {
     const width = $(widthId);
@@ -133,15 +139,19 @@
     syncCustom('tbDetailWidth', 'tbDetailHeight', value.customSizes.detail);
     const sizeLine = $('tbSizeHint');
     if (sizeLine) sizeLine.textContent = sizeHint(value);
+    const countLine = $('tbCountSummary');
+    if (countLine) countLine.textContent = `本次按填写数量生成：主图 ${value.mainCount} + SKU图 ${value.skuCount}${value.backgrounds.length>1?' × 2种背景':''} + 详情 ${value.detailCount} = ${layout.activeSlots(value).length} 张。没有固定张数上限；实际可完成数量仍取决于图片服务额度、队列和本机资源。`;
     if ($('tbWhitespace')) $('tbWhitespace').checked = value.detailWhitespace;
     if ($('tbSetStyle')) $('tbSetStyle').value = value.setStyle;
     syncSkuInputs(value);
-    const radio = document.querySelector(`input[name="tbBg"][value="${value.background}"]`);
-    if (radio) radio.checked = true;
+    document.querySelectorAll('input[name="tbBg"]').forEach(input=>{input.checked=value.backgrounds.includes(input.value);});
+    if ($('tbBgHint')) $('tbBgHint').textContent = value.backgrounds.length>1
+      ? `已选两种背景：每款SKU分别生成白底图和透明图，共 ${value.skuCount*2} 张SKU图；沿用同一模板，透明文件须通过通道检查。`
+      : '白底图、透明图可多选；两项都不勾选时不附加背景要求。详情底部留白独立生效。';
     const hint = $('tbStyleHint');
     if (hint) hint.textContent = styleHint(value);
     const status = $('tbStatus');
-    if (status) status.textContent = currentSpec() ? '淘宝壳已套用到当前出图范围。本地草稿，不是淘宝草稿，也未发布。' : '改数量或尺寸后会套用到淘宝主图 / SKU图 / 详情。尚未覆盖当前旧范围。';
+    if (status) status.textContent = window.__taobaoPlanStale ? '图片数量或背景选项已改变：请先重新点击“一键构思”，再开始生成。已生成文件保留。' : currentSpec() ? '淘宝壳已套用到当前出图范围。本地草稿，不是淘宝草稿，也未发布。' : '改数量或尺寸后会套用到淘宝主图 / SKU图 / 详情。尚未覆盖当前旧范围。';
   }
   function syncGselLabel(select) {
     if (!select) return;
@@ -168,8 +178,48 @@
   function preferChinaMarket() { lockCustomerMarket(); }
   function applySpec(spec, {market} = {}) {
     const normalized = layout.normalize(spec);
-    const previous = window.__customLayout?.directives || {};
+    const previousSpec = window.__customLayout?.taobao;
+    const countsChanged = previousSpec?.applied && ['mainCount','skuCount','detailCount'].some(key => Number(previousSpec[key]) !== normalized[key]);
+    const backgroundsChanged = previousSpec?.applied && JSON.stringify(layout.backgroundsOf(previousSpec)) !== JSON.stringify(normalized.backgrounds);
+    const slotsChanged = countsChanged || backgroundsChanged;
+    if (slotsChanged && typeof activeKieTasks !== 'undefined' && activeKieTasks.length) {
+      syncPanel(previousSpec);
+      notify('当前图片仍在生成，先等本批完成再改张数或背景选项，避免在途结果落到错误分类。', true);
+      return;
+    }
+    if (typeof imageSlots !== 'undefined' && previousSpec?.applied) {
+      const oldSlots = layout.activeSlots(previousSpec);
+      const newSlots = layout.activeSlots(normalized);
+      const oldImages = imageSlots;
+      const byRole = new Map(oldSlots.map(item => [layout.slotKey(item), oldImages[item.slot] || null]));
+      const nextLength = newSlots.length ? newSlots[newSlots.length - 1].slot + 1 : 0;
+      const nextImages = new Array(nextLength).fill(null);
+      for (const item of newSlots) nextImages[item.slot] = byRole.get(layout.slotKey(item)) || null;
+      imageSlots = nextImages;
+    } else if (typeof imageSlots !== 'undefined') {
+      const newSlots = layout.activeSlots(normalized);
+      const nextLength = newSlots.length ? newSlots[newSlots.length - 1].slot + 1 : 0;
+      if (imageSlots.length < nextLength) imageSlots = [...imageSlots, ...new Array(nextLength - imageSlots.length).fill(null)];
+    }
+    let planStale = !!(window.__taobaoPlanStale || previousSpec?.planStale);
+    if (slotsChanged) {
+      planStale = true;
+      // Do not let a saved prompt plan with the old slot count be submitted.
+      window._lastAgentTaskId = null;
+    }
+    window.__taobaoPlanStale = planStale;
+    let previous = window.__customLayout?.directives || {};
+    if (slotsChanged && previousSpec?.applied) {
+      const oldSlots=layout.activeSlots(previousSpec), remapped={};
+      for(const item of layout.activeSlots(normalized)){
+        const old=oldSlots.find(s=>layout.slotKey(s)===layout.slotKey(item)) || (item.zone==='sku'?oldSlots.find(s=>s.zone==='sku'&&s.skuIndex===item.skuIndex):null);
+        if(old&&previous[old.slot])remapped[item.slot]=previous[old.slot];
+      }
+      previous=remapped;
+      window.TaobaoBenchmarkState?.remapSlots?.(previousSpec,normalized);
+    }
     window.__customLayout = layout.toCustomLayout(normalized, previous);
+    window.__customLayout.taobao.planStale = planStale;
     const scope = $('designScope');
     if (scope) scope.value = 'custom';
     if (typeof __lastScopeVal !== 'undefined') __lastScopeVal = 'custom';
@@ -184,6 +234,7 @@
   }
   function maybeApplyPreset() {
     const scope = $('designScope');
+    window.__taobaoPlanStale = !!window.__customLayout?.taobao?.planStale;
     if (!scope || scope.value) { syncPanel(window.__customLayout?.taobao || layout.DEFAULTS); return; }
     applySpec(layout.DEFAULTS, {market:true});
   }
@@ -196,35 +247,39 @@
     panel.innerHTML = `
       <h3>淘宝壳 · 主图 / SKU图 / 详情</h3>
       <h3>SKU图片与规格信息</h3>
+      <p class="local-muted">同套SKU统一模板：首张确定标题、边框与规格栏，其余沿用，只替换本款商品和规格。白底和透明版本分别生成，版式保持一致。</p>
       <p id="tbSkuUploadHint" class="local-muted">每款SKU在同一卡片提供图片和信息。有图可补充规格；没图请至少填写一项实物尺寸，并上传右侧产品主体图。填写的名称与尺寸优先于图片中的同项信息，未知项留空，不会借用其他SKU图。</p>
       <input id="tbSkuFile" type="file" accept="image/*">
       <span id="tbSkuUploadCount" class="local-muted"></span>
       <div id="tbSkuFields"></div>
       <p id="tbSkuError" role="status" style="color:#ffd36a"></p>
-      <p id="tbDisclaimer" class="local-muted">图片和草稿保存在本机，不是淘宝草稿，也未发布。自定义宽高用于构图，实际尺寸会显示在成图旁；下载保留原图尺寸和格式。</p>
+      <p id="tbDisclaimer" class="local-muted">图片和草稿保存在本机。填写宽高后按指定尺寸导出，原始生成图保留；底部留白和可编辑文字会合成到下载文件。</p>
       <div class="tb-grid">
-        <label>淘宝主图张数 <input id="tbMainCount" type="number" min="0" max="5" value="${defaults.mainCount}"></label>
+        <label>淘宝主图张数 <input id="tbMainCount" type="number" min="0" step="1" inputmode="numeric" aria-label="淘宝主图张数，可填写任意非负整数" value="${defaults.mainCount}"></label>
         <label>主图尺寸 <select id="tbMainSize">${sizeOptions(defaults.sizes.main)}</select></label>
-        <label class="tb-custom">主图构图目标宽 × 高（px） <span class="tb-pair"><input id="tbMainWidth" type="number" min="${layout.CUSTOM_MIN}" max="${layout.CUSTOM_MAX}" placeholder="宽"><input id="tbMainHeight" type="number" min="${layout.CUSTOM_MIN}" max="${layout.CUSTOM_MAX}" placeholder="高"></span></label>
-        <label>SKU图张数 <input id="tbSkuCount" type="number" min="0" max="6" value="${defaults.skuCount}"></label>
+        <label class="tb-custom">主图输出宽 × 高（px） <span class="tb-pair"><input id="tbMainWidth" type="number" min="${layout.CUSTOM_MIN}" max="${layout.CUSTOM_MAX}" placeholder="宽"><input id="tbMainHeight" type="number" min="${layout.CUSTOM_MIN}" max="${layout.CUSTOM_MAX}" placeholder="高"></span></label>
+        <label>SKU图张数 <input id="tbSkuCount" type="number" min="0" step="1" inputmode="numeric" aria-label="SKU图张数，可填写任意非负整数" value="${defaults.skuCount}"></label>
         <label>SKU尺寸 <select id="tbSkuSize">${sizeOptions(defaults.sizes.sku)}</select></label>
-        <label class="tb-custom">SKU构图目标宽 × 高（px） <span class="tb-pair"><input id="tbSkuWidth" type="number" min="${layout.CUSTOM_MIN}" max="${layout.CUSTOM_MAX}" placeholder="宽"><input id="tbSkuHeight" type="number" min="${layout.CUSTOM_MIN}" max="${layout.CUSTOM_MAX}" placeholder="高"></span></label>
-        <label>详情张数 <input id="tbDetailCount" type="number" min="0" max="7" value="${defaults.detailCount}"></label>
+        <label class="tb-custom">SKU输出宽 × 高（px） <span class="tb-pair"><input id="tbSkuWidth" type="number" min="${layout.CUSTOM_MIN}" max="${layout.CUSTOM_MAX}" placeholder="宽"><input id="tbSkuHeight" type="number" min="${layout.CUSTOM_MIN}" max="${layout.CUSTOM_MAX}" placeholder="高"></span></label>
+        <label>详情张数 <input id="tbDetailCount" type="number" min="0" step="1" inputmode="numeric" aria-label="详情张数，可填写任意非负整数" value="${defaults.detailCount}"></label>
         <label>详情尺寸 <select id="tbDetailSize">${sizeOptions(defaults.sizes.detail)}</select></label>
-        <label class="tb-custom">详情构图目标宽 × 高（px） <span class="tb-pair"><input id="tbDetailWidth" type="number" min="${layout.CUSTOM_MIN}" max="${layout.CUSTOM_MAX}" placeholder="宽"><input id="tbDetailHeight" type="number" min="${layout.CUSTOM_MIN}" max="${layout.CUSTOM_MAX}" placeholder="高"></span></label>
+        <label class="tb-custom">详情输出宽 × 高（px） <span class="tb-pair"><input id="tbDetailWidth" type="number" min="${layout.CUSTOM_MIN}" max="${layout.CUSTOM_MAX}" placeholder="宽"><input id="tbDetailHeight" type="number" min="${layout.CUSTOM_MIN}" max="${layout.CUSTOM_MAX}" placeholder="高"></span></label>
         <label class="tb-style">整套风格 <select id="tbSetStyle">${styleOptions(defaults.setStyle)}</select></label>
       </div>
+      <p id="tbCountSummary" class="local-muted" aria-live="polite"></p>
       <p id="tbSizeHint" class="local-muted">${escapeHtml(sizeHint(defaults))}</p>
       <p id="tbMainHint" class="local-muted">第一张主图可用场景或设计背景，按构思、整套风格和逐张要求安排；白底可按需选择。</p>
+      <p class="local-muted">每次“一键构思”与主图、详情的“重绘”会更新变化因子，明显改变空间、背景材质、镜头和图文分区。商品与固定模特保持一致，明确指定的背景与构图优先；同套SKU始终共用模板。</p>
       <p id="tbStyleHint" class="local-muted">${escapeHtml(styleHint(defaults))}</p>
       <div class="tb-row">
         <label><input id="tbWhitespace" type="checkbox" checked> 详情底部留白</label>
-        <label><input type="radio" name="tbBg" value="off" checked> 不附加白底/透明</label>
-        <label><input type="radio" name="tbBg" value="white"> 白底图</label>
-        <label><input type="radio" name="tbBg" value="transparent"> 透明图</label>
+        <label><input type="checkbox" name="tbBg" value="white"> 白底图</label>
+        <label><input type="checkbox" name="tbBg" value="transparent"> 透明图</label>
       </div>
+      <p id="tbBgHint" class="local-muted" aria-live="polite"></p>
       <div class="tb-row">
-        <button type="button" id="tbBgEntry">只重绘一张白底/透明图</button>
+        <button type="button" id="tbBgEntry">只重绘一张白底图</button>
+        <button type="button" id="tbTransparentEntry">只重绘一张透明图</button>
       </div>
       <p id="tbStatus" class="local-muted"></p>`;
     $('designScope').before(panel);
@@ -238,7 +293,8 @@
     }
     $('tbWhitespace').addEventListener('change', () => applySpec(readPanel()));
     document.querySelectorAll('input[name="tbBg"]').forEach(input => input.addEventListener('change', () => applySpec(readPanel())));
-    $('tbBgEntry').addEventListener('click', redrawBackground);
+    $('tbBgEntry').addEventListener('click', () => redrawBackground('white'));
+    $('tbTransparentEntry').addEventListener('click', () => redrawBackground('transparent'));
     $('tbSkuFile').addEventListener('change', onSkuFiles);
     $('tbSkuFields').addEventListener('click',event=>{
       const button=event.target.closest('[data-sku-upload],[data-sku-remove]');
@@ -281,12 +337,13 @@
   }
   window.prepareTaobaoSkuPayload=async payload=>{
     const spec=currentSpec();
+    if(spec&&!layout.activeSlots(spec).length)throw Error('主图、SKU和详情数量均为0，请至少填写一种输出张数。');
     if(!spec?.skuCount)return payload;
     const status=await LocalWorkbench.imageModelStatus();
     if(status.skuInputVersion!==2)throw Error('本地服务尚未加载SKU图片与信息合并功能，请重启本项目服务并刷新网页；没有提交构思或出图。');
     if(skuUploading)throw Error('SKU图片仍在读取，请完成后再构思。');
     for(let i=0;i<spec.skuCount;i++){
-      const entry=spec.skuSpecs[i],photo=skuMaterials().find(p=>p.id===entry.photoId);
+      const entry=spec.skuSpecs[i],variant=spec.designControls?.productVariants?.find(v=>v.id===entry.variantId),photo=variant?.referenceUrl?variant:skuMaterials().find(p=>p.id===entry.photoId);
       const values=['length','width','height','depth'].map(key=>entry[key].trim()).filter(Boolean);
       if(entry.photoId&&!photo)throw Error(`SKU图 ${i+1} 的图片已移除，请重新选择图片或点击移除图片清除绑定。`);
       if(values.some(value=>!/^\d+(?:\.\d+)?$/.test(value)||Number(value)<=0||Number(value)>999999))throw Error(`SKU图 ${i+1} 的实物尺寸须为大于0的数字。`);
@@ -324,21 +381,19 @@
     if(!file.type.startsWith('image/')){notify('请选择图片文件。',true);return;}
     const oldId=readPanel().skuSpecs[index].photoId;
     const replaceOld=oldId&&!readPanel().skuSpecs.some((entry,i)=>i!==index&&entry.photoId===oldId)&&globalMaterials.some(m=>m.id===oldId);
-    if(globalMaterials.length>=8&&!replaceOld){notify('参考图最多8张，请先移除不需要的图片。',true);return;}
     skuUploading=true;refreshSkuStrip();
     try{
       const dataUrl=await compressImageFile(file).catch(()=>new Promise((resolve,reject)=>{
         const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error('读取失败'));reader.readAsDataURL(file);
       }));
       const spec=readPanel();
-      if(globalMaterials.length-(replaceOld&&globalMaterials.some(m=>m.id===oldId)?1:0)>=8)throw Error('参考图已满');
       if(replaceOld)globalMaterials=globalMaterials.filter(m=>m.id!==oldId);
       const photo={id:'mat_'+crypto.randomUUID(),base64:dataUrl.split(',')[1],preview:dataUrl,category:SKU_CATEGORY};
       globalMaterials.push(photo);updateFilenames();renderMaterialGrid();
-      $('uploadCountIndicator').innerText=globalMaterials.length+'/8';
+      $('uploadCountIndicator').innerText=globalMaterials.length+' 张';
       spec.skuSpecs[index].photoId=photo.id;applySpec(spec);
       $('tbSkuError').textContent='图片与信息已绑定到本款SKU；生成前请重新构思。';
-    }catch(error){notify(error.message==='参考图已满'?'参考图最多8张，请先移除不需要的图片。':'这张图片无法读取，请换一张JPG或PNG图片。',true);}
+    }catch(error){notify('这张图片无法读取，请换一张JPG或PNG图片。',true);}
     finally{skuUploading=false;refreshSkuStrip();}
   }
   function hookMaterialChanges() {
@@ -347,7 +402,7 @@
       const wrapped = function (...args) {
         const result = original.apply(this, args);
         refreshSkuStrip();
-        setTimeout(refreshSkuStrip, 700);
+        Promise.resolve(result).then(refreshSkuStrip, refreshSkuStrip);
         return result;
       };
       wrapped.__tbSku = true;
@@ -372,13 +427,11 @@
       applySpec(readPanel());
     });
   }
-  function redrawBackground() {
-    const picked = document.querySelector('input[name="tbBg"]:checked')?.value;
-    const mode = picked === 'transparent' ? 'transparent' : 'white';
+  function redrawBackground(mode) {
     applySpec(readPanel());
     const spec = currentSpec();
-    const slot = layout.backgroundSlot(spec);
-    if (slot == null) { notify('至少保留一张主图、SKU图或详情，才能单张重绘。', true); return; }
+    const slot = layout.backgroundSlot(spec,mode);
+    if (slot == null) { notify(`请先勾选${mode==='white'?'白底图':'透明图'}并保留至少一张SKU图，重新构思后再重绘。`, true); return; }
     window.__taobaoOneShot = {slot, note:layout.backgroundNote(mode), used:false};
     if (typeof triggerGeneration !== 'function') { notify('单张重绘入口还没准备好。', true); return; }
     notify(mode === 'transparent' ? `只重绘第 ${slot + 1} 槽（透明图要求），不重跑整套。` : `只重绘第 ${slot + 1} 槽（白底图），不重跑整套。`);
@@ -438,8 +491,8 @@
     const update = () => {
       if (!image.naturalWidth) { line.textContent = '图片加载后显示实际尺寸'; return; }
       const custom = spec.customSizes[zone];
-      line.textContent = `原图 ${image.naturalWidth}×${image.naturalHeight} px · 下载保留原尺寸` +
-        (custom ? `；构图目标 ${custom.width}×${custom.height} px` : '');
+      line.textContent = `图片 ${image.naturalWidth}×${image.naturalHeight} px` +
+        (custom ? `；输出目标 ${custom.width}×${custom.height} px` : '');
     };
     if (!image.complete) image.addEventListener('load', update, {once:true});
     update();
@@ -538,7 +591,7 @@
           if (picker) {
             picker.hidden = true;
             picker.style.display = 'none';
-            const photo=photos.find(p=>p.id===spec.skuSpecs[item.index-1].photoId);
+            const photo=photos.find(p=>p.id===spec.skuSpecs[item.skuIndex-1].photoId);
             picker.previousElementSibling.textContent = photo?`参考图：${photo.filename}；结合本款填写信息`:'参考图：产品主体图；规格来自本款填写信息';
           }
         }
@@ -570,7 +623,7 @@
       mainGrid.after(head, grid);
       skuSlots.forEach(item => { const slot = $('slot-' + item.slot); if (slot) grid.appendChild(slot); });
     }
-    for (let index = 0; index < 14; index++) decorateSlot(index);
+    for (const item of layout.activeSlots(spec)) decorateSlot(item.slot);
   }
 
   if (typeof buildGalleryLayout === 'function') {
@@ -606,6 +659,14 @@
   if (typeof triggerGeneration === 'function') {
     const originalTrigger = triggerGeneration;
     window.triggerGeneration = async function (...args) {
+      if(typeof materialImportQueue!=='undefined')await materialImportQueue;
+      // Read the visible controls again at the action boundary. This covers
+      // number fields whose last keystroke has not yet emitted `change`.
+      if ($('tbMainCount') && $('tbSkuCount') && $('tbDetailCount')) applySpec(readPanel());
+      if (window.__taobaoPlanStale || window.__customLayout?.taobao?.planStale) {
+        notify('图片数量或背景选项已改变，请先重新点击“一键构思”生成匹配的新方案。已生成文件保留，本次没有提交生图。', true);
+        return;
+      }
       if(!await skuPreflight())return;
       const shot = window.__taobaoOneShot;
       try { return await originalTrigger.apply(this, args); }
@@ -614,7 +675,17 @@
   }
   if(typeof summonAgent==='function'){
     const originalSummon=summonAgent;
-    window.summonAgent=async function(...args){if(!await skuPreflight())return;return originalSummon.apply(this,args);};
+    window.summonAgent=async function(...args){
+      if(typeof materialImportQueue!=='undefined')await materialImportQueue;
+      if ($('tbMainCount') && $('tbSkuCount') && $('tbDetailCount')) applySpec(readPanel());
+      if(!await skuPreflight())return;
+      // This starts a new plan; never reuse the prior count-mismatched task.
+      window.__taobaoPlanStale = false;
+      if (window.__customLayout?.taobao) window.__customLayout.taobao.planStale = false;
+      window._lastAgentTaskId = null;
+      if (typeof saveAppState === 'function') saveAppState();
+      return originalSummon.apply(this,args);
+    };
   }
   if (typeof confirmCustomLayout === 'function') {
     const originalConfirm = confirmCustomLayout;
@@ -655,6 +726,7 @@
       hideLegacyOptions();
       lockCustomerMarket();
       maybeApplyPreset();
+      syncPanel(window.__customLayout?.taobao || layout.DEFAULTS);
       refreshSkuStrip();
       return result;
     };
@@ -676,13 +748,14 @@
       hideLegacyOptions();
       syncGselLabel($('designScope'));
       if (!(event.detail && event.detail.isRestore) && !$('designScope')?.value && typeof buildGalleryLayout === 'function') buildGalleryLayout();
-      syncPanel(window.__customLayout?.taobao || readPanel());
+      syncPanel(window.__customLayout?.taobao || (event.detail?.isRestore?layout.DEFAULTS:readPanel()));
     });
     hookMaterialChanges();
     refreshSkuStrip();
     setTimeout(refreshSkuStrip, 1700);
     maybeApplyPreset();
   }
+  window.TaobaoShellControls={read:readPanel,apply:applySpec,sync:()=>syncPanel(window.__customLayout?.taobao||layout.DEFAULTS)};
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup);
   else setup();
 })();

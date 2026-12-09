@@ -1,0 +1,102 @@
+/* Shared state-change language. No animated layout, ambient loops or delayed input. */
+:root{--motion-press:90ms;--motion-fast:140ms;--motion-enter:200ms;--motion-exit:120ms;--motion-ease:cubic-bezier(.2,.8,.2,1);--motion-out:cubic-bezier(.4,0,1,1);--dur-fast:var(--motion-fast);--dur-base:var(--motion-enter);--dur-slow:var(--motion-enter);--spring:var(--motion-ease);--focus-ring:#9acaff;--text-3:rgba(235,235,245,.68)}
+html{color-scheme:dark}body{min-width:0}button,[role=button],summary,a,input,select,textarea{touch-action:manipulation}
+:where(button,a,input,select,textarea,summary,[role=button],[tabindex]):focus-visible{outline:2px solid var(--focus-ring)!important;outline-offset:3px;scroll-margin:16px}
+.wb-skip-link{position:fixed;left:12px;top:8px;z-index:2147483640;transform:translateY(-160%);padding:10px 14px;background:#123153;color:white;border-radius:8px}
+.wb-skip-link:focus{transform:none}.wb-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+/* Background remains stationary: it must never compete with the work. */
+#wallpaper{animation:none!important;will-change:auto;transform:none}
+.newbie-glow,.newbie-breathe,.tour-attract,.tour-tip-badge,.tour-tip-arrow,.wp-hint,.wp-hint-arrow,.ready-to-fuse,.ready-to-fuse::after,.mode-dot,.category-icon.active svg,.cta-ultra-note,.mode-warn{animation:none!important}
+.status-box-enhanced .animate-pulse,.status-box-enhanced .animate-ping,.results-side [class*="animate-"]{animation:none!important}
+.main-content>section:not(.hidden){animation:wb-view-in var(--motion-enter) var(--motion-ease) both}
+.main-content>section:not(#view-dashboard){contain:layout style}
+.workspace-grid>.panel-glass,.dashboard-view,.img-reveal,.cell-gulp{animation:none!important}
+.quest-slot.standby::before,.quest-slot.standby::after,.ultra-card-img-wrap:has(.animate-pulse)::before,.ultra-card-img-wrap:has(.animate-pulse)::after{animation:none!important;background:none}
+@keyframes wb-view-in{from{opacity:.5}to{opacity:1}}
+@keyframes wb-image-in{from{opacity:.3}to{opacity:1}}
+@keyframes wb-content-in{from{opacity:.45;transform:translateY(3px)}to{opacity:1;transform:none}}
+.wb-image-ready{animation:wb-image-in var(--motion-enter) var(--motion-ease)}
+.wb-content-updated{animation:wb-content-in var(--motion-fast) var(--motion-ease)}
+:where(button,.category-icon,.action-mini-btn,.slot-action-btn,.vs-btn,.wp-btn,.modal-btn,[role=button]){transition-property:opacity,background-color,border-color,color,transform!important;transition-duration:var(--motion-fast)!important;transition-timing-function:var(--motion-ease)!important}
+:where(button,.category-icon,.vs-btn,.modal-btn,[role=button]):active:not(:disabled){transform:scale(.985)!important;transition-duration:var(--motion-press)!important}
+.category-icon:hover svg,.quest-slot:hover,.ultra-card-img-wrap:hover{transform:none!important}
+.category-icon:focus-visible{background:var(--fill-3)}
+:where(button,[role=button]):disabled{cursor:not-allowed}
+.slot-actions:focus-within{opacity:1;transform:none}
+.quest-slot:hover img{transform:none}
+/* One backdrop per window. Nested live blurs magnify navigation paint cost. */
+.panel-glass,.status-box-enhanced,.cta-row,.sidebar-categories,.mac-titlebar{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+.guide-tooltip{cursor:pointer;min-width:24px;min-height:24px;display:inline-flex;align-items:center;justify-content:center}
+.wb-help-trigger{display:inline-flex;align-items:center;justify-content:center;min-width:28px;min-height:28px;border:0;border-radius:6px;background:transparent;color:inherit}
+.guide-tooltip .tooltip-content{display:none!important;position:fixed;left:50%;right:auto;top:14dvh;bottom:auto;transform:translateX(-50%)!important;width:min(420px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:70dvh;overflow:auto;white-space:normal;opacity:1;visibility:visible;padding:18px;z-index:100000;background:#17253a;color:#eaf2ff;box-shadow:0 18px 60px #0006}
+.guide-tooltip[aria-expanded=true] .tooltip-content{display:block!important;animation:wb-image-in var(--motion-fast) var(--motion-ease)}
+.guide-tooltip .tooltip-content::before{display:none}
+#modeThumb,.mode-seg-indicator{transition:transform var(--motion-fast) var(--motion-ease),opacity var(--motion-fast) var(--motion-ease)!important}
+.progress-bar-fill{transition:none!important}
+.prompt-modal-overlay.show,.crop-modal-overlay.show,.fe-overlay.show,.rc-overlay.show,.error-overlay.show{animation:wb-image-in var(--motion-enter) var(--motion-ease)!important}
+.prompt-modal-overlay.show .prompt-modal-box,.fe-overlay.show .fe-box,.rc-overlay.show .rc-box,.error-overlay.show .error-box{animation:wb-content-in var(--motion-enter) var(--motion-ease)!important}
+dialog{max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);overscroll-behavior:contain}
+dialog[open]{animation:wb-content-in var(--motion-enter) var(--motion-ease)}
+dialog::backdrop{background:rgba(5,12,24,.55);backdrop-filter:blur(4px)}
+@supports(transition-behavior:allow-discrete){
+ dialog{opacity:0;transform:translateY(5px);transition:opacity var(--motion-exit) var(--motion-out),transform var(--motion-exit) var(--motion-out),display var(--motion-exit) allow-discrete,overlay var(--motion-exit) allow-discrete}
+ dialog[open]{opacity:1;transform:none;animation:none;transition-duration:var(--motion-enter)}
+ @starting-style{dialog[open]{opacity:0;transform:translateY(5px)}}
+}
+.aqua-notif{transition:opacity var(--motion-exit) var(--motion-out),transform var(--motion-enter) var(--motion-ease)!important;max-width:calc(100vw - 24px)}
+.vs-project-item,.vs-panel,.vs-workspace>*,.service-key-card,.tb-design-row>*,.workspace-grid>*,.results-side,#galleryContainer,#ultraGalleryContainer{min-width:0}
+.vs-projects{max-width:100%;overscroll-behavior-x:contain}
+.vs :where(p,small,strong,code),#tbDesignMessage,#tbCountSummary,#serviceKeysStatus,.service-settings-footer,.aqua-notif{overflow-wrap:anywhere}
+.vs :where(input,textarea,select),#tbDesignControls :where(input,textarea,select){max-width:100%}
+.vs :where(.vs-btn,.vs-link),.service-settings-actions button{min-height:40px}
+#tbCountSummary,.vs-flow-count,.service-key-heading span{font-variant-numeric:tabular-nums}
+.vs-project-item>[data-vaction=remove-project]{margin-top:8px}
+.vs button[data-vaction^=remove],#tbDeleteStyle{color:#ffbcb3;border-color:rgba(255,140,125,.45)}
+/* One scrolling surface per small-window view; controls wrap before content clips. */
+@media(max-width:860px){
+ .purah-pad{height:100dvh;width:100%;min-width:0}.main-content{min-width:0;min-height:0;overflow:hidden}
+ .workspace-grid{grid-template-columns:minmax(0,1fr)!important}.workspace-grid>.panel-glass{grid-column:auto!important}
+ .dashboard-view{overflow-y:auto;grid-template-rows:auto max-content auto}.workspace-grid{overflow:visible;min-height:0}
+ .workspace-grid .scroll-container:not(textarea){overflow:visible;max-height:none}.workspace-grid>.panel-glass{height:auto!important}
+ .edit-view{overflow-y:auto!important}.edit-view>.flex-grow{overflow:visible;flex:none}.edit-base-col{width:100%;min-width:0}
+ .service-settings-actions{width:100%}.service-settings-actions button{flex:1}
+ .mac-tool-btn{min-height:32px}.vs-header,.vs-panel-head{flex-wrap:wrap;gap:12px}
+}
+@media(max-width:600px){
+ :root{--sidebar-w:58px;--pad-gutter:12px}.sidebar-categories{width:58px;padding-left:4px;padding-right:4px;gap:8px}.category-icon{width:48px;height:52px}.category-icon::after{font-size:10px}.category-icon::before{left:-4px}
+ .mac-titlebar{padding:0 8px}.mac-titlebar .mac-tool-btn{padding:0 8px;font-size:11px}.mac-titlebar .mac-tool-btn svg{display:none}.mac-lights{gap:5px}.mac-lights .mac-light{width:10px;height:10px}
+ .ws-toolbar{gap:8px;width:100%;justify-content:flex-start}.ws-header h2.game-title{font-size:24px!important}.ws-toolbar .wp-btn{min-height:40px;padding:8px}
+ .panel-glass{padding:14px!important}.panel-glass .grid-cols-2{grid-template-columns:minmax(0,1fr)}
+ #taobaoShell{padding:10px}#taobaoShell .tb-grid{grid-template-columns:minmax(0,1fr)}#taobaoShell label{min-width:0;flex-wrap:wrap;gap:6px}#taobaoShell .tb-pair{min-width:0;flex-wrap:wrap}#taobaoShell .tb-sku-fields{grid-template-columns:minmax(0,1fr)}
+ #taobaoShell input[type=number],#taobaoShell select{max-width:100%;min-height:40px}#taobaoShell .tb-pair input{width:64px}
+ .tb-design-row{flex-direction:column}.tb-design-row>*{min-width:0;width:100%}#tbDesignControls button{min-height:44px}
+ #modeSelectorUI{max-width:100%}#modeSelectorUI .mode-seg{flex-wrap:wrap}#modeSelectorUI .mode-btn{min-width:0!important;padding:8px 6px!important;flex:1 1 70px}#modeSelectorUI .mode-seg .mode-btn .mode-name{font-size:12px!important}.mode-seg-indicator{display:none!important}
+ .cta-row{flex-wrap:wrap;padding:12px 0;position:relative}.cta-row>*{min-width:0;max-width:100%}#mainBtn{min-height:48px;white-space:normal}#agentBtn{white-space:normal}
+ .results-side{padding:16px;max-width:100%}.results-view{padding:12px}.results-view h2{font-size:26px!important}.gallery-grid,.ultra-gallery-grid{grid-template-columns:minmax(0,1fr)!important}
+ .taobao-video-view,.service-settings-view{padding:18px 12px 28px}.taobao-video-view .vs-panel{padding:14px}.vs-grid2,.vs-create,.vs-workspace,.vs-shot{grid-template-columns:minmax(0,1fr)!important}.vs h1{font-size:24px}.vs :where(button,.vs-btn,.vs-link){min-height:44px}.vs input,.vs select,.vs textarea,.service-key-card input{font-size:16px}.vs-actions{flex-wrap:wrap}.vs-actions>*{max-width:100%}.vs-shot-preview{max-width:100%}
+ .vs-workflow-actions .vs-actions{flex-direction:column;align-items:stretch}.vs-workflow-actions .vs-actions .vs-btn{width:100%;white-space:normal}.wb-help-trigger{min-width:44px;min-height:44px}
+ .prompt-modal-overlay,.rc-overlay,.fe-overlay,.error-overlay{padding:12px!important}.prompt-modal-box,.rc-box,.fe-box,.error-box{max-width:100%!important;width:100%!important;padding:18px!important;max-height:calc(100dvh - 24px);overflow:auto}.modal-btn-group{flex-wrap:wrap}.modal-btn{min-height:44px;flex:1}.fe-textarea{min-width:0}
+ #editAnnModal .flex.gap-4{flex-direction:column;height:auto}#editAnnModal .w-72{width:100%}#editAnnModal canvas{max-width:100%}
+ #wpPanel{left:12px!important;right:12px!important;width:auto;max-width:calc(100vw - 24px)}#aquaNotifyStack{left:12px;right:12px;width:auto}
+ .service-settings-header h1{font-size:24px}.service-key-card{padding:14px}.service-settings-actions button{min-height:44px}
+}
+/* Keep the glass identity while matching the operating system's light appearance. */
+@media(prefers-color-scheme:light){
+ :root{--text-1:#172a43;--text-2:#425672;--text-3:#52647e;--separator:rgba(31,63,100,.19);--fill-1:rgba(255,255,255,.46);--fill-2:rgba(255,255,255,.64);--fill-3:rgba(202,224,255,.9);--focus-ring:#075fc1;--sheikah-blue:#0968cb;--zonai-teal:#076b5d;--zonai-yellow:#805b04}
+ html{color-scheme:light}body{background:#e6edf7}#wallpaper{opacity:.25}#wallpaperDim{opacity:0}.purah-pad{background:linear-gradient(145deg,rgba(250,252,255,.91),rgba(232,242,255,.88));border-color:rgba(255,255,255,.9);box-shadow:0 24px 80px rgba(36,61,100,.18)}
+ .panel-glass,.status-box-enhanced,.cta-row,.sidebar-categories,.mac-titlebar{background:rgba(255,255,255,.42);border-color:var(--separator);box-shadow:inset 0 1px white}.category-icon.active{color:#075fc1;background:#dcecff}.mac-tool-btn,.wp-btn{color:var(--text-1);background:rgba(255,255,255,.6);border-color:var(--separator)}
+ .sheikah-input,.prompt-textarea,#sopText,#taobaoShell input,#taobaoShell select,#tbDesignControls input,#tbDesignControls select,#tbDesignControls textarea,.vs input,.vs select,.vs textarea{background:rgba(255,255,255,.72)!important;color:var(--text-1)!important;border-color:rgba(48,80,120,.35)!important}
+ .purah-pad :where(.text-white,.text-gray-200,.text-gray-300,.text-gray-400),.panel-glass :where(label,p),.status-box-enhanced,.status-box-enhanced span,#taobaoShell label,#taobaoShell h3,#tbDesignControls p,#tbDesignControls summary{color:var(--text-1)!important}
+ #taobaoShell,#tbDesignControls{background:rgba(224,240,248,.6);border-color:rgba(23,113,125,.3)}#taobaoShell button,#tbDesignControls button{background:#e6effa;color:#174c80;border-color:#9db5d2}#taobaoShell #tbCountSummary{color:#674e08;background:#fff5d6;border-color:#baa66e}
+ .taobao-video-view{--ec-blue:#0968cb}.taobao-video-view .vs-panel,.taobao-video-view .vs-flow,.taobao-video-view .vs-project,.taobao-video-view .vs-create{background:rgba(255,255,255,.55);color:var(--text-1)}.taobao-video-view .vs-btn:not(.primary){color:#174c80;border-color:#9db5d2;background:#edf4ff}.taobao-video-view .vs-link{color:#075fc1}.vs button[data-vaction^=remove],#tbDeleteStyle{color:#9e3025!important;border-color:#bc7d76!important}
+ .taobao-video-view .vs-status{background:#e7f5f5;color:#1a5761;border-color:#8ebac2}.taobao-video-view .vs-status.error,.taobao-video-view .vs-shot-error{background:#fff1e4;color:#8b3b12;border-color:#d1a27e}.taobao-video-view .vs-notice{background:#edf3fc;color:#425672}.taobao-video-view .vs-field :is(input,textarea,select){color-scheme:light}.taobao-video-view .vs-player-empty{color:#edf3ff}
+ .taobao-video-view .vs-tag{background:#e1f2e8;color:#205e40}.taobao-video-view .vs-tag.pending{background:#fff1cb;color:#76510c}.taobao-slot-label{color:#076451}.taobao-output-edit,.taobao-video-action{background:#edf5fc!important;color:#145a78!important;border-color:#4383a0!important}
+ .quest-slot button[onclick^="triggerGeneration"]{color:#145a78!important;border-color:#4383a0!important;background:#edf5fc!important}
+ .service-key-heading span[data-configured=true]{color:#116549}.service-key-card input{background:rgba(255,255,255,.7)}#serviceKeysStatus[data-error=true],#tbDesignMessage[data-error=true]{color:#a72e22}
+ .prompt-modal-box,.fe-box,.rc-box,.crop-workspace,.wp-panel,.aqua-notif,.error-box,dialog{background:rgba(245,249,255,.98)!important;color:var(--text-1)!important;border-color:var(--separator)!important}.prompt-modal-box :where(label,p,h3),.fe-box :where(label,p,h3),.rc-box :where(label,p,h3){color:var(--text-1)!important}.modal-btn-cancel{color:#174c80;background:#e3edfb;border-color:#9db5d2}
+ .guide-tooltip .tooltip-content{background:#f6faff;color:#172a43;border-color:#9db5d2}
+}
+@media(prefers-reduced-motion:reduce){
+ *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+ #spotlightLayer{display:none!important}.wb-image-ready,.wb-content-updated{opacity:1;transform:none}
+}

@@ -27,7 +27,7 @@ test('manual dimensions stay with their SKU and use product identity instead of 
   assert.equal(agent.status,'completed');
   assert.equal((await app.call('/api/generate',{agent_task_id:'sku_manual',sop_text:agent.result,firebase_tasks:[1,2].map(slot=>({slot,taskId:'manual_'+slot}))})).status,202);
   for(const slot of [1,2]){
-    const task=await app.settled('hyrule_tasks/manual_'+slot);assert.equal(task.status,'completed');assert.deepEqual(task.referenceImages,[app.own]);
+    const task=await app.settled('hyrule_tasks/manual_'+slot);assert.equal(task.status,'completed');assert.deepEqual(task.referenceImages,[app.own,...(slot===2?[app.store.state.tasks['hyrule_tasks/manual_1'].imageUrl]:[])]);
     assert.match(task.prompt,new RegExp('"宽":"'+40*slot+'cm"'));assert.match(task.prompt,new RegExp('"高":"'+60*slot+'cm"'));
     assert.doesNotMatch(task.prompt,new RegExp('"宽":"'+40*(3-slot)+'cm"'));
     assert.match(task.prompt,/参考图中原有尺寸不沿用/);assert.match(task.prompt,/不画尺寸箭头/);assert.match(task.prompt,/SKU规格确认/);
@@ -42,7 +42,7 @@ test('photo mode binds each uploaded specification without carrying dormant manu
   await app.call('/api/agent',payload);const agent=await app.settled('agent_tasks/sku_manual');
   assert.equal((await app.call('/api/generate',{agent_task_id:'sku_manual',sop_text:agent.result,firebase_tasks:[1,2].map(slot=>({slot,taskId:'photo_'+slot}))})).status,202);
   for(const slot of [1,2]){
-    const task=await app.settled('hyrule_tasks/photo_'+slot);assert.deepEqual(task.referenceImages,[app.photos[slot-1]]);
+    const task=await app.settled('hyrule_tasks/photo_'+slot);assert.deepEqual(task.referenceImages,[app.photos[slot-1],...(slot===2?[app.store.state.tasks['hyrule_tasks/photo_1'].imageUrl]:[])]);
     assert.match(task.prompt,/尺寸、单位、颜色和款式/);assert.doesNotMatch(task.prompt,/40cm|60cm|80cm|120cm|本SKU已确认数据/);
   }
 });
@@ -75,7 +75,8 @@ test('combined SKU cards send both their own image and supplemental specificatio
   const agent=await app.settled('agent_tasks/sku_manual');
   assert.equal((await app.call('/api/generate',{agent_task_id:'sku_manual',sop_text:agent.result,firebase_tasks:[1,2].map(slot=>({slot,taskId:'combined_'+slot}))})).status,202);
   const small=await app.settled('hyrule_tasks/combined_1'),large=await app.settled('hyrule_tasks/combined_2');
-  assert.deepEqual(small.referenceImages,[app.photos[0]]);assert.deepEqual(large.referenceImages,[app.own]);
+  assert.deepEqual(small.referenceImages,[app.photos[0]]);assert.deepEqual(large.referenceImages,[app.own,small.imageUrl]);
+  assert.deepEqual(large.referenceRoles.map(r=>r.role),['own-product','sku-template']);
   assert.match(small.prompt,/"宽":"40cm"/);assert.match(small.prompt,/"name":"小号"/);assert.match(small.prompt,/与图片中同项规格不一致时，以填写值为准/);
   assert.doesNotMatch(small.prompt,/80cm|120cm|SKU图_2/);assert.match(large.prompt,/"宽":"80cm"/);assert.doesNotMatch(large.prompt,/40cm|60cm|SKU图_1/);
   const balance=app.store.state.balance;

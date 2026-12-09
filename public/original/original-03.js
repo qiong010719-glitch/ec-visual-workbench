@@ -80,7 +80,7 @@
                         description:
                             '<p>规则：</p>' +
                             '<p style="margin-top:0.4rem;">' +
-                            '• <strong>最多 8 张</strong>，每张 <strong>≤ 400KB</strong><br>' +
+                            '• <strong>不设固定张数上限</strong>，每张 <strong>≤ 400KB</strong><br>' +
                             '• 按分类拖拽进对应区域（产品主体 / 风格 / 场景…）<br>' +
                             '• 必须有至少 <strong>1 张产品主体图</strong>，否则不能生成' +
                             '</p>',
@@ -324,7 +324,7 @@
                     if (localStorage.getItem(TOUR_FLAG) === 'true') { clearInterval(timer); setAttractMode(false); return; }
                     if (!isReadyForTour()) return;
                     clearInterval(timer);
-                    setTimeout(function () { window.startNewbieTour(); }, 600);
+                    setTimeout(function () { if (isReadyForTour()) window.startNewbieTour(); }, 600);
                 } catch (e) {}
             }, 500);
         });

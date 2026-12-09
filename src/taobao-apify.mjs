@@ -6,7 +6,7 @@ export const TAOBAO_CAPTURE_CAP_USD=0.05;
 const terminal=new Set(['SUCCEEDED','FAILED','ABORTED','TIMED-OUT']);
 const list=value=>Array.isArray(value)?value:[];
 const image=value=>typeof value==='string'?value:value?.url||value?.src||value?.imageUrl;
-const clean=values=>[...new Set(values.map(image).map(taobaoImageUrl).filter(Boolean))].slice(0,20);
+const clean=values=>[...new Set(values.map(image).map(taobaoImageUrl).filter(Boolean))];
 export function apifyTaobaoProduct(row,itemId){
   if(!row||String(row.itemId??row.id)!==itemId)throw Error('Apify 返回的商品编号与本次链接不一致，未使用其图片。');
   const props=row.propsImages&&typeof row.propsImages==='object'?Object.values(row.propsImages):[];
@@ -18,14 +18,14 @@ export function apifyTaobaoProduct(row,itemId){
   }};
 }
 export function createApifyTaobaoSource({configuration={},client,sleep=ms=>new Promise(r=>setTimeout(r,ms))}={}){
-  const api=client||new ApifyClient({...configuration,APIFY_API_TOKEN:configuration.APIFY_API_TOKEN||configuration.APIFY_TOKEN});
+  const api=client||new ApifyClient(configuration);
   return {
     provider:'apify',api:TAOBAO_ACTOR,maxChargeUsd:TAOBAO_CAPTURE_CAP_USD,
     configured:async()=>api.configured,
     resolve:resolveTaobaoLink,
     async getItem(itemId,{record,checkpoint=()=>{}}={}){
       if(!/^\d{5,30}$/.test(itemId))throw Error('商品编号无效。');
-      if(!api.configured)throw Error('Apify 尚未配置。请在本机配置 APIFY_API_TOKEN 或复用 APIFY_TOKEN；没有提交付费抓取。');
+      if(!api.configured)throw Error('链接分析密钥尚未配置，请在设置中填写 Apify API Token；没有提交付费抓取。');
       if(record&&(record.actor!==TAOBAO_ACTOR||record.itemId!==itemId))throw Error('已有 Apify 任务与当前商品不符，未重新提交。');
       if(record&&!record.runId)throw Error('已有 Apify 提交结果未知，请核对控制台运行记录，未重复提交。');
       if(!record){

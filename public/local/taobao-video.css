@@ -1,0 +1,37 @@
+/* Match the Taobao glass shell; the storyboard is the main working surface. */
+.taobao-video-view{height:100%;min-height:0;overflow:auto;padding:28px clamp(16px,2.4vw,36px) 40px;color:var(--text-1);--ec-text:var(--text-1);--ec-ink:var(--text-1);--ec-muted:var(--text-2);--ec-line:var(--separator);--ec-blue:#72b7ff}
+.taobao-video-view .vs{max-width:1480px;margin:auto;color:var(--text-1);font-family:inherit}
+.taobao-video-view .vs h1{font-size:30px;font-weight:700;letter-spacing:-.02em}
+.taobao-video-view .vs-header p,.taobao-video-view .vs-muted{color:var(--text-2)}
+.taobao-video-view .vs-field>span,.taobao-video-view .vs-shot summary{color:var(--text-2)}
+.taobao-video-view .vs-strip span{background:#ffffff0b}.taobao-video-view .vs-strip .current{background:#65a8ff26;color:#b9dbff}
+.taobao-video-view .vs-panel{background:var(--fill-1);border:1px solid var(--separator);border-radius:18px;box-shadow:inset 0 1px 0 #ffffff0a}
+.taobao-video-view .vs-btn,.taobao-video-view .vs-project,.taobao-video-view .vs-style{background:var(--fill-2);color:var(--text-1);border-color:var(--separator)}
+.taobao-video-view .vs-btn.primary{background:#337bdd;border-color:#4f91ec;color:white}
+.taobao-video-view .vs-btn:hover{background:#438ce452}.taobao-video-view .vs-btn:disabled{opacity:.45;cursor:not-allowed}
+.taobao-video-view .vs-field input,.taobao-video-view .vs-field textarea,.taobao-video-view .vs-field select,.taobao-video-view select[data-frame-choice]{background:#00000026;color:var(--text-1);border:1px solid var(--separator);border-radius:9px;min-height:40px;max-width:100%;font-family:inherit;color-scheme:dark}
+.taobao-video-view .vs-field input::placeholder,.taobao-video-view .vs-field textarea::placeholder{color:var(--text-3)}
+.taobao-video-view .vs-notice,.taobao-video-view .vs-player-empty{background:#14283dcf;color:var(--text-2);border:1px solid var(--separator);line-height:1.8}
+.taobao-video-view .vs-shot-preview,.taobao-video-view .vs-player{background:#10172c;border-color:var(--separator)}
+.taobao-video-view .vs-upload{background:#539be00b;border-color:#79bdf544;color:var(--text-2)}
+.taobao-video-view .vs-status{background:#377f9a20;border-color:#80d9dc33;color:#b4e6e9}
+.taobao-video-view .vs-status.error,.taobao-video-view .vs-shot-error{background:#9c592b24;color:#ffccad;border-color:#d7936155}
+.taobao-video-view .vs-tag{background:#44856a35;color:#b1efcd}.taobao-video-view .vs-tag.pending{background:#9a7a322d;color:#e8d5ab}
+.taobao-video-view .vs-project[aria-current=true],.taobao-video-view .vs-style[aria-pressed=true]{border-color:#79bfff;background:#6aaaff1c}
+.taobao-video-view .vs-style-art{opacity:.85}.taobao-video-view .vs-style-art small{background:#152a3b;color:#e9f2ff}
+.taobao-video-view .vs-style-copy small{color:var(--text-2)}
+.taobao-video-view .vs-workspace{grid-template-columns:minmax(0,1.8fr) minmax(280px,1fr);align-items:start}
+.taobao-video-view .vs-rail{top:0}.taobao-video-view .vs-shot{grid-template-columns:148px minmax(0,1fr)}
+.vs-identity{display:flex;align-items:center;gap:14px;padding:14px 16px;margin:12px 0 22px;border:1px solid #80b8ef40;border-radius:12px;background:#468ee515}
+.vs-identity img{height:88px;width:70px;object-fit:contain;border-radius:8px;background:#0003}.vs-identity strong{font-size:15px}.vs-identity p{font-size:12px;color:var(--text-2);line-height:1.7;margin:5px 0 0;max-width:65ch}
+.vs-frame-tools{margin:0 0 18px;padding-bottom:16px;border-bottom:1px solid var(--separator)}.vs-frame-tools .vs-upload{padding:9px;margin:10px 0;font-size:12px}.vs-frame-tools a{font-size:12px;color:#8dccff;display:inline-block;margin-top:10px}.vs-frame-tools select{padding:8px;min-width:0}
+.taobao-video-view .vs-workflow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px 24px;padding:20px 22px;margin-bottom:20px;background:#468ee515;border:1px solid #80b8ef40;border-radius:14px}
+.vs-workflow-copy strong{font-size:15px}.vs-workflow-copy p{margin-top:7px;font-size:13px;line-height:1.7;color:var(--text-2)}.vs-workflow-actions{display:flex;flex-direction:column;align-items:flex-end;gap:8px}.vs-workflow-actions .vs-btn{min-height:44px}.vs-workflow-billing{grid-column:1/-1;font-size:12px;line-height:1.7;color:var(--text-2);border-top:1px solid var(--separator);padding-top:12px}
+.vs .vs-optional{margin:12px 0}.vs .vs-optional summary{cursor:pointer;font-size:12px;color:var(--text-2);padding:6px 0}.vs .vs-optional[open]>summary{margin-bottom:10px}.vs .vs-optional .vs-muted{margin:10px 0}
+@media(max-width:900px){.taobao-video-view .vs-workflow{grid-template-columns:minmax(0,1fr);padding:16px}.vs-workflow-actions{align-items:flex-start}.vs-workflow-actions .vs-actions{width:100%}.vs-workflow-actions .vs-btn{flex:1}.vs-workflow-billing{grid-column:1}}
+.taobao-video-action{position:static;display:block;width:100%;box-sizing:border-box;flex:none;order:10;background:#234a78e8;border:1px solid #8ab9ea85;color:#fff;border-radius:8px;padding:8px 12px;font-family:inherit;font-size:12px;line-height:1.3;cursor:pointer}
+.vs-dialog{background:#182744;color:#edf3ff;border:1px solid #7594be66;max-width:min(520px,calc(100vw - 32px));border-radius:18px}.vs-dialog p{color:#c5d3e5;line-height:1.8}.vs-dialog .vs-btn{color:#eef4ff;background:#334667}.vs-dialog .vs-btn.primary{background:#337bdd}.vs-dialog::backdrop{background:#050c20b8}
+.vs-live{background:#193557;color:#f0f6ff;border:1px solid #699ace80;max-width:calc(100vw - 32px);overflow-wrap:anywhere}
+.taobao-video-view :is(button,input,textarea,select,a):focus-visible,#nav-videos:focus-visible{outline:2px solid #83caff;outline-offset:3px}
+@media(max-width:1120px){.taobao-video-view .vs-workspace{grid-template-columns:minmax(0,1fr)}.taobao-video-view .vs-rail{position:static}.taobao-video-view .vs-create{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.taobao-video-view{padding:20px 14px 30px}.taobao-video-view .vs-shot{grid-template-columns:minmax(0,1fr)}.taobao-video-view .vs-grid2{grid-template-columns:minmax(0,1fr)}.taobao-video-view .vs-panel{padding:16px}.taobao-video-view .vs h1{font-size:26px}.taobao-video-view .vs-header .vs-actions{width:100%}.vs-frame-tools .vs-actions{flex-wrap:wrap}}

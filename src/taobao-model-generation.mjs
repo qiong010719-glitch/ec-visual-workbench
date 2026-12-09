@@ -29,7 +29,7 @@ export function createModelGeneration({store,enqueue,imageProvider,saveImage,con
       if(prior.purpose!=='model-reference'||prior.description!==description)fail(409,'任务编号已用于其他要求，请先核对原任务。');
       return get(payload.task_id);
     }
-    if(!configured)fail(503,'尚未配置图片服务，未提交模特生成。');
+    if(!(typeof configured==='function'?configured():configured))fail(503,'尚未配置图片服务，未提交模特生成。');
     const prompt=['生成一张原创虚拟成年电商模特的身份参考照片，画面中仅有这一位成年人。',
       '单幅写实摄影，正面或轻微侧身，脸部五官与发型清楚，眼睛看向镜头，自然光，简洁纯色背景，中景至膝部，服装完整可辨。',
       '不要商品、文字、水印、品牌、拼图、多个角度或第二个人。本图将作为商品图片与后续视频中同一位人物的固定参考。',

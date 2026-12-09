@@ -40,8 +40,8 @@ test('five main images, two SKUs and three details retain varied shots and recei
     assert.equal(task.modelIdentity.id,app.identity.id);
     const usesActor=presence[slot]!=='none';
     assert.equal(task.modelPresence,presence[slot]);
-    assert.deepEqual(task.referenceImages,[[5,6].includes(slot)?app.sku:app.own,...(usesActor?[app.actor]:[])]);
-    assert.deepEqual(task.referenceRoles.map(r=>r.role),usesActor?['own-product','model-identity']:['own-product']);
+    assert.deepEqual(task.referenceImages,[[5,6].includes(slot)?app.sku:app.own,...(usesActor?[app.actor]:[]),...(slot===6?[app.store.state.tasks['hyrule_tasks/model_image_5'].imageUrl]:[])]);
+    assert.deepEqual(task.referenceRoles.map(r=>r.role),[...(usesActor?['own-product','model-identity']:['own-product']),...(slot===6?['sku-template']:[])]);
     if(usesActor)assert.equal(task.referenceRoles[1].sha256,digest(png));
     else assert.match(task.prompt,/本图人物安排：不出镜/);
     assert.doesNotMatch(task.prompt,/本张必须出现|面部清晰可辨|模特位于商品侧面|优先于自动分镜的无人/);
@@ -62,7 +62,7 @@ test('no-model mode removes the person reference and overrides automatic people 
   assert.ok(!JSON.stringify(result).includes(app.actor));
 });
 
-test('missing, changed, external or overloaded model references stop before planning or image charges',async t=>{
+test('missing, changed or external model references stop before planning or image charges',async t=>{
   const app=await fixture(t),initial=app.store.state.balance;
   for(const identity of [{enabled:true}, {...app.identity,references:[{...app.identity.references[0],url:'https://example.com/model.png'}]}, {...app.identity,references:[{...app.identity.references[0],sha256:'0'.repeat(64)}]}]){
     assert.equal((await app.call('/api/agent',{...app.payload,model_identity:identity})).status,400);
@@ -74,9 +74,6 @@ test('missing, changed, external or overloaded model references stop before plan
     const r=await app.call('/api/generate',{agent_task_id:'model_plan',sop_text:agent.result,model_identity:identity,firebase_tasks:[{slot:0,taskId:'changed'}]});
     assert.equal(r.status,409);assert.match(r.data.error,/重新构思/);
   }
-  const many=Array.from({length:8},(_,i)=>({filename:'本品'+i,url:app.saveImage(png)}));
-  const over=await app.call('/api/generate',{...app.payload,agent_task_id:undefined,categorized_images:many,slot_directives:[{slot:0,ref_images:many.map(m=>m.filename)}],firebase_tasks:[{slot:0,taskId:'overloaded'}]});
-  assert.equal(over.status,400);assert.match(over.data.error,/超过8张/);
   fs.appendFileSync(path.join(app.mediaDirectory,path.basename(app.actor)),'changed');
   const changed=await app.call('/api/generate',{agent_task_id:'model_plan',sop_text:agent.result,firebase_tasks:[{slot:0,taskId:'tampered'}]});
   assert.equal(changed.status,400);assert.match(changed.data.error,/已变化/);
@@ -113,4 +110,14 @@ test('turning people off preserves existing nonhuman closeups and information la
   const original=buildPlan(payload),without=buildPlan({...payload,model_identity:{version:1,enabled:false}});
   const staticShots=original.sections.filter(s=>s.storyboard?.humanPresence==='none');assert.ok(staticShots.length>=2);
   for(const section of staticShots)assert.deepEqual(without.sections.find(s=>s.slot===section.slot).storyboard,section.storyboard);
+});
+
+
+test('more than eight product and person references retain their distinct roles',async t=>{
+  const app=await fixture(t),many=Array.from({length:12},(_,i)=>({filename:'本品'+i,url:app.saveImage(png)}));
+  const result=await app.call('/api/generate',{...app.payload,agent_task_id:undefined,categorized_images:many,slot_directives:[{slot:0,ref_images:many.map(m=>m.filename)}],firebase_tasks:[{slot:0,taskId:'many_refs'}]});
+  assert.equal(result.status,202);
+  const task=await app.settled('hyrule_tasks/many_refs');assert.equal(task.status,'completed');
+  assert.deepEqual(task.referenceImages,[...many.map(m=>m.url),app.actor]);
+  assert.equal(task.referenceRoles.at(-1).role,'model-identity');assert.equal(app.calls.length,1);
 });

@@ -58,3 +58,12 @@ test('legacy draft edits keep complete snapshots, while legacy-only drafts remai
   const old=(await app.call('/api/drafts',legacy)).data;assert.equal((await app.call('/api/drafts/'+old.id)).status,404);
   assert.deepEqual(old.images,[app.url]);assert.equal(app.calls(),0);
 });
+
+
+test('drafts save and restore all materials beyond the former sixteen-image limit',async t=>{
+  const app=await fixture(t);
+  app.payload.workbench.app.materialMeta=Array.from({length:25},(_,i)=>({id:'photo_'+i,filename:'产品主体图_'+i,category:'产品主体图',url:app.saveImage(png)}));
+  const saved=await app.call('/api/drafts',app.payload);assert.equal(saved.status,200);
+  const restored=await app.call('/api/drafts/'+saved.data.id);assert.equal(restored.status,200);
+  assert.deepEqual(restored.data.workbench.app.materialMeta,app.payload.workbench.app.materialMeta);
+});

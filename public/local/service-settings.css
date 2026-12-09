@@ -1,0 +1,27 @@
+.service-settings-view{height:100%;min-height:0;overflow:auto;padding:28px clamp(16px,3vw,44px) 36px;color:var(--text-1)}
+.service-settings-content{max-width:1100px;margin:0 auto}
+.service-settings-eyebrow{font-size:12px;letter-spacing:.12em;color:var(--text-2)}
+.service-settings-header h1{font-size:30px;font-weight:700;letter-spacing:-.02em;margin:4px 0 8px}
+.service-settings-header>p{color:var(--text-2);font-size:14px;line-height:1.7;margin:0}
+.service-settings-hint{margin:22px 0;padding:18px 20px;border:1px solid rgba(100,197,255,.3);border-radius:16px;background:rgba(75,160,220,.1);font-size:14px;line-height:1.8}
+.service-settings-hint strong{font-weight:650}.service-settings-hint p{color:var(--text-2);margin:5px 0 0}
+.service-key-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.service-key-card{min-width:0;padding:22px;border:1px solid var(--separator);border-radius:18px;background:var(--fill-1);box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
+.service-key-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.service-key-heading label{font-size:18px;font-weight:650}
+.service-key-heading span{font-size:11px;line-height:1.6;padding:4px 10px;border-radius:20px;background:var(--fill-2);color:var(--text-2)}
+.service-key-heading span[data-configured="true"]{color:#99f0d3;background:rgba(66,185,148,.13)}
+.service-key-card p{font-size:12px;line-height:1.7;color:var(--text-2);margin:10px 0 18px;min-height:21px}
+.service-key-card input{display:block;box-sizing:border-box;width:100%;min-width:0;min-height:46px;background:rgba(0,0,0,.15);color:var(--text-1);border:1px solid var(--separator);border-radius:10px;padding:11px 13px;font:14px/1.5 system-ui}
+.service-key-card input::placeholder{color:var(--text-3)}
+.service-key-card input:focus-visible,.service-settings-actions button:focus-visible,#nav-settings:focus-visible{outline:2px solid #7cbcff;outline-offset:3px}
+.service-settings-footer{display:flex;align-items:center;justify-content:space-between;gap:28px;margin-top:24px}
+.service-settings-footer p{font-size:12px;line-height:1.8;color:var(--text-2);max-width:580px;margin:0}
+.service-settings-actions{display:flex;gap:10px;flex-shrink:0;flex-wrap:wrap}
+.service-settings-actions button{border:1px solid var(--separator);border-radius:10px;padding:11px 16px;background:var(--fill-2);color:var(--text-1);font:13px/1.5 system-ui;cursor:pointer}
+#saveServiceKeys{background:#337bdd;border-color:#4f91ec;color:#fff;font-weight:600}
+.service-settings-actions button:disabled{opacity:.45;cursor:wait}
+#serviceKeysStatus{font-size:12px;line-height:1.8;color:var(--text-2);margin-top:15px;min-height:22px}
+#serviceKeysStatus[data-error="true"]{color:#ffb8a8}
+@media(max-width:1050px){.service-settings-footer{align-items:flex-start;flex-direction:column;gap:16px}}
+@media(max-width:700px){.service-key-grid{grid-template-columns:minmax(0,1fr)}.service-settings-view{padding:20px 14px 30px}.service-key-card{padding:18px}.service-settings-hint{padding:15px}.service-settings-header h1{font-size:26px}}

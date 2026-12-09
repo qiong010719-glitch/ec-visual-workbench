@@ -1,5 +1,5 @@
-/* Pure Taobao shell mapping. Customer labels sit on the existing 14 slots.
-   Internal titles stay 主图 / 卖点图 / 高级A+ so the planner and single-slot redraw keep working.
+/* Pure Taobao shell mapping. Output slots are allocated from the three requested counts.
+   Internal titles stay 主图 / 卖点图 / SKU图 / 高级A+ so the planner and single-slot redraw keep working.
    Shortcut sizes stay the workbench trio: 1:1 → 1024², 16:9 → 1536×1024, 3:4 → 1024×1536.
    Custom width/height and style choices use the existing slot directives. */
 (function (root) {
@@ -28,7 +28,7 @@
     {id:'high_contrast', label:'高对比撞色', note:'整套风格：高对比撞色。主图、SKU图和详情用同一套高对比色块，颜色少而明确，产品仍是主体，不改商品结构和已确认事实。这是出图方向，不是实拍承诺，也不绑定某一品类。'}
   ];
   const CUSTOM_MIN = 64;
-  const CUSTOM_MAX = 2048;
+  const CUSTOM_MAX = 8192;
   const PORTRAIT_RATIOS = ['3:4', '2:3', '9:16'];
   const DEFAULTS = {
     mainCount:5, skuCount:1, detailCount:3,
@@ -36,18 +36,15 @@
     customSizes:{main:null, sku:null, detail:null},
     detailWhitespace:true, background:'off', setStyle:'off', skuMode:'combined', skuSpecs:[]
   };
-  function clampInt(value, min, max) {
-    const n = Number.parseInt(value, 10);
-    if (!Number.isFinite(n)) return min;
-    return Math.max(min, Math.min(max, n));
+  function clampInt(value, min = 0) {
+    const n = Number(value);
+    if (!Number.isSafeInteger(n)) return min;
+    return Math.max(min, n);
   }
   function clampLayout(spec) {
-    let mainCount = clampInt(spec?.mainCount, 0, 5);
-    let skuCount = clampInt(spec?.skuCount, 0, 6);
-    let detailCount = clampInt(spec?.detailCount, 0, 7);
-    const skuRoom = mainCount > 0 ? 7 - mainCount : 6;
-    if (skuCount > skuRoom) skuCount = skuRoom;
-    if (mainCount + skuCount + detailCount < 1) mainCount = 1;
+    let mainCount = clampInt(spec?.mainCount);
+    let skuCount = clampInt(spec?.skuCount);
+    let detailCount = clampInt(spec?.detailCount);
     return {mainCount, skuCount, detailCount};
   }
   function sizesOf(spec) {
@@ -83,20 +80,40 @@
   }
   function normalize(spec) {
     const counts = clampLayout(spec || DEFAULTS);
+    const backgrounds = backgroundsOf(spec);
     return {
       ...counts,
       sizes: sizesOf(spec || DEFAULTS),
       customSizes: customSizesOf(spec || DEFAULTS),
       detailWhitespace: !!(spec && Object.prototype.hasOwnProperty.call(spec, 'detailWhitespace') ? spec.detailWhitespace : DEFAULTS.detailWhitespace),
-      background: spec?.background === 'white' || spec?.background === 'transparent' ? spec.background : 'off',
+      detailPadding:Number.isSafeInteger(Number(spec?.detailPadding))&&Number(spec.detailPadding)>=0?Number(spec.detailPadding):64,
+      outputFit:spec?.outputFit==='cover'?'cover':'contain',
+      ...(spec?.designControls?{designControls:JSON.parse(JSON.stringify(spec.designControls))}:{}),
+      countMode:['smart','range'].includes(spec?.countMode)?spec.countMode:'fixed',
+      countRanges:spec?.countRanges&&typeof spec.countRanges==='object'?JSON.parse(JSON.stringify(spec.countRanges)):{main:{min:1,max:5},detail:{min:1,max:7}},
+      backgrounds, background: backgrounds[0] || 'off',
       setStyle: styleOf(spec).id,
       skuMode:['photo','manual'].includes(spec?.skuMode)?spec.skuMode:'combined',
-      skuSpecs:Array.from({length:6},(_,i)=>{
+      // Reducing this batch's count hides cards; it must not erase their saved
+      // photos, variant bindings or dimensions when the count is increased again.
+      skuSpecs:Array.from({length:Math.max(counts.skuCount,Array.isArray(spec?.skuSpecs)?spec.skuSpecs.length:0)},(_,i)=>{
         const value=spec?.skuSpecs?.[i] || {};
         return {photoId:typeof value.photoId==='string'?value.photoId:null,name:String(value.name || '').slice(0,80),unit:['mm','cm','m'].includes(value.unit)?value.unit:'cm',
+          variantId:String(value.variantId||''),
           ...Object.fromEntries(['length','width','height','depth'].map(key=>[key,String(value[key] ?? '').slice(0,20)]))};
       })
     };
+  }
+  function backgroundsOf(spec) {
+    const selected = Array.isArray(spec?.backgrounds) ? spec.backgrounds : [spec?.background];
+    return ['white','transparent'].filter(mode => selected.includes(mode));
+  }
+  function skuVariants(spec) {
+    const selected = backgroundsOf(spec);
+    return selected.length ? selected : ['off'];
+  }
+  function slotKey(item) {
+    return item.zone === 'sku' ? `sku:${item.skuIndex || item.index}:${item.background || 'off'}` : `${item.zone}:${item.index}`;
   }
   function styleOf(spec) {
     return SET_STYLES.find(item => item.id === spec?.setStyle) || SET_STYLES[0];
@@ -105,29 +122,43 @@
     return styleOf(spec).note || '';
   }
   function activeSlots(spec) {
-    const c = normalize(spec);
+    const c = clampLayout(spec);
     const slots = [];
-    if (c.mainCount > 0) slots.push({slot:0, zone:'main', index:1});
-    for (let i = 1; i < c.mainCount; i++) slots.push({slot:i, zone:'main', index:i + 1});
-    const skuStart = c.mainCount > 0 ? c.mainCount : 1;
-    for (let k = 0; k < c.skuCount; k++) slots.push({slot:skuStart + k, zone:'sku', index:k + 1});
-    for (let d = 0; d < c.detailCount; d++) slots.push({slot:7 + d, zone:'detail', index:d + 1});
+    let slot = c.mainCount > 0 ? 0 : 1;
+    for (let i = 0; i < c.mainCount; i++) slots.push({slot:slot++, zone:'main', index:i + 1});
+    let index = 0;
+    for (const background of skuVariants(spec)) for (let k = 0; k < c.skuCount; k++)
+      slots.push({slot:slot++, zone:'sku', index:++index, skuIndex:k + 1, background});
+    // Preserve the classic 0-6 / 7+ visual grouping when it is available,
+    // then grow details after the main/SKU range instead of overlapping it.
+    slot = Math.max(7, slot);
+    for (let d = 0; d < c.detailCount; d++) slots.push({slot:slot++, zone:'detail', index:d + 1});
     return slots;
   }
   function zoneForSlot(slot, spec) {
-    return activeSlots(spec).find(item => item.slot === slot) || null;
+    const value = Number(slot);
+    if (!Number.isSafeInteger(value) || value < 0) return null;
+    const c = clampLayout(spec);
+    if (value < c.mainCount) return {slot:value, zone:'main', index:value + 1};
+    const skuStart = c.mainCount > 0 ? c.mainCount : 1;
+    const variants = skuVariants(spec), skuTotal = c.skuCount * variants.length;
+    if (value >= skuStart && value < skuStart + skuTotal) return {slot:value, zone:'sku', index:value - skuStart + 1,
+      skuIndex:(value - skuStart) % c.skuCount + 1, background:variants[Math.floor((value - skuStart) / c.skuCount)]};
+    const detailStart = Math.max(7, skuStart + skuTotal);
+    if (value >= detailStart && value < detailStart + c.detailCount) return {slot:value, zone:'detail', index:value - detailStart + 1};
+    return null;
   }
   function customerLabel(slot, spec) {
     const item = zoneForSlot(slot, spec);
     if (!item) return '';
     if (item.zone === 'main') return `淘宝主图 ${item.index}`;
-    if (item.zone === 'sku') return `SKU图 ${item.index}`;
+    if (item.zone === 'sku') return `SKU图 ${item.skuIndex}` + (backgroundsOf(spec).length > 1 ? (item.background === 'white' ? ' · 白底图' : ' · 透明图') : '');
     return `详情 ${item.index}`;
   }
   function toCustomLayout(spec, directives) {
     const c = normalize(spec);
     const main = c.mainCount > 0 ? 1 : 0;
-    const sub = (c.mainCount > 0 ? c.mainCount - 1 : 0) + c.skuCount;
+    const sub = (c.mainCount > 0 ? c.mainCount - 1 : 0) + c.skuCount * skuVariants(c).length;
     return {
       main, sub, aplus: c.detailCount, aplusType:'premium',
       directives: directives || {},
@@ -173,8 +204,22 @@
     const id = normalized.sizes[zone] || (zone === 'detail' ? 'portrait' : 'square');
     return SIZE_CHOICES.find(choice => choice.id === id)?.ratio || '1:1';
   }
-  function slotFromTitle(title) {
+  function slotFromTitle(title, spec) {
     const text = String(title || '');
+    const c = clampLayout(spec || DEFAULTS);
+    const skuStart = c.mainCount > 0 ? c.mainCount : 1;
+    const skuTotal = c.skuCount * skuVariants(spec).length;
+    const detailStart = Math.max(7, skuStart + skuTotal);
+    const skuMatch = text.match(/SKU图\s*(\d+)/);
+    if (skuMatch) {
+      const index = Number(skuMatch[1]);
+      return Number.isSafeInteger(index) && index >= 1 && index <= skuTotal ? skuStart + index - 1 : null;
+    }
+    const detailMatch = text.match(/(?:A\s*\+\s*模块|详情\s*)(\d+)/);
+    if (detailMatch) {
+      const index = Number(detailMatch[1]);
+      return Number.isSafeInteger(index) && index >= 1 && index <= c.detailCount ? detailStart + index - 1 : null;
+    }
     if (/卖点图/.test(text)) {
       const match = text.match(/卖点图\s*(\d+)/);
       return match ? Number(match[1]) : null;
@@ -187,20 +232,20 @@
     return null;
   }
   function ratioForTitle(title, spec) {
-    const slot = slotFromTitle(title);
+    const slot = slotFromTitle(title, spec);
     const item = slot == null ? null : zoneForSlot(slot, spec);
     if (!item) return null;
     return ratioForZone(item.zone, spec);
   }
   function backgroundNote(mode) {
-    if (mode === 'transparent') return '本张按透明图要求：背景尽量留空、接近纯白，方便后期抠图；不要场景和投影铺满。现有出图通道不保证文件带透明通道。';
-    if (mode === 'white') return '本张为白底图：纯白背景，产品完整入镜，不要场景、不要阴影铺满，也不要营销文字。';
+    if (mode === 'transparent') return '本张必须输出具有真实 alpha 通道的透明 PNG，背景区域透明，不用白色或棋盘格冒充透明，不添加场景或铺满的阴影。系统检查返回文件的透明像素，不合格结果不能标为透明图。';
+    if (mode === 'white') return '本张为白底图：不透明纯白背景（#FFFFFF），禁止透明或半透明背景；产品完整入镜，不要场景、不要阴影铺满，也不要营销文字，保留SKU规格文字。';
     return '';
   }
-  function directiveNote(zone, spec) {
+  function directiveNote(zone, spec, background) {
     const c = normalize(spec);
     if (zone === 'detail' && c.detailWhitespace) return '详情图底部留出一条干净留白，用来和下一卖点分开；主体和文字不要贴底。';
-    if (zone === 'sku') return backgroundNote(c.background);
+    if (zone === 'sku') return backgroundNote(background || c.background);
     return '';
   }
   function sizeNote(zone, spec) {
@@ -218,7 +263,7 @@
       const normalized=normalize(spec);let attached=false;
       const next=(directives||[]).map(item=>{
         const slot=zoneForSlot(item.slot,spec);if(slot?.zone!=='sku')return item;
-        const id=normalized.skuSpecs[slot.index-1].photoId;
+        const id=normalized.skuSpecs[slot.skuIndex-1].photoId;
         const photo=(photos||[]).find(p=>p.id===id);
         if(photo)attached=true;
         // IDs survive removal/renumbering of another material. Never repeat another SKU's photo.
@@ -236,7 +281,7 @@
     if (!names.length) return {directives: source, attached: false};
     const skuSlots = activeSlots(spec).filter(item => item.zone === 'sku');
     if (!skuSlots.length) return {directives: source, attached: false};
-    const bySlot = new Map(skuSlots.map((item, index) => [item.slot, names[Math.min(index, names.length - 1)]]));
+    const bySlot = new Map(skuSlots.map(item => [item.slot, names[Math.min(item.skuIndex - 1, names.length - 1)]]));
     const next = source.map(item => {
       const filename = bySlot.get(item.slot);
       if (!filename) return item;
@@ -248,39 +293,50 @@
     let used = false;
     const style = styleNote(spec);
     const directives = (dirs || []).map(item => {
-      const zone = zoneForSlot(item.slot, spec)?.zone;
+      const mapped = zoneForSlot(item.slot, spec), zone = mapped?.zone;
       const notes = [];
-      const zoneNote = directiveNote(zone, spec);
+      const zoneNote = directiveNote(zone, spec, mapped?.background);
       if (zoneNote) notes.push(zoneNote);
       if (oneShot && oneShot.slot === item.slot && oneShot.note) { notes.push(oneShot.note); used = true; }
-      if (zone && style) notes.push(style);
+      if (zone && style) notes.push(zone==='sku' && mapped.background!=='off'
+        ? `整套风格：${styleOf(spec).label}。本张只协调商品光线和字体，${mapped.background==='white'?'白底':'透明背景'}要求优先，不添加生活场景或人物。`
+        : style);
       const size = sizeNote(zone, spec);
       if (size) notes.push(size);
       if (!zone && !notes.length) return item;
       const next = {...item};
       if (zone) {
         next.taobao_role = zone;
+        next.taobao_style = styleOf(spec).id;
         if(zone==='sku'){
-          const normalized=normalize(spec),index=zoneForSlot(item.slot,spec).index-1;
+          const normalized=normalize(spec),index=mapped.skuIndex-1;
           const {photoId,...fields}=normalized.skuSpecs[index];
           next.sku_input={version:normalized.skuMode==='combined'?2:1,mode:normalized.skuMode,...(normalized.skuMode!=='photo'?fields:{})};
+          next.sku_background=mapped.background;
         }else delete next.sku_input;
         next.aspect_ratio = ratioForZone(zone, spec);
-        if (item.title) next.title = item.slot === 0 ? '【主图】' : item.slot < 7 ? `【卖点图${item.slot}】` : `【高级A+模块${item.slot - 6}】`;
+        if (item.title) next.title = zone === 'main' ? (mapped.index === 1 ? '【主图】' : `【卖点图${mapped.index - 1}】`)
+          : zone === 'sku' ? `【SKU图${mapped.index}】` : `【高级A+模块${mapped.index}】`;
       }
       if (notes.length) next.requirement = [item.requirement, ...notes].filter(Boolean).join('；');
       const custom = zone === 'main' || zone === 'sku' || zone === 'detail' ? customSizesOf(spec)[zone] : null;
       if (custom) next.custom_size = {width: custom.width, height: custom.height};
+      if(zone){
+        const c=normalize(spec);
+        next.output_spec={...(custom||{}),fit:c.outputFit,paddingBottom:zone==='detail'&&c.detailWhitespace?c.detailPadding:0,
+          background:zone==='sku'&&['white','transparent'].includes(mapped.background)?mapped.background:'original'};
+      }
       return next;
     });
     return {directives, used};
   }
-  function backgroundSlot(spec) {
+  function backgroundSlot(spec, mode) {
     const slots = activeSlots(spec);
+    if (mode) return slots.find(item => item.zone === 'sku' && item.background === mode)?.slot ?? null;
     return (slots.find(item => item.zone === 'sku') || slots.find(item => item.zone === 'main') || slots.find(item => item.zone === 'detail'))?.slot ?? null;
   }
   root.TaobaoLayout = {
-    SIZE_CHOICES, SET_STYLES, CUSTOM_MIN, CUSTOM_MAX, DEFAULTS, clampLayout, normalize, activeSlots, zoneForSlot, customerLabel,
+    SIZE_CHOICES, SET_STYLES, CUSTOM_MIN, CUSTOM_MAX, DEFAULTS, clampLayout, normalize, backgroundsOf, skuVariants, slotKey, activeSlots, zoneForSlot, customerLabel,
     toCustomLayout, countsMatch, ratioForZone, aspectRatioForPixels, parseCustomSize,
     slotFromTitle, ratioForTitle, backgroundNote,
     directiveNote, sizeNote, styleOf, styleNote, annotateDirectives, attachSkuRefs, skuReferenceNote, backgroundSlot

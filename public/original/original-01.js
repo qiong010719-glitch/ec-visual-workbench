@@ -425,17 +425,18 @@ async function uploadImageToFirebase(dataUrl, filename) {
 
         // 返回本次「因失效而重传」的张数；没有本地副本又失效的，收集到 lost 里
         async function ensureMaterialUrls(materials) {
+            await materialImportQueue;
             const lost = [];
             let revived = 0;
-            await Promise.all((materials || []).map(async (m) => {
+            for (const m of materials || []) {
                 if (m.url && !(await isImageUrlAlive(m.url))) { m.url = null; revived++; }
                 if (!m.url) {
                     const local = m.preview || m.base64;
-                    if (!local) { lost.push(m.filename || '未命名素材'); return; }
+                    if (!local) { lost.push(m.filename || '未命名素材'); continue; }
                     try { m.url = await uploadImageToFirebase(local, m.filename); }
                     catch (e) { lost.push(m.filename || '未命名素材'); }
                 }
-            }));
+            }
             return { revived, lost };
         }
         
@@ -837,7 +838,7 @@ window.addEventListener('DOMContentLoaded', function () {
             }, 3000);
         }
 
-        let imageSlots = new Array(14).fill(null);   // 0-6 主副图，7-13 A+（自定义方案 A+ 最多 7 张；legacy scope 下 12/13 恒 null）
+        let imageSlots = new Array(14).fill(null);   // Legacy scope uses its classic slots; the Taobao shell grows this array for every entered count.
     let mobileSlots = [];          // 📱 手机版成图 { url, id }
     let activeMobileTasks = [];    // 📱 轮询中的手机版任务
     let __lastScopeVal = '';
@@ -901,7 +902,7 @@ window.addEventListener('DOMContentLoaded', function () {
                         globalMaterials = fm.map(m => (m && !m.preview && m.base64) ? { ...m, preview: 'data:image/jpeg;base64,' + m.base64 } : m).filter(Boolean);
                         if (typeof updateFilenames === 'function') updateFilenames();
                         if (typeof renderMaterialGrid === 'function') renderMaterialGrid();
-                        const _uc = document.getElementById('uploadCountIndicator'); if (_uc) _uc.innerText = globalMaterials.length + '/8';
+                        const _uc = document.getElementById('uploadCountIndicator'); if (_uc) _uc.innerText = globalMaterials.length + ' 张';
                     }
                 }
                 if (Array.isArray(full.imageSlots) && Array.isArray(imageSlots)) {
@@ -1099,7 +1100,7 @@ window.addEventListener('DOMContentLoaded', function () {
                     // 而 8 张上限的检查仍然在跑 → 用户会看到"无图但说超过 8 张"
                     if (typeof renderMaterialGrid === 'function') renderMaterialGrid();
                     const cntEl = document.getElementById('uploadCountIndicator');
-                    if (cntEl) cntEl.innerText = globalMaterials.length + '/8';
+                    if (cntEl) cntEl.innerText = globalMaterials.length + ' 张';
                 }
 
                 // 👑 核心修复2：刷新网页后，第一时间恢复全局暗号！
@@ -1225,13 +1226,16 @@ window.addEventListener('DOMContentLoaded', function () {
 
         function switchView(viewName, el) {
             playZeldaSound('click');
-            const VIEW_MAP = { 'dashboard': 'view-dashboard', 'ultra-log': 'view-ultra-log', 'partners': 'view-partners', 'adventure-log': 'view-adventure-log', 'edit-studio': 'view-edit-studio' };
+            const VIEW_MAP = { 'dashboard': 'view-dashboard', 'ultra-log': 'view-ultra-log', 'partners': 'view-partners', 'adventure-log': 'view-adventure-log', 'edit-studio': 'view-edit-studio', 'settings': 'view-settings', 'videos': 'view-videos' };
             Object.values(VIEW_MAP).forEach(id => { const n = document.getElementById(id); if (n) n.classList.add('hidden'); });
             const target = document.getElementById(VIEW_MAP[viewName] || 'view-adventure-log');
             if (target) target.classList.remove('hidden');
             document.querySelectorAll('.category-icon').forEach(i => i.classList.remove('active'));
             el.classList.add('active');
             if (viewName === 'partners') openPartnersView();
+            document.body.dataset.workbenchView=viewName;
+            if (viewName === 'settings') window.loadServiceSettings?.();
+            if (viewName === 'videos') window.ECVideo?.mount(target);
         }
 
         /* ══════════════════════════════════════════════════════════════
@@ -1597,15 +1601,20 @@ window.addEventListener('DOMContentLoaded', function () {
             });
         }
 
+        let materialImportQueue = Promise.resolve();
         function processNewFiles(files, category) {
+            const selected = Array.from(files || []);
+            materialImportQueue = materialImportQueue.catch(() => {}).then(() => importMaterialFiles(selected, category));
+            return materialImportQueue;
+        }
+        async function importMaterialFiles(files, category) {
             const newFiles = Array.from(files).filter(f => f.type.startsWith('image/'));
             if(newFiles.length === 0) return;
-            if(globalMaterials.length + newFiles.length > 8) { triggerError('FULL', '最多支持 8 张参考图！'); return; }
 
             playZeldaSound('click');
-            newFiles.forEach(file => {
-                // 压缩失败（如个别格式 canvas 解不了）时回退原图直读，保证图不丢
-                compressImageFile(file)
+            for (const file of newFiles) {
+                // Process files in order, without decoding the whole selection at once.
+                await compressImageFile(file)
                     .catch(() => new Promise((resolve, reject) => {
                         const reader = new FileReader();
                         reader.onload = (e) => resolve(e.target.result);
@@ -1621,11 +1630,11 @@ window.addEventListener('DOMContentLoaded', function () {
                         });
                         updateFilenames();
                         renderMaterialGrid();
-                        document.getElementById('uploadCountIndicator').innerText = globalMaterials.length + '/8';
+                        document.getElementById('uploadCountIndicator').innerText = globalMaterials.length + ' 张';
                         saveAppState();
                     })
-                    .catch(() => triggerError('IMPORT FAILED', '这张图片无法读取，请换一张格式常规的图片（JPG/PNG）。'));
-            });
+                    .catch(() => triggerError('IMPORT FAILED', '这张图片无法读取：' + file.name + '，请换一张JPG或PNG。'));
+            }
         }
 
         function updateFilenames() {
@@ -1641,7 +1650,7 @@ window.addEventListener('DOMContentLoaded', function () {
             globalMaterials = globalMaterials.filter(m => m.id !== id); 
             updateFilenames();
             renderMaterialGrid(); 
-            document.getElementById('uploadCountIndicator').innerText = globalMaterials.length + '/8';
+            document.getElementById('uploadCountIndicator').innerText = globalMaterials.length + ' 张';
         }
 
         function renderMaterialGrid() { 
@@ -1737,9 +1746,23 @@ window.addEventListener('DOMContentLoaded', function () {
             playZeldaSound('error');
         }
 
+        function stopAgentRequest(taskId, previousTaskId) {
+            clearWatchdog('agent:' + taskId);
+            db.ref('agent_tasks/' + taskId).off();
+            clearInterval(progressInterval);
+            document.getElementById('championsOverlay').classList.remove('show', 'finished');
+            document.getElementById('shrineProgressBar').style.width = '0%';
+            document.getElementById('mainBtn').disabled = false;
+            const agentBtn = document.getElementById('agentBtn'); if (agentBtn) agentBtn.disabled = false;
+            if (activeAgentTask === taskId) activeAgentTask = null;
+            if (lastAgentTaskId === taskId && previousTaskId !== undefined) lastAgentTaskId = previousTaskId;
+            saveAppState();
+        }
+
         function resumeAgentListener(taskId) {
             const overlay = document.getElementById('championsOverlay'); const progressBar = document.getElementById('shrineProgressBar'); const statusText = document.getElementById('shrineStatusText'); const kieBtn = document.getElementById('mainBtn');
             overlay.classList.add('show'); overlay.classList.remove('finished'); progressBar.style.width = '0%'; statusText.innerText = "正在恢复任务进度…"; 
+            const agentBtn = document.getElementById('agentBtn'); if (agentBtn) agentBtn.disabled = true;
             let progress = 0; clearInterval(progressInterval);
             progressInterval = setInterval(() => { if(progress < 99) { progress++; progressBar.style.width = progress + '%'; } }, 6000); 
             
@@ -1749,30 +1772,26 @@ window.addEventListener('DOMContentLoaded', function () {
             //    实测大师模式全链路正常也要 11~17 分钟，10 分钟到点时云端多半还在跑、
             //    结果最终会写回 Firebase —— 直接判死等于把马上出炉的结果扔掉，用户
             //    重点一次还要整轮重跑（双倍烧 token）。所以第一段到点只提示 + 续命，
-            //    再宽限 AGENT_GRACE_MS（总计 25 分钟）仍无任何写回才判真故障。
+            //    再宽限 AGENT_GRACE_MS（总计 25 分钟）仍无结果时提示等待上限，保留原任务编号。
             const wdKey = 'agent:' + taskId;
             const failAgentTimeout = () => {
-                requestRefund(taskId, '构思超时');
-                ref.off(); clearInterval(progressInterval);
-                overlay.classList.remove('show', 'finished'); progressBar.style.width = '0%';
-                kieBtn.disabled = false;
-                activeAgentTask = null; saveAppState();
+                stopAgentRequest(taskId);
                 playZeldaSound('error');
                 triggerError('构思超时',
-                    '等待云端返回超过 25 分钟，判定为链路故障（多半是通道抽风或节点报错）。<br><br>' +
-                    '商品资料仍保留。请先查看任务状态，避免重复提交。<br>' +
+                    '在 25 分钟等待上限内仍未确认任务结果，尚不能据此判断服务商是否已处理完成。<br><br>' +
+                    '商品资料和原任务编号仍保留。请先查看原任务状态，避免重复提交；没有自动重发。<br>' +
                     '页面测试点数不代表实际费用，模型费用以服务商记录为准。');
             };
             armWatchdog(wdKey, 'agent',
                 () => {   // 第一段 10 分钟到点：不判死，安抚并续命继续等写回
-                    statusText.innerText = "☁️ 云端仍在构思中…复杂产品全链路可达 20 分钟，结果一到会自动展示，请勿关闭页面";
+                    statusText.innerText = "尚未确认构思结果，继续查询原任务，请勿重复提交。";
                     _watchdogs[wdKey] = {
                         slow: null,
                         hard: setTimeout(() => { delete _watchdogs[wdKey]; failAgentTimeout(); }, AGENT_GRACE_MS),
                         startedAt: Date.now()
                     };
                 },
-                () => { statusText.innerText = "仍在生成中…（已等待 4 分钟，复杂产品属正常）"; }
+                () => { statusText.innerText = "已等待 4 分钟，正在查询原任务结果。"; }
             );
 
             ref.on('value', (snapshot) => {
@@ -1782,17 +1801,13 @@ window.addEventListener('DOMContentLoaded', function () {
                     clearInterval(progressInterval); progressBar.style.width = '100%'; window._lastAgentTaskId = taskId;
                     activeAgentTask = null; saveAppState(); 
                     playZeldaSound('victory'); overlay.classList.add('finished');
-                    setTimeout(() => { overlay.classList.remove('show', 'finished'); progressBar.style.width = '0%'; kieBtn.disabled = false; kieBtn.classList.add('ready-to-fuse'); }, 2500); ref.off();
+                    setTimeout(() => { overlay.classList.remove('show', 'finished'); progressBar.style.width = '0%'; kieBtn.disabled = false; if (agentBtn) agentBtn.disabled = false; kieBtn.classList.add('ready-to-fuse'); }, 2500); ref.off();
                } else if (data.status === 'failed') {
                     // ⛑️ 这里原先是从生图监听器误粘过来的代码，引用了构思流程里并不存在的
                     //    slotIdx / slot，一旦构思失败就抛 ReferenceError —— 遮罩不关、进度条空转，
                     //    用户只能干等。现改为构思该有的失败处理。
-                    clearWatchdog('agent:' + taskId);
                     requestRefund(taskId, '构思失败');
-                    ref.off(); clearInterval(progressInterval);
-                    overlay.classList.remove('show', 'finished'); progressBar.style.width = '0%';
-                    kieBtn.disabled = false;
-                    activeAgentTask = null; saveAppState();
+                    stopAgentRequest(taskId);
                     playZeldaSound('error');
                     triggerError('构思失败',
                         (data.error ? ('构思未完成：' + String(data.error).slice(0, 500).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])) + '<br><br>') : '构思服务在生成设计方案时中断了。<br><br>') +
@@ -1948,7 +1963,14 @@ window.addEventListener('DOMContentLoaded', function () {
             });
             if (!confirmed) return;
             playZeldaSound('click');
-            const agentTaskId = 'agent_' + Date.now(); activeAgentTask = agentTaskId; lastAgentTaskId = agentTaskId; saveAppState(); resumeAgentListener(agentTaskId);
+            const previousAgentTaskId = lastAgentTaskId;
+            const agentTaskId = 'agent_' + Date.now(); activeAgentTask = agentTaskId; lastAgentTaskId = agentTaskId; saveAppState();
+            // Do not subscribe or arm the cloud watchdog until the POST is accepted.
+            // Local preflight rejection means no server task exists to wait for.
+            document.getElementById('championsOverlay').classList.add('show');
+            document.getElementById('mainBtn').disabled = true;
+            const agentBtn = document.getElementById('agentBtn'); if (agentBtn) agentBtn.disabled = true;
+            let submissionAttempted = false;
 
             try {
                 // === 改造开始：先上传图片，再组装 Payload ===
@@ -1962,8 +1984,7 @@ try {
     if (_mat.lost.length) {
         triggerError('素材已失效', '以下素材的云端文件已不存在，且本地没有副本可重传：<br><b style="color:#FFD60A;">' +
             _mat.lost.join('、') + '</b><br><br>请在左侧素材区把这几张图重新上传一次，再点「一键构思」。');
-        clearInterval(progressInterval); document.getElementById('championsOverlay').classList.remove('show');
-        activeAgentTask = null; saveAppState(); db.ref('agent_tasks/' + agentTaskId).off();
+        stopAgentRequest(agentTaskId, previousAgentTaskId);
         return;
     }
     if (_mat.revived) document.getElementById('shrineStatusText').innerText = `检测到 ${_mat.revived} 张素材链接已过期，已自动重新上传 ☁️`;
@@ -1971,7 +1992,7 @@ try {
     saveAppState(); // 存入本地记忆
 } catch (e) {
     triggerError('UPLOAD FAILED', '图片上传云端失败，请检查网络。');
-    clearInterval(progressInterval); document.getElementById('championsOverlay').classList.remove('show'); activeAgentTask = null; saveAppState(); db.ref('agent_tasks/' + agentTaskId).off();
+    stopAgentRequest(agentTaskId, previousAgentTaskId);
     return;
 }
 document.getElementById('shrineStatusText').innerText = "素材上载完毕，正在唤醒云端智脑...";
@@ -1995,7 +2016,7 @@ const categorizedImages = uploadedMaterials;
                     target_lang: marketData.lang,
                     model_ethnicity: getModelEthnicity(marketData.market),
                     design_scope: getEffectiveScope(),   // 🎛️ 自定义方案映射回后端认识的 legacy 值，路由零改动
-                    custom_layout: (scope === 'custom' && window.__customLayout) ? { main: window.__customLayout.main|0, sub: window.__customLayout.sub|0, aplus: window.__customLayout.aplus|0, aplus_type: window.__customLayout.aplusType || 'premium' } : null,
+                    custom_layout: (scope === 'custom' && window.__customLayout) ? { main: window.__customLayout.main|0, sub: window.__customLayout.sub|0, aplus: window.__customLayout.aplus|0, aplus_type: window.__customLayout.aplusType || 'premium', ...(window.__customLayout.taobao?.applied ? {taobao:window.__customLayout.taobao} : {}) } : null,
                     slot_directives: buildSlotDirectives(),
                     // ★ 5 控制旋钮（与 YIMU 字段名对齐）
                     info_density: (document.getElementById('infoDensity') ? document.getElementById('infoDensity').value : 'high') || 'high',
@@ -2006,15 +2027,26 @@ const categorizedImages = uploadedMaterials;
                     structure_notes: (window.__categoryState && window.__categoryState.structure_notes) || null
                 };
                 const headers = await getAuthHeader()
-if (!headers) return
+if (!headers) { stopAgentRequest(agentTaskId, previousAgentTaskId); return; }
+submissionAttempted = true;
 const response = await fetch('/api/agent', { method: 'POST', headers: headers, body: JSON.stringify(payload) });
-rememberChargeId(agentTaskId, response.headers.get('X-Request-Id'));   // 构思失败时凭它退款
-if (response.status === 402) { clearInterval(progressInterval); document.getElementById('championsOverlay').classList.remove('show'); activeAgentTask = null; saveAppState(); triggerError('点数不足', '剩余点数不够用了，请充值后继续。'); return; }
 if (!response.ok) {
     const detail = await response.json().catch(() => ({}));
-    throw new Error(detail.error || `构思请求未完成（HTTP ${response.status}）`);
+    throw Object.assign(new Error(detail.error || `构思请求未完成（HTTP ${response.status}）`), {submissionRejected: response.status >= 400 && response.status < 500});
 }
-            } catch (err) { clearInterval(progressInterval); document.getElementById('championsOverlay').classList.remove('show'); activeAgentTask = null; saveAppState(); db.ref('agent_tasks/' + agentTaskId).off(); triggerError('构思未完成', String(err.message || '服务暂时无法连接，请先核对任务记录。').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))); }
+rememberChargeId(agentTaskId, response.headers.get('X-Request-Id'));
+resumeAgentListener(agentTaskId);
+            } catch (err) {
+                if (submissionAttempted && !err.submissionRejected) {
+                    // A lost POST response may already have created a paid task.
+                    // Keep its identity and query it; never create a replacement POST.
+                    resumeAgentListener(agentTaskId);
+                    document.getElementById('shrineStatusText').innerText = '构思提交结果待确认，正在查询原任务，请勿重复提交。';
+                } else {
+                    stopAgentRequest(agentTaskId, previousAgentTaskId);
+                    triggerError('构思未完成', String(err.message || '服务暂时无法连接，请先核对任务记录。').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
+                }
+            }
         }
 
         // 各槽位的画幅（重绘/加工时随任务带上，避免比例丢失变方图；与内部版一致）
@@ -2124,6 +2156,15 @@ if (!response.ok) {
         }
 
         function _customTitlesFrom(cl) {
+            if (cl?.taobao?.applied && window.TaobaoLayout) {
+                const slots = window.TaobaoLayout.activeSlots(cl.taobao);
+                const dynamic = new Array(slots.length ? slots[slots.length - 1].slot + 1 : 0).fill(null);
+                for (const item of slots) {
+                    dynamic[item.slot] = item.zone === 'main' ? (item.index === 1 ? '【主图】' : `【卖点图${item.index - 1}】`)
+                        : item.zone === 'sku' ? `【SKU图${item.index}】` : `【高级A+模块${item.index}】`;
+                }
+                return dynamic;
+            }
             const titles = new Array(14).fill(null);
             if (!cl) return titles;
             if ((cl.main|0) >= 1) titles[0] = '【主图】';
@@ -2154,7 +2195,7 @@ if (!response.ok) {
             if (scope !== 'custom' || !window.__customLayout) return null;
             const titles = getCurrentSlotTitles();
             const dirs = [];
-            for (let i = 0; i < 14; i++) {
+            for (let i = 0; i < titles.length; i++) {
                 if (!titles[i]) continue;
                 const d = (window.__customLayout.directives || {})[i] || {};
                 const refs = (d.refs || [])
@@ -2183,7 +2224,7 @@ if (!response.ok) {
             if (!box || !__customDraft) return;
             const titles = _customTitlesFrom(__customDraft);
             let html = '';
-            for (let i = 0; i < 14; i++) {
+            for (let i = 0; i < titles.length; i++) {
                 if (!titles[i]) continue;
                 const d = (__customDraft.directives || {})[i] || {};
                 const refs = d.refs || [];
@@ -2253,7 +2294,7 @@ if (!response.ok) {
             // 只保留仍激活槽位的指令
             const titles = _customTitlesFrom(__customDraft);
             const pruned = {};
-            for (let i = 0; i < 14; i++) {
+            for (let i = 0; i < titles.length; i++) {
                 if (titles[i] && __customDraft.directives[i]) pruned[i] = __customDraft.directives[i];
             }
             __customDraft.directives = pruned;
@@ -2261,7 +2302,7 @@ if (!response.ok) {
             document.getElementById('customLayoutModal').classList.remove('show');
             const ceb = document.getElementById('customEditBtn'); if (ceb) ceb.style.display = '';
             playZeldaSound('click');
-            imageSlots = new Array(14).fill(null);
+            imageSlots = new Array(titles.length).fill(null);
             buildGalleryLayout();
             saveAppState();
             // 品类配额与新主副图数不一致时，拉起对应品类弹窗重新确认
@@ -2474,7 +2515,7 @@ if (!response.ok) {
                 openCustomModal();   // 未确认前 cancelCustomLayout 会回退 scope
             }
             __lastScopeVal = _newScope;
-            imageSlots = new Array(14).fill(null);
+            imageSlots = new Array(getCurrentSlotTitles().length).fill(null);
             buildGalleryLayout();
             saveAppState();
             // 切换输出范围时重置手机版：关监听、隐藏按钮、清展示区
@@ -2577,6 +2618,28 @@ function billNote(t) { return `<div class="bill-sub">${t}</div>`; }
             const titles = getCurrentSlotTitles();
             let html = '<div class="gallery-wrapper custom-scrollbar">';
 
+            if (scope === 'custom' && window.__customLayout?.taobao?.applied && window.TaobaoLayout) {
+                const slots = window.TaobaoLayout.activeSlots(window.__customLayout.taobao);
+                for (const group of [
+                    {zone:'main', title:'淘宝主图', heading:'text-sheikah-blue'},
+                    {zone:'sku', title:'SKU图', heading:'text-sheikah-blue'},
+                    {zone:'detail', title:'详情', heading:'text-zonai-teal'}
+                ]) {
+                    const items = slots.filter(item => item.zone === group.zone);
+                    if (!items.length) continue;
+                    const gridAttr = group.zone === 'sku' ? ' data-taobao-sku-grid="1"' : '';
+                    html += `<div class="${group.heading} font-bold tracking-widest mt-8 mb-3 font-mono text-sm uppercase">${group.title} · 工作台可选尺寸</div>`;
+                    html += `<div class="${group.zone === 'detail' ? 'aplus-images-section' : 'main-images-section'}"${gridAttr}>`;
+                    for (const item of items) html += buildSlotHtml(item.slot, titles[item.slot]);
+                    html += `</div>`;
+                }
+                html += '</div>';
+                container.innerHTML = html;
+                const needed = slots.length ? slots[slots.length - 1].slot + 1 : 0;
+                if (imageSlots.length < needed) imageSlots = [...imageSlots, ...new Array(needed - imageSlots.length).fill(null)];
+                return;
+            }
+
             if (scope.includes('main') || scope.includes('thd') || (scope === 'custom' && titles.slice(0, 7).some(Boolean))) {
                 html += `<div class="text-sheikah-blue font-bold tracking-widest mb-3 font-mono text-sm uppercase">Main Flow (1:1)</div>`;
                 html += `<div class="main-images-section">`;
@@ -2623,7 +2686,7 @@ function billNote(t) { return `<div class="bill-sub">${t}</div>`; }
 
             document.getElementById('modalSlotTitle').innerText = `[ ${targetTitle.replace(/【|】/g, '')} ]`;
 
-            const coreMatch = targetTitle.match(/(主图|卖点图\d|老版A\+模块\d|高级A\+模块\d|THD白底图\d|THD场景图\d)/);
+            const coreMatch = targetTitle.match(/(SKU图\d+|主图|卖点图\d+|老版A\+模块\d+|高级A\+模块\d+|THD白底图\d+|THD场景图\d+)/);
             const coreKeyword = coreMatch ? coreMatch[0].replace('+', '\\+') : '未知';
             
             const regex = new RegExp('【[^】]*' + coreKeyword + '[^】]*】');
@@ -3015,7 +3078,7 @@ function billNote(t) { return `<div class="bill-sub">${t}</div>`; }
             const titles = getCurrentSlotTitles();
 
             if(targetIdx === null) {
-                for(let i=0; i<14; i++) { 
+                for(let i=0; i<titles.length; i++) {
                     if(titles[i] !== null) {
                         const taskId = `task_${batchId}_${i}`;
                         generatedTasks.push({ slot: i, taskId: taskId, aspect_ratio: _aspectForTitle(titles[i]) });
@@ -3061,7 +3124,7 @@ function billNote(t) { return `<div class="bill-sub">${t}</div>`; }
                     firebase_tasks: generatedTasks,
                     // 输出范围（映射回 legacy 值）：后端 generate.js 按它算每张 2 点 × 张数；此前官网漏送，始终按 14 点兜底
                     design_scope: getEffectiveScope(),
-                    custom_layout: (scope === 'custom' && window.__customLayout) ? { main: window.__customLayout.main|0, sub: window.__customLayout.sub|0, aplus: window.__customLayout.aplus|0, aplus_type: window.__customLayout.aplusType || 'premium' } : null,
+                    custom_layout: (scope === 'custom' && window.__customLayout) ? { main: window.__customLayout.main|0, sub: window.__customLayout.sub|0, aplus: window.__customLayout.aplus|0, aplus_type: window.__customLayout.aplusType || 'premium', ...(window.__customLayout.taobao?.applied ? {taobao:window.__customLayout.taobao} : {}) } : null,
                     slot_directives: buildSlotDirectives(),
                     // 发送我们死死咬住的暗号
                     agent_task_id: currentTaskId,
@@ -3774,7 +3837,6 @@ if (response.status === 402) { triggerError('点数不足', '剩余点数不够�
         let editListenerRef = null;
         let editWatchdogTimer = null;
 
-        const EDIT_MAT_CAP = { replace: 4, free: 8 };
 
         function __setEditStudioModeCore(mode) {
             if (mode !== 'replace' && mode !== 'free') return;
@@ -3792,11 +3854,11 @@ if (response.status === 402) { triggerError('点数不足', '剩余点数不够�
             (isFree ? tabF : tabR).classList.add(...actClasses);
             (isFree ? tabR : tabF).classList.add(...idleClasses);
             document.getElementById('editModeDesc').innerHTML = isFree
-                ? '不区分底图和素材：把图<strong class="text-white">随便扔进来（1 张也行，最多 8 张）</strong>，编辑指令完全自己写——合成、改风格、换背景、抽元素重组，想怎么生成都行。全部图片会一视同仁喂给模型。📏 <strong class="text-white">产品大小不对？</strong>点缩略图上的 🖊 圈注：红笔圈产品、青绿色笔画目标大小的圈，再点指令区「📏 大小修正」。生成使用图片服务额度；本地测试点数仅用于流程记录。'
+                ? '不区分底图和素材：把图<strong class="text-white">随便扔进来（1 张起步，不设固定张数上限）</strong>，编辑指令完全自己写——合成、改风格、换背景、抽元素重组，想怎么生成都行。全部图片会一视同仁喂给模型。📏 <strong class="text-white">产品大小不对？</strong>点缩略图上的 🖊 圈注：红笔圈产品、青绿色笔画目标大小的圈，再点指令区「📏 大小修正」。生成使用图片服务额度；本地测试点数仅用于流程记录。'
                 : '风格、排版都满意，但产品画错/漂移了？把那张图放这里当底图，再喂正确的产品素材图——<strong class="text-white">只换产品，其他全保留</strong>。📏 <strong class="text-white">只是大小不对？</strong>点「🖊️ 圈注底图」：红笔圈产品、青绿色笔画目标大小的圈，再点指令区「📏 大小修正」。想随便扔图自由生成？切「🎨 自由编辑」。';
             document.getElementById('editMatLabel').innerHTML = isFree
-                ? '① 图片素材 / IMAGES <span class="text-white/40">(1 张起步，最多 8 张，不分底图素材)</span>'
-                : '① 产品素材图 <span class="text-white/40">(最多4张，产品替换必备)</span>';
+                ? '① 图片素材 / IMAGES <span class="text-white/40">(1 张起步，不限张数，不分底图素材)</span>'
+                : '① 产品素材图 <span class="text-white/40">(不限张数，产品替换必备)</span>';
             document.getElementById('editMatAddBtn').textContent = isFree
                 ? '📎 添加图片（想放几张放几张）'
                 : '📎 添加正确的产品素材图（多角度更稳）';
@@ -4105,7 +4167,7 @@ if (response.status === 402) { triggerError('点数不足', '剩余点数不够�
         }
 
         const EDIT_REPLACE_MARK = '[PRODUCT REPLACEMENT]';
-        const EDIT_REPLACE_PRESET = '[PRODUCT REPLACEMENT] Image 1 is the BASE image. Every image after it (Image 2, Image 3, ...) is a photo of the REAL product. The product currently drawn in Image 1 is WRONG and must NOT be kept: erase it and REBUILD it from scratch as a faithful copy of the real product in Image 2 — identical silhouette, proportions, part structure, colors, materials, surface finish, labels and logo. Do not blend the two or invent parts; if a detail in Image 1 differs from Image 2, Image 2 wins. Re-orient and scale the rebuilt product to fit the original placement, perspective and lighting of the scene. Everything else in Image 1 — composition, background, lighting, all text, typography, colors and layout — must stay 100% pixel-identical. If Image 1 contains colored hand-drawn circles or strokes, the circled area marks the wrong product to replace; the final image must contain NO trace of those marks.';
+        const EDIT_REPLACE_PRESET = '[PRODUCT REPLACEMENT] Image 1 is the BASE image. Every image after it (Image 2, Image 3, ...) is a photo of the REAL product. The product currently drawn in Image 1 is WRONG and must NOT be kept: erase it and REBUILD it from scratch as a faithful copy of the real product in Image 2 — identical silhouette, proportions, part structure, colors, materials, surface finish, labels and logo. Do not blend the two or invent parts; if a detail in Image 1 differs from Image 2, Image 2 wins. Re-orient and scale the rebuilt product to fit the original placement, perspective and lighting of the scene. Preserve unrelated composition, background, lighting, text, typography and layout. Any explicit additional user instruction to change the background, scene or composition overrides this default preservation only for the requested part. If Image 1 contains colored hand-drawn circles or strokes, the circled area marks the wrong product to replace; the final image must contain NO trace of those marks.';
 
         // 局部重绘弹窗 → 编辑模式：把当前浏览的这一版图片（若有圈注则连圈注一起合成）带过去当底图
         function sendToEditStudio() {
@@ -4161,14 +4223,18 @@ if (response.status === 402) { triggerError('点数不足', '剩余点数不够�
             editSetBase({ url: url.trim() });
         }
 
+        let editImportQueue = Promise.resolve();
         function editHandleMaterials(files) {
+            const selected = Array.from(files || []);
+            editImportQueue = editImportQueue.catch(() => {}).then(() => importEditMaterials(selected));
+            return editImportQueue;
+        }
+        async function importEditMaterials(files) {
             const list = Array.from(files || []).filter(f => f.type.startsWith('image/'));
             if (!list.length) return;
-            const cap = EDIT_MAT_CAP[editStudioMode] || 4;
-            if (editMaterials.length + list.length > cap) { triggerError('FULL', `当前模式图片素材最多 ${cap} 张。`); return; }
             playZeldaSound('click');
-            list.forEach(file => {
-                compressImageFile(file)
+            for (const file of list) {
+                await compressImageFile(file)
                     .catch(() => new Promise((resolve, reject) => {
                         const reader = new FileReader();
                         reader.onload = (e) => resolve(e.target.result);
@@ -4177,7 +4243,7 @@ if (response.status === 402) { triggerError('点数不足', '剩余点数不够�
                     }))
                     .then(dataUrl => { editMaterials.push({ dataUrl: dataUrl, name: file.name }); renderEditMaterials(); })
                     .catch(() => triggerError('READ ERROR', '素材图读取失败：' + file.name));
-            });
+            }
             document.getElementById('editMatInput').value = '';
         }
 
@@ -4237,6 +4303,7 @@ if (response.status === 402) { triggerError('点数不足', '剩余点数不够�
         }
 
         async function editRunGeneration() {
+            await editImportQueue;
             if (editBusy) return;
             let promptText = document.getElementById('editPrompt').value.trim();
             const isFree = editStudioMode === 'free';
@@ -4245,8 +4312,8 @@ if (response.status === 402) { triggerError('点数不足', '剩余点数不够�
                 if (!promptText) { triggerError('MISSING DIRECTIVE', '请写一下你想怎么编辑/生成。'); return; }
             } else {
                 if (!editBase && !editMaterials.length) { triggerError('NO IMAGE', '至少需要一张图：设置底图（编辑现有图），或只上传产品素材图。'); return; }
-                // 产品替换模式：底图 + 素材齐全时自动注入英文替换军令，用户写的文字作为补充差异说明
-                if (editBase && editMaterials.length && !editHasReplaceMark(promptText)) {
+                // Only default an empty request to product replacement. Explicit editing instructions stand on their own.
+                if (editBase && editMaterials.length && !promptText) {
                     promptText = editComposeReplacePrompt(promptText);
                     document.getElementById('editPrompt').value = promptText;
                 }
@@ -4258,22 +4325,29 @@ if (response.status === 402) { triggerError('点数不足', '剩余点数不够�
             btn.disabled = true; btn.textContent = '生成中…';
             const taskId = `edit_${Date.now()}`;
             try {
-                // 图片走请求体 base64 直发（与主生成同款），由 n8n 服务器端上传图床——不再经浏览器直传 Firebase Storage
-                editSetStatus('打包图片并递交云端…');
-                let baseUrl = '', baseB64 = '';
-                if (!isFree && editBase) {
-                    if (editBase.dataUrl) { baseB64 = editBase.dataUrl; } else { baseUrl = editBase.url; }
+                editSetStatus('保存素材并准备生成…');
+                // Store each local image once; keep base and mixed URL/file materials in their original order.
+                const sources = [...(!isFree && editBase ? [editBase] : []), ...editMaterials];
+                const referenceImages = [];
+                for (let i = 0; i < sources.length; i++) {
+                    const source = sources[i];
+                    if (!source.url && source.dataUrl) {
+                        const imageResponse = await fetch(source.dataUrl);
+                        source.url = await window.LocalWorkbench.upload(await imageResponse.blob());
+                    }
+                    if (!source.url) throw new Error('第 ' + (i + 1) + ' 张素材无法读取，未提交生成。');
+                    referenceImages.push(source.url);
+                    editSetStatus('素材已准备 ' + (i + 1) + '/' + sources.length + ' 张…');
                 }
-                const materialUrls = [], materialB64s = [];
-                editMaterials.forEach(m => { if (m.url) { materialUrls.push(m.url); } else { materialB64s.push(m.dataUrl); } });
                 const aspectRatio = await editDetectAspect();
                 const channel = document.getElementById('editChannel').value;
-                const payload = { task_id: taskId, slot_idx: -1, prompt: promptText, aspect_ratio: aspectRatio, annotated_image_url: baseUrl, material_image_urls: materialUrls, base_image_b64: baseB64, material_images_b64: materialB64s, channel: channel };
+                const payload = { task_id: taskId, slot_idx: -1, prompt: promptText, aspect_ratio: aspectRatio,
+                    edit_reference_images: referenceImages, edit_has_base: !isFree && !!editBase, channel: channel };
                 const headers = await getAuthHeader();
                 if (!headers) { editBusy = false; btn.disabled = false; btn.textContent = '⚡ 开始编辑生成'; editSetStatus(''); return; }
                 const res = await fetch(N8N_INPAINT_WEBHOOK, { method: 'POST', headers: headers, body: JSON.stringify(payload) });
                 if (res.status === 402) { throw new Error('剩余点数不够用了，请充值后继续。'); }
-                if (!res.ok) throw new Error('图片任务未受理，请查看通道状态和错误提示');
+                if (!res.ok) { const failure = await res.json().catch(() => ({})); throw new Error(failure.error || '图片任务未受理，请查看通道状态和错误提示'); }
                 rememberChargeId(taskId, res.headers.get('X-Request-Id'));
                 editSetStatus(channel === 'kie' ? '生成中（默认通道）…通常 1-3 分钟，请留在本页等待。' : '生成中（备用通道）…通常 1-2 分钟，请留在本页等待。');
                 editListen(taskId);
@@ -4304,7 +4378,7 @@ if (response.status === 402) { triggerError('点数不足', '剩余点数不够�
                     renderEditResult();
                 } else if (data.status === 'failed') {
                     settle(); playZeldaSound('error');
-                    editSetStatus('❌ 生成失败；测试点数已退回。真实扣费请在实际服务账单核对。', '#ff6b6b');
+                    editSetStatus('❌ ' + (data.error || '生成失败') + '；未自动重试。测试点数已退回，真实扣费请核对服务账单。', '#ff6b6b');
                     requestRefund(taskId, '编辑生成失败');
                 }
             });
@@ -4326,8 +4400,6 @@ if (response.status === 402) { triggerError('点数不足', '剩余点数不够�
             if (editCurrentIdx < 0) return; playZeldaSound('click');
             const url = editHistory[editCurrentIdx];
             if (editStudioMode === 'free') {
-                const cap = EDIT_MAT_CAP.free;
-                if (editMaterials.length >= cap) { triggerError('FULL', `图片素材已满 ${cap} 张，先删几张再加。`); return; }
                 editMaterials.push({ url: url, name: 'result' });
                 renderEditMaterials();
             } else {

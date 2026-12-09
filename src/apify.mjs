@@ -10,6 +10,7 @@ export class ApifyClient {
   constructor(configuration = process.env, transport = fetch) {this.configuration = configuration; this.transport = transport;}
   get token() {
     if(this.configuration.APIFY_API_TOKEN)return this.configuration.APIFY_API_TOKEN;
+    if(this.configuration.APIFY_TOKEN)return this.configuration.APIFY_TOKEN;
     const file=this.configuration.APIFY_TOKEN_FILE;
     return file && fs.existsSync(file) ? parseEnv(fs.readFileSync(file,'utf8')).APIFY_API_TOKEN || '' : '';
   }

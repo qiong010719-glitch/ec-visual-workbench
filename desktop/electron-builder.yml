@@ -1,0 +1,54 @@
+appId: com.auplus.taobao.workbench
+productName: AUPlus 淘宝工作台
+electronDist: node_modules/electron/dist
+directories:
+  output: release-desktop
+  buildResources: desktop/assets
+files:
+  - package.json
+  - src/**/*.mjs
+  - public/**/*
+  - desktop/main.mjs
+  - desktop/service.cjs
+  - desktop/config.mjs
+  - desktop/assets/icon.ico
+  - desktop/THIRD-PARTY-NOTICES.md
+  - '!**/.env*'
+  - '!**/data/**'
+  - '!**/tests/**'
+  - '!**/runs/**'
+  - '!**/*.log'
+asar: true
+asarUnpack:
+  - node_modules/@img/**/*
+npmRebuild: false
+extraResources:
+  - from: desktop/build/runtime
+    to: runtime
+  - from: desktop/使用说明.txt
+    to: 使用说明.txt
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+  icon: desktop/assets/icon.ico
+  executableName: AUPlusTaobao
+  signExecutable: false
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: AUPlus 淘宝工作台
+  deleteAppDataOnUninstall: false
+  artifactName: AUPlus-Taobao-Setup-${version}-${arch}.${ext}
+  runAfterFinish: false
+  installerLanguages: [zh_CN, en_US]
+  language: '2052'
+portable:
+  artifactName: AUPlus-Taobao-Portable-${version}-${arch}.${ext}
+  requestExecutionLevel: user
