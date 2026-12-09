@@ -4,25 +4,26 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
+import sharp from 'sharp';
 import {fileURLToPath} from 'node:url';
 import {createWorkbench} from '../src/server.mjs';
-import {buildPlan} from '../src/planner.mjs';
+import {buildPlan, slotPlan, splitPlan} from '../src/planner.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const layoutSource = fs.readFileSync(path.join(root, 'public/local/taobao-layout.js'), 'utf8');
 const context = {window:{}};
 vm.runInNewContext(layoutSource, context, {filename:'taobao-layout.js'});
 const layout = context.window.TaobaoLayout;
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aEt8AAAAASUVORK5CYII=', 'base64');
+const png = await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect x="48" y="28" width="160" height="200" fill="#faf8ec"/></svg>')).png().toBuffer();
 
 test('Taobao selected ratios reach planning before image generation, including plain and custom sizes', () => {
   const raw = [{slot:0, requirement:'主图'}, {slot:1}, {slot:7, requirement:'详情'}];
-  const base = {mainCount:1, skuCount:1, detailCount:1, detailWhitespace:false, setStyle:'original'};
+  const base = {mainCount:1, skuCount:1, detailCount:1, detailWhitespace:false, setStyle:'original',skuMode:'manual',skuSpecs:[{unit:'cm',width:'40',height:'60'}]};
   for (const [customSizes, expected] of [[{}, ['1:1','1:1','3:4']],
     [{main:{width:800,height:1200},sku:{width:1000,height:800},detail:{width:900,height:1600}}, ['2:3','5:4','9:16']]]) {
     const slot_directives = layout.annotateDirectives(raw, {...base, customSizes}).directives;
     for (const visual_style of ['original','scene_advertising']) {
-      const plan = buildPlan({design_scope:'custom',custom_layout:{main:1,sub:1,aplus:1},slot_directives,visual_style});
+      const plan = buildPlan({design_scope:'custom',custom_layout:{main:1,sub:1,aplus:1},slot_directives,visual_style,categorized_images:[{filename:'产品主体图_1',url:'/media/product.png'}]});
       assert.deepEqual(plan.sections.map(s=>s.ratio), expected);
       assert.match(plan.sections[2].detail, /竖版/);
       assert.doesNotMatch(plan.text, /21:9|横幅|宽幅/);
@@ -48,13 +49,26 @@ test('taobao zones map onto existing main, gallery and A+ slots', () => {
   assert.equal(layout.countsMatch({...custom, sub:1}), false);
 });
 
-test('main and detail counts clamp into the existing 7+7 slot budget', () => {
+test('Taobao output counts have no fixed 5/6/7/14-slot ceiling', () => {
   const same = (actual, expected) => assert.equal(JSON.stringify(actual), JSON.stringify(expected));
-  same(layout.clampLayout({mainCount:5, skuCount:5, detailCount:9}), {mainCount:5, skuCount:2, detailCount:7});
-  same(layout.clampLayout({mainCount:0, skuCount:0, detailCount:0}), {mainCount:1, skuCount:0, detailCount:0});
+  same(layout.clampLayout({mainCount:5, skuCount:9, detailCount:17}), {mainCount:5, skuCount:9, detailCount:17});
+  same(layout.clampLayout({mainCount:0, skuCount:0, detailCount:0}), {mainCount:0, skuCount:0, detailCount:0});
+  assert.equal(layout.activeSlots({mainCount:0,skuCount:0,detailCount:0}).length,0,'zero outputs must be rejected at submission, never silently changed');
   const skuOnly = layout.activeSlots({mainCount:0, skuCount:2, detailCount:1});
   same(skuOnly.map(item => [item.slot, item.zone]), [[1,'sku'],[2,'sku'],[7,'detail']]);
   assert.equal(layout.toCustomLayout({mainCount:0, skuCount:2, detailCount:1}, {}).sub, 2);
+  const requested={mainCount:12,skuCount:9,detailCount:17};
+  const mapped=layout.toCustomLayout(requested,{});
+  same({main:mapped.main,sub:mapped.sub,aplus:mapped.aplus},{main:1,sub:20,aplus:17});
+  assert.equal(layout.activeSlots(requested).length,38,'every entered image count becomes an active slot');
+  const planPayload={design_scope:'custom',custom_layout:{...mapped,taobao:mapped.taobao},slot_directives:layout.annotateDirectives(layout.activeSlots(requested).map(item=>({slot:item.slot,title:'placeholder'})),requested).directives};
+  const plan=slotPlan(planPayload);
+  assert.equal(plan.length,38);
+  assert.deepEqual(plan.map(item=>item.zone),[...Array(12).fill('main'),...Array(9).fill('sku'),...Array(17).fill('detail')]);
+  assert.deepEqual(plan.map(item=>item.slot),[...Array.from({length:12},(_,i)=>i),...Array.from({length:9},(_,i)=>i+12),...Array.from({length:17},(_,i)=>i+21)]);
+  const parsed=splitPlan(plan.map(section=>`${section.title}\n本图测试内容`).join('\n\n'));
+  assert.equal(parsed.blocks.size,38,'all dynamically numbered plan sections, including SKU titles, remain parseable');
+  assert.ok(parsed.blocks.has('【SKU图9】'));
 });
 
 test('zone sizes stay on the workbench mapping and never claim official Taobao pixels', () => {
@@ -77,7 +91,7 @@ test('detail whitespace and white or transparent notes attach to one zone, and b
   assert.equal(layout.directiveNote('main', spec), '');
   assert.match(layout.directiveNote('sku', spec), /白底图/);
   assert.match(layout.backgroundNote('transparent'), /透明/);
-  assert.match(layout.backgroundNote('transparent'), /不保证文件带透明通道/);
+  assert.match(layout.backgroundNote('transparent'), /真实 alpha 通道/);
   assert.equal(layout.backgroundSlot(spec), 5);
   const dirs = [{slot:0, requirement:'主图要求'}, {slot:5, requirement:null}, {slot:7, requirement:'详情要求'}];
   const annotated = layout.annotateDirectives(dirs, spec, {slot:5, note:'只重绘这一张白底'});
@@ -135,9 +149,9 @@ test('whole-set style notes land on every active Taobao slot and stay off by def
   assert.equal(stored.directives[3].req, '保留');
 });
 
-test('uploaded SKU photos map onto SKU slots and an empty upload leaves directives unchanged', () => {
+test('legacy photo-mode drafts retain their original positional binding', () => {
   const same = (actual, expected) => assert.equal(JSON.stringify(actual), JSON.stringify(expected));
-  const spec = layout.normalize({mainCount:1, skuCount:3, detailCount:1, setStyle:'morandi', detailWhitespace:false, background:'off'});
+  const spec = layout.normalize({skuMode:'photo', mainCount:1, skuCount:3, detailCount:1, setStyle:'morandi', detailWhitespace:false, background:'off'});
   const dirs = [
     {slot:0, requirement:'主图要求；整套风格：胶片质感', ref_images:['产品主体图_1']},
     {slot:1, requirement:'红', ref_images:[]},
@@ -175,7 +189,7 @@ test('uploaded SKU photos map onto SKU slots and an empty upload leaves directiv
   assert.doesNotMatch(bySlot[7].requirement, /已上传的规格图/);
   const oneSlot = layout.attachSkuRefs(
     [{slot:1, requirement:'SKU卖点原文；整套风格：胶片质感', ref_images:[]}],
-    {mainCount:1, skuCount:1, detailCount:0, setStyle:'off'},
+    {skuMode:'photo', mainCount:1, skuCount:1, detailCount:0, setStyle:'off'},
     ['SKU图_1', 'SKU图_2']
   );
   same(oneSlot.directives[0].ref_images, ['SKU图_1']);
@@ -188,12 +202,13 @@ test('provider contract and Taobao publish claims stay out of this slice', () =>
   const provider = fs.readFileSync(path.join(root, 'src/provider.mjs'), 'utf8');
   assert.match(provider, /SUANZHOU_IMAGE_API_KEY/);
   assert.match(provider, /ratio === '1:1' \? '1024x1024' : \['3:4','2:3','9:16'\]\.includes\(ratio\) \? '1024x1536' : '1536x1024'/);
-  assert.equal(provider.match(/没有自动更换模型/g).length, 2);
+  assert.match(provider, /没有截断参考图、自动重试或更换模型/);
+  assert.match(provider, /图片接口返回的模型与所选模型不一致/);
   const shell = fs.readFileSync(path.join(root, 'public/local/taobao-shell.js'), 'utf8');
   assert.match(shell, /淘宝主图/);
-  assert.match(shell, /上传 SKU 图/);
-  assert.match(shell, /id="tbSkuUpload"/);
-  assert.match(shell, /id="tbSkuFile" type="file" accept="image\/\*" multiple/);
+  assert.match(shell, /上传本款图片/);
+  assert.match(shell, /data-sku-upload/);
+  assert.match(shell, /id="tbSkuFile" type="file" accept="image\/\*"/);
   assert.match(shell, /SKU图/);
   assert.match(shell, /详情底部留白/);
   assert.match(shell, /整套风格/);
@@ -256,6 +271,37 @@ test('one detail slot can be sent alone at a workbench portrait size', async t =
   assert.doesNotMatch(captured[0].prompt, /整套风格/);
 });
 
+test('generation accepts and submits more than 14 Taobao image slots across all three zones', async t => {
+  const captured = [];
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ec-taobao-counts-'));
+  const app = createWorkbench({dataDirectory:directory, configuration:{}, provider:async request => { captured.push(request); return png; }});
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => { await new Promise(resolve => app.server.close(resolve)); fs.rmSync(directory, {recursive:true, force:true}); });
+  const base = 'http://127.0.0.1:' + app.server.address().port;
+  const {token} = await (await fetch(base + '/api/session')).json();
+  const counts = {mainCount:12, skuCount:9, detailCount:17, skuMode:'manual', skuSpecs:Array.from({length:9},()=>({unit:'cm',length:'10'}))};
+  const spec = layout.normalize(counts), custom = layout.toCustomLayout(spec, {});
+  const planningPayload={design_scope:'custom',custom_layout:custom,slot_directives:[]};
+  const plan=slotPlan(planningPayload);
+  const slot_directives=plan.map(section=>({slot:section.slot,title:section.title,aspect_ratio:section.zone==='detail'?'3:4':'1:1',taobao_role:section.zone,
+    ...(section.zone==='sku'?{sku_input:{version:1,mode:'manual',unit:'cm',length:'10'},ref_images:[]}:{ref_images:[]})}));
+  const tasks=plan.map(section=>({slot:section.slot,taskId:`tb_many_${String(section.slot).padStart(2,'0')}`,aspect_ratio:section.zone==='detail'?'3:4':'1:1'}));
+  const response=await fetch(base+'/api/generate',{method:'POST',headers:{'Content-Type':'application/json','X-Workbench-Token':token},body:JSON.stringify({
+    product_name:'测试商品',product_desc:'仅用于本地自动化测试的商品。',sop_text:'自动化测试设计方案',design_scope:'custom',custom_layout:custom,
+    categorized_images:[{filename:'产品主体图_1',url:'https://fixture.invalid/product.png'}],slot_directives,firebase_tasks:tasks
+  })});
+  assert.equal(response.status,202,await response.text());
+  let states=[];
+  for(let retry=0;retry<200;retry++){
+    states=await Promise.all(tasks.map(task=>fetch(base+'/api/tasks/hyrule_tasks/'+task.taskId).then(r=>r.json())));
+    if(states.every(state=>['completed','failed'].includes(state.status)))break;
+    await new Promise(resolve=>setTimeout(resolve,10));
+  }
+  assert.ok(states.every(state=>state.status==='completed'),JSON.stringify(states.filter(state=>state.status!=='completed')));
+  assert.equal(captured.length,38);
+  assert.deepEqual(states.map(state=>state.slot).sort((a,b)=>a-b),tasks.map(task=>task.slot).sort((a,b)=>a-b));
+});
+
 test('everyday menus offer only the Taobao shell and CN, while hidden ids stay selectable in code', () => {
   const ids = new Map();
   const all = [];
@@ -305,6 +351,8 @@ test('everyday menus offer only the Taobao shell and CN, while hidden ids stay s
     Object.defineProperty(el, 'offsetWidth', {get() { return 280; }});
     Object.defineProperty(el, 'offsetHeight', {get() { return 160; }});
     el.closest = () => null;
+    el.setAttribute=(key,value)=>{el._attrs[key]=String(value);};
+    el.getAttribute=key=>el._attrs[key] ?? null;
     el.querySelectorAll = selector => descendants(el).filter(node => matches(node, selector));
     el.querySelector = selector => el.querySelectorAll(selector)[0] || null;
     if (tag === 'select') {
@@ -487,9 +535,10 @@ test('everyday menus offer only the Taobao shell and CN, while hidden ids stay s
   document.getElementById('tbDetailCount').dispatchEvent({type: 'change'});
   document.getElementById('tbWhitespace').checked = false;
   document.getElementById('tbWhitespace').dispatchEvent({type: 'change'});
-  const off = document.querySelector('input[name="tbBg"][value="off"]');
   const white = document.querySelector('input[name="tbBg"][value="white"]');
-  off.checked = false; white.checked = true; white.dispatchEvent({type: 'change'});
+  const transparent = document.querySelector('input[name="tbBg"][value="transparent"]');
+  assert.equal(white.type,'checkbox');assert.equal(transparent.type,'checkbox');
+  white.checked = true; white.dispatchEvent({type: 'change'});
   assert.equal(sandbox.__customLayout.taobao.detailCount, 2);
   assert.equal(sandbox.__customLayout.taobao.detailWhitespace, false);
   assert.equal(sandbox.__customLayout.taobao.background, 'white');
@@ -511,13 +560,38 @@ test('everyday menus offer only the Taobao shell and CN, while hidden ids stay s
   assert.equal(sandbox.persistedLayout.taobao.detailWhitespace, false);
   assert.equal(sandbox.persistedLayout.taobao.background, 'white');
   assert.match(document.getElementById('tbStyleHint').textContent, /国潮质感/);
-  assert.match(document.getElementById('tbStyleHint').textContent, /不承诺成图质量/);
+  assert.match(document.getElementById('tbStyleHint').textContent, /同套SKU统一模板/);
   style.value = 'off';
   sandbox.__customLayout = JSON.parse(JSON.stringify(sandbox.persistedLayout));
   document.getElementById('generationMode').dispatchEvent({type: 'change', detail: {isRestore: true}});
   assert.equal(style.value, 'guochao');
   document.getElementById('tbBgEntry').dispatchEvent({type: 'click'});
   assert.match(sandbox.__taobaoOneShot.note, /白底图/);
+  sandbox.imageSlots=Array(10).fill(null);sandbox.imageSlots[5]={url:'/media/white.png'};sandbox.imageSlots[7]={url:'/media/detail.png'};
+  sandbox.__customLayout.directives={5:{req:'本款要求'},7:{req:'详情要求'}};
+  transparent.checked=true;transparent.dispatchEvent({type:'change'});
+  assert.equal(white.checked,true);assert.equal(transparent.checked,true);
+  assert.equal(JSON.stringify(sandbox.persistedLayout.taobao.backgrounds),'["white","transparent"]');
+  assert.match(document.getElementById('tbCountSummary').textContent,/× 2种背景/);
+  assert.equal(sandbox.persistedLayout.taobao.planStale,true);
+  assert.equal(sandbox.imageSlots[5].url,'/media/white.png');assert.equal(sandbox.imageSlots[6],null);
+  assert.equal(sandbox.__customLayout.directives[6].req,'本款要求');
+  assert.equal(sandbox.__customLayout.directives[7].req,'详情要求');
+  sandbox.imageSlots[6]={url:'/media/transparent.png'};
+  white.checked=false;transparent.checked=false;
+  sandbox.__customLayout=JSON.parse(JSON.stringify(sandbox.persistedLayout));
+  document.getElementById('generationMode').dispatchEvent({type:'change',detail:{isRestore:true}});
+  assert.equal(white.checked,true);assert.equal(transparent.checked,true);
+  document.getElementById('tbTransparentEntry').dispatchEvent({type:'click'});
+  assert.match(sandbox.__taobaoOneShot.note,/透明 PNG/);
+  assert.equal(sandbox.__taobaoOneShot.slot,6,'transparent redraw targets its own slot');
+  white.checked=false;white.dispatchEvent({type:'change'});
+  assert.equal(transparent.checked,true,'unchecking white keeps transparent selected');
+  assert.equal(sandbox.imageSlots[5].url,'/media/transparent.png','the remaining variant keeps its own image');
+  assert.equal(sandbox.imageSlots[7].url,'/media/detail.png','detail output does not become an SKU variant');
+  transparent.checked=false;transparent.dispatchEvent({type:'change'});
+  assert.equal(JSON.stringify(sandbox.__customLayout.taobao.backgrounds),'[]');
+  assert.equal(sandbox.__customLayout.taobao.background,'off');
   sandbox.__loadAppStateFrom(JSON.stringify({targetMarket: '{"market":"美国", "lang":"English"}', designScope: 'main_and_6'}));
   assert.equal(JSON.parse(market.value).market, '中国大陆');
   assert.equal(scope.value, 'main_and_6');
@@ -533,6 +607,20 @@ test('everyday menus offer only the Taobao shell and CN, while hidden ids stay s
   const rewritten = open('designScope');
   assert.equal(rewritten.items.some(item => /THD|A\+|主副图|内部保留/.test(item)), false);
   assert.equal(rewritten.items.some(item => item.includes('淘宝壳')), true);
+});
+
+test('background checkbox migration retains legacy selections and an empty multiselection clears them',()=>{
+  for(const mode of ['white','transparent']){
+    assert.equal(JSON.stringify(layout.normalize({background:mode}).backgrounds),JSON.stringify([mode]));
+    assert.equal(layout.normalize({background:mode,backgrounds:[]}).background,'off');
+  }
+  const spec={mainCount:2,skuCount:3,detailCount:4,backgrounds:['transparent','white','transparent']};
+  assert.equal(layout.activeSlots(spec).length,12);
+  assert.equal(layout.toCustomLayout(spec,{}).sub,7);
+  assert.equal(layout.backgroundSlot(spec,'white'),2);
+  assert.equal(layout.backgroundSlot(spec,'transparent'),5);
+  assert.equal(layout.activeSlots({...spec,backgrounds:[]}).length,9);
+  assert.equal(layout.backgroundSlot({...spec,skuCount:0},'white'),null,'no paid redraw is silently redirected to a main image');
 });
 
 test('chosen set style is copied into every active slot prompt, including a one-slot redraw', async t => {
@@ -559,14 +647,16 @@ test('chosen set style is copied into every active slot prompt, including a one-
   const spec = layout.normalize({mainCount:1, skuCount:1, detailCount:1, sizes:{main:'square', sku:'square', detail:'portrait'}, detailWhitespace:true, background:'off', setStyle:'white_studio'});
   const custom = layout.toCustomLayout(spec, {});
   const layoutPayload = {main:custom.main, sub:custom.sub, aplus:custom.aplus, aplus_type:custom.aplusType};
-  await call('/api/agent', {agent_task_id:'tb_style', product_name:'杯子', product_desc:'白色杯身', design_scope:'custom', custom_layout:layoutPayload});
-  const agent = await wait('agent_tasks', 'tb_style');
-  assert.equal(agent.status, 'completed');
   const dirs = layout.annotateDirectives([
     {slot:0, title:'【主图】', requirement:'主图要求', ref_images:[]},
     {slot:1, title:'【卖点图1】', requirement:null, ref_images:[]},
     {slot:7, title:'【高级A+模块1】', requirement:'详情要求', ref_images:[]}
   ], spec).directives;
+  // This test reuses a saved legacy plan; explicit new input modes are tested separately.
+  dirs.forEach(d=>delete d.sku_input);
+  await call('/api/agent', {agent_task_id:'tb_style', product_name:'杯子', product_desc:'白色杯身', design_scope:'custom', custom_layout:layoutPayload, slot_directives:dirs});
+  const agent = await wait('agent_tasks', 'tb_style');
+  assert.equal(agent.status, 'completed');
   const sent = await call('/api/generate', {
     agent_task_id:'tb_style', sop_text:agent.result, design_scope:'custom', custom_layout:layoutPayload,
     firebase_tasks:dirs.map(item => ({slot:item.slot, taskId:'tb_style_' + item.slot, aspect_ratio:layout.ratioForZone(layout.zoneForSlot(item.slot, spec).zone, spec)})),
@@ -599,7 +689,8 @@ test('custom sizes remain available while legacy text coordinates are ignored', 
   assert.equal(layout.parseCustomSize({width:800, height:''}), null);
   assert.equal(layout.parseCustomSize({width:63, height:100}), null);
   assert.equal(layout.parseCustomSize({width:800.5, height:1200}), null);
-  assert.equal(layout.parseCustomSize({width:'2049', height:'1024'}), null);
+  same(layout.parseCustomSize({width:'2049', height:'1024'}), {width:2049,height:1024});
+  assert.equal(layout.parseCustomSize({width:'8193',height:'1024'}),null);
   same(layout.parseCustomSize({width:'0800', height:'1200'}), {width:800, height:1200});
   assert.equal(layout.normalize({customSizes:{main:{width:800}}}).customSizes.main, null);
   assert.equal(layout.aspectRatioForPixels(800, 1200), '2:3');
@@ -670,7 +761,13 @@ test('custom width and height use generation while legacy text positions do not'
   });
   const custom = layout.toCustomLayout(spec, {});
   const layoutPayload = {main:custom.main, sub:custom.sub, aplus:custom.aplus, aplus_type:custom.aplusType};
-  await call('/api/agent', {agent_task_id:'tb_place', product_name:'杯子', product_desc:'白色杯身', design_scope:'custom', custom_layout:layoutPayload});
+  const dirs = layout.annotateDirectives([
+    {slot:0, title:'【主图】', requirement:'主图要求：标题保持原句', ref_images:[]},
+    {slot:1, title:'【卖点图1】', requirement:'SKU卖点原文', ref_images:[]},
+    {slot:7, title:'【高级A+模块1】', requirement:'详情要求：已有风格句不要清掉', ref_images:[]}
+  ], spec).directives;
+  dirs.forEach(d=>delete d.sku_input); // Saved legacy plan without the new source selector.
+  await call('/api/agent', {agent_task_id:'tb_place', product_name:'杯子', product_desc:'白色杯身', design_scope:'custom', custom_layout:layoutPayload, slot_directives:dirs});
   let agent;
   for (let i = 0; i < 50; i++) {
     agent = await (await fetch(base + '/api/tasks/agent_tasks/tb_place')).json();
@@ -678,11 +775,6 @@ test('custom width and height use generation while legacy text positions do not'
     await new Promise(resolve => setTimeout(resolve, 10));
   }
   assert.equal(agent.status, 'completed');
-  const dirs = layout.annotateDirectives([
-    {slot:0, title:'【主图】', requirement:'主图要求：标题保持原句', ref_images:[]},
-    {slot:1, title:'【卖点图1】', requirement:'SKU卖点原文', ref_images:[]},
-    {slot:7, title:'【高级A+模块1】', requirement:'详情要求：已有风格句不要清掉', ref_images:[]}
-  ], spec).directives;
   const sent = await call('/api/generate', {
     agent_task_id:'tb_place', sop_text:agent.result, design_scope:'custom', custom_layout:layoutPayload,
     firebase_tasks:dirs.map(item => ({slot:item.slot, taskId:'tb_place_' + item.slot, aspect_ratio:layout.ratioForZone(layout.zoneForSlot(item.slot, spec).zone, spec)})),
@@ -747,7 +839,8 @@ test('SKU slot generate uses uploaded SKU photos and keeps the main-product path
   ];
   await call('/api/agent', {
     agent_task_id:'tb_sku_refs', product_name:'杯子', product_desc:'白色杯身', design_scope:'custom',
-    custom_layout:layoutPayload, categorized_images:[{filename:'产品主体图_1', url:mainUrl}]
+    custom_layout:layoutPayload, categorized_images:[{filename:'产品主体图_1', url:mainUrl}],
+    slot_directives:layout.annotateDirectives(raw,spec).directives.map(({sku_input,...d})=>d)
   });
   let agent;
   for (let i = 0; i < 50; i++) {
@@ -760,6 +853,7 @@ test('SKU slot generate uses uploaded SKU photos and keeps the main-product path
   assert.deepEqual(agent.plan.sections.find(item => item.slot === 1).ref_images, ['产品主体图_1']);
   assert.deepEqual(agent.plan.sections.find(item => item.slot === 2).ref_images, ['产品主体图_1']);
   const styled = layout.annotateDirectives(raw, spec).directives;
+  styled.forEach(d=>delete d.sku_input); // Preserve the legacy fallback contract only for old plans.
   const old = await call('/api/generate', {
     agent_task_id:'tb_sku_refs', sop_text:agent.result, design_scope:'custom', custom_layout:layoutPayload,
     categorized_images:withSku,
@@ -770,16 +864,26 @@ test('SKU slot generate uses uploaded SKU photos and keeps the main-product path
   for (const item of styled) {
     const task = await wait('tb_sku_old_' + item.slot);
     assert.equal(task.status, 'completed');
-    assert.deepEqual(task.referenceImages, [mainUrl]);
+    assert.deepEqual(task.referenceImages, [mainUrl,...(item.slot===2?[(await wait('tb_sku_old_1')).imageUrl]:[])]);
   }
   assert.equal(captured.length, 3);
-  assert.ok(captured.every(item => JSON.stringify(item.references) === JSON.stringify([mainUrl])));
+  assert.ok(captured.every(item => item.references[0]===mainUrl));
+  assert.deepEqual(captured.at(-1).references,[mainUrl,(await wait('tb_sku_old_1')).imageUrl]);
   assert.ok(captured.some(item => item.prompt.includes('红色规格')));
   assert.ok(captured.every(item => item.prompt.includes('整套风格：胶片质感')));
   assert.ok(captured.every(item => !item.prompt.includes('SKU图_')));
-  const linked = layout.attachSkuRefs(styled, spec, ['SKU图_1', 'SKU图_2']).directives;
+  const linked = layout.attachSkuRefs(styled, {...spec,skuMode:'photo'}, ['SKU图_1', 'SKU图_2']).directives;
+  // Changing the SKU references requires a fresh plan, so old variant text cannot leak.
+  await call('/api/agent', {agent_task_id:'tb_sku_linked', product_name:'杯子', product_desc:'白色杯身',
+    design_scope:'custom', custom_layout:layoutPayload, categorized_images:withSku, slot_directives:linked});
+  for (let i = 0; i < 50; i++) {
+    agent = await (await fetch(base + '/api/tasks/agent_tasks/tb_sku_linked')).json();
+    if (agent.status === 'completed' || agent.status === 'failed') break;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(agent.status, 'completed');
   const sent = await call('/api/generate', {
-    agent_task_id:'tb_sku_refs', sop_text:agent.result, design_scope:'custom', custom_layout:layoutPayload,
+    agent_task_id:'tb_sku_linked', sop_text:agent.result, design_scope:'custom', custom_layout:layoutPayload,
     categorized_images:withSku,
     firebase_tasks:linked.map(item => ({slot:item.slot, taskId:'tb_sku_new_' + item.slot, aspect_ratio:'1:1'})),
     slot_directives:linked
@@ -792,7 +896,7 @@ test('SKU slot generate uses uploaded SKU photos and keeps the main-product path
   const blueShot = fresh.find(item => item.prompt.includes('蓝色规格'));
   assert.deepEqual(mainShot.references, [mainUrl]);
   assert.deepEqual(redShot.references, [red]);
-  assert.deepEqual(blueShot.references, [blue]);
+  assert.deepEqual(blueShot.references, [blue,(await wait('tb_sku_new_1')).imageUrl]);
   assert.match(redShot.prompt, /红色规格；整套风格：胶片质感/);
   assert.match(redShot.prompt, /规格图「SKU图_1」/);
   assert.match(redShot.prompt, /不要只按产品主体图/);
@@ -801,9 +905,9 @@ test('SKU slot generate uses uploaded SKU photos and keeps the main-product path
   assert.match(blueShot.prompt, /SKU图_2/);
   assert.doesNotMatch(mainShot.prompt, /SKU图_/);
   assert.deepEqual((await wait('tb_sku_new_1')).referenceImages, [red]);
-  assert.deepEqual((await wait('tb_sku_new_2')).referenceImages, [blue]);
+  assert.deepEqual((await wait('tb_sku_new_2')).referenceImages, [blue,(await wait('tb_sku_new_1')).imageUrl]);
   const redraw = await call('/api/generate', {
-    agent_task_id:'tb_sku_refs', sop_text:agent.result, design_scope:'custom', custom_layout:layoutPayload,
+    agent_task_id:'tb_sku_linked', sop_text:agent.result, design_scope:'custom', custom_layout:layoutPayload,
     categorized_images:withSku,
     firebase_tasks:[{slot:1, taskId:'tb_sku_redraw', aspect_ratio:'1:1'}],
     slot_directives:linked
@@ -811,8 +915,8 @@ test('SKU slot generate uses uploaded SKU photos and keeps the main-product path
   assert.equal(redraw.response.status, 202);
   const redrawTask = await wait('tb_sku_redraw');
   assert.equal(redrawTask.status, 'completed');
-  assert.deepEqual(redrawTask.referenceImages, [red]);
-  assert.deepEqual(captured.at(-1).references, [red]);
+  assert.deepEqual(redrawTask.referenceImages, [red,(await wait('tb_sku_new_1')).imageUrl]);
+  assert.deepEqual(captured.at(-1).references, [red,(await wait('tb_sku_new_1')).imageUrl]);
   assert.match(captured.at(-1).prompt, /红色规格；整套风格：胶片质感/);
   assert.match(captured.at(-1).prompt, /SKU图_1/);
 });
@@ -906,6 +1010,8 @@ test('gallery has no text movement controls while custom sizes, SKU references a
       visit(node);
       return found;
     };
+    el.setAttribute=(key,value)=>{el._attrs[key]=String(value);};
+    el.getAttribute=key=>el._attrs[key] ?? null;
     el.querySelectorAll = selector => walk(el).filter(node => matches(node, selector));
     el.querySelector = selector => el.querySelectorAll(selector)[0] || null;
     if (tag === 'select') {
@@ -1040,23 +1146,12 @@ test('gallery has no text movement controls while custom sizes, SKU references a
   sandbox.window = sandbox;
   vm.runInNewContext(layoutSource, sandbox, {filename:'taobao-layout.js'});
   vm.runInNewContext(fs.readFileSync(path.join(root, 'public/local/taobao-shell.js'), 'utf8'), sandbox, {filename:'taobao-shell.js'});
-  const upload = document.getElementById('tbSkuUpload');
-  assert.equal(upload.textContent, '上传 SKU 图');
-  assert.equal(upload.hidden, false);
-  let walk = upload;
-  let inShell = false;
-  let inLegacy = false;
-  while (walk) {
-    if (walk.id === 'taobaoShell') inShell = true;
-    if (walk.id === 'taobaoLegacyScope') inLegacy = true;
-    walk = walk.parentElement;
-  }
-  assert.equal(inShell, true);
-  assert.equal(inLegacy, false);
   assert.equal(document.getElementById('taobaoShell').hidden, false);
   assert.equal(document.getElementById('tbSkuFile').type, 'file');
-  assert.equal(document.getElementById('tbSkuUploadCount').textContent, '还没有 SKU 图');
-  assert.match(document.getElementById('tbSkuUploadHint').textContent, /没传则仍走原来的生图/);
+  assert.equal(document.getElementById('tbSkuPhoto'),null);
+  assert.equal(document.getElementById('tbSkuManual'),null);
+  assert.ok(document.getElementById('tbSkuFields'));
+  assert.match(document.getElementById('tbSkuUploadHint').textContent,/同一卡片提供图片和信息/);
   const bare = sandbox.buildSlotDirectives();
   assert.equal(JSON.stringify(bare.find(item => item.slot === 5).ref_images), '[]');
   assert.equal(bare.find(item => item.slot === 5).requirement, 'SKU卖点原文');
@@ -1103,54 +1198,7 @@ test('gallery has no text movement controls while custom sizes, SKU references a
   assert.equal(document.querySelector('[data-taobao-text-origin]'),null);
   assert.equal(document.querySelector('.taobao-text-stage'),null);
   assert.equal(sandbox.saved, true);
-  const materials = [];
-  sandbox.__workbenchMaterials = () => materials;
-  sandbox.processNewFiles = (files, category) => {
-    sandbox.skuUpload = {category, length: files.length};
-    for (const file of files) {
-      if (!String(file.type || '').startsWith('image/')) continue;
-      const index = materials.filter(item => item.category === category).length + 1;
-      materials.push({id:'sku_' + file.name, category, filename:category + '_' + index, preview:file.preview, url:file.url});
-    }
-  };
-  sandbox.removeMaterial = id => {
-    const index = materials.findIndex(item => item.id === id);
-    if (index >= 0) materials.splice(index, 1);
-    sandbox.removed = id;
-  };
-  const input = document.getElementById('tbSkuFile');
-  input.value = 'picked';
-  input.files = [
-    {type:'image/jpeg', name:'red.jpg', url:'/media/sku-red.jpg', preview:'data:image/jpeg;base64,red'},
-    {type:'image/png', name:'blue.png', url:'/media/sku-blue.png', preview:'data:image/png;base64,blue'},
-    {type:'text/plain', name:'notes.txt', url:'/media/notes.txt'}
-  ];
-  input.dispatchEvent({type:'change'});
-  assert.equal(input.value, '');
-  assert.equal(sandbox.skuUpload.category, 'SKU图');
-  assert.equal(sandbox.skuUpload.length, 3);
-  assert.equal(materials.length, 2);
-  assert.equal(document.getElementById('tbSkuUploadCount').textContent, '已上传 2 张 SKU 图');
-  assert.equal(document.getElementById('tbSkuUpload').textContent, '上传 SKU 图');
-  const uploaded = sandbox.buildSlotDirectives();
-  const sku = uploaded.find(item => item.slot === 5);
-  assert.equal(JSON.stringify(sku.ref_images), JSON.stringify(['SKU图_1']));
-  assert.match(sku.requirement, /^SKU卖点原文/);
-  assert.match(sku.requirement, /整套风格：莫兰迪低饱和/);
-  assert.match(sku.requirement, /宽 1000 像素，高 800 像素/);
-  assert.match(sku.requirement, /SKU图_1/);
-  assert.match(sku.requirement, /不要只按产品主体图/);
-  assert.equal(JSON.stringify(uploaded.find(item => item.slot === 0).ref_images), '[]');
-  assert.equal(JSON.stringify(uploaded.find(item => item.slot === 7).ref_images), '[]');
-  assert.match(uploaded.find(item => item.slot === 0).requirement, /^主图要求：标题保持原句/);
-  document.querySelector('.tb-sku-remove').dispatchEvent({type:'click'});
-  assert.equal(sandbox.removed, 'sku_red.jpg');
-  assert.equal(materials.length, 1);
-  assert.equal(materials[0].filename, 'SKU图_2');
-  assert.equal(JSON.stringify(sandbox.buildSlotDirectives().find(item => item.slot === 5).ref_images), JSON.stringify(['SKU图_2']));
-  assert.equal(document.getElementById('tbSkuUploadCount').textContent, '已上传 1 张 SKU 图');
-  assert.match(sandbox.buildSlotDirectives().find(item => item.slot === 0).requirement, /^主图要求：标题保持原句/);
-  assert.equal(sandbox._aspectForTitle('【卖点图5】'), '5:4');
+  // Real upload, per-card binding and removals are exercised in the browser test.
   const generated=[];
   sandbox.triggerGeneration=index=>generated.push(index);
   sandbox.__customLayout.taobao.textPositions={0:{x:12,y:91}};

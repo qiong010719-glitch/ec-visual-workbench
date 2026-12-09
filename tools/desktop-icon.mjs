@@ -1,0 +1,11 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import sharp from 'sharp';
+const directory=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../desktop/assets');
+fs.mkdirSync(directory,{recursive:true});
+const svg='<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#2266d6"/><stop offset="1" stop-color="#5634af"/></linearGradient></defs><rect x="8" y="8" width="240" height="240" rx="56" fill="url(#g)"/><path d="M48 180 103 62h30l52 118h-33l-10-25H89l-10 25zm51-51h33l-16-41z" fill="white"/><path d="M195 68v42m-21-21h42" stroke="#88eced" stroke-width="12" stroke-linecap="round"/></svg>';
+const png=await sharp(Buffer.from(svg)).png().toBuffer();
+fs.writeFileSync(path.join(directory,'icon.png'),png);
+const header=Buffer.alloc(22);header.writeUInt16LE(1,2);header.writeUInt16LE(1,4);header.writeUInt16LE(1,10);header.writeUInt16LE(32,12);header.writeUInt32LE(png.length,14);header.writeUInt32LE(22,18);
+fs.writeFileSync(path.join(directory,'icon.ico'),Buffer.concat([header,png]));

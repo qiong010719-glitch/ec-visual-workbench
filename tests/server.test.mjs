@@ -28,6 +28,34 @@ async function fixture(t,options={}) {
   return {...app,base,token,call,settled,directory};
 }
 
+test('new concepts and deliberate redraws vary the environment while task retries stay idempotent',async t=>{
+  const captured=[];const app=await fixture(t,{provider:async p=>{captured.push(p);return png;}});
+  const payload={product_name:'玄关鞋架',product_desc:'白色三门柜体，木色台面',generation_mode:'master',custom_layout:{main:1},categorized_images:[{filename:'产品主体图_1',url:'/media/product.png'}]};
+  await app.call('/api/agent',{...payload,agent_task_id:'variation_first'});
+  const first=await app.settled('agent_tasks/variation_first');
+  assert.equal(first.status,'completed');
+  await app.call('/api/agent',{...payload,agent_task_id:'variation_first'});
+  const retried=await app.settled('agent_tasks/variation_first');
+  assert.deepEqual(retried.plan.visualVariation,first.plan.visualVariation);
+  await app.call('/api/agent',{...payload,agent_task_id:'variation_second',visual_variation_seed:first.payload.visual_variation_seed});
+  const second=await app.settled('agent_tasks/variation_second');
+  assert.notEqual(second.plan.visualVariation.seed,first.plan.visualVariation.seed);
+  for(const taskId of ['variation_image','variation_redraw']) {
+    const result=await app.call('/api/generate',{agent_task_id:'variation_first',sop_text:first.result,firebase_tasks:[{slot:0,taskId}]});
+    assert.equal(result.response.status,202);
+    const task=await app.settled('hyrule_tasks/'+taskId);assert.equal(task.status,'completed');
+    if(taskId==='variation_image')assert.deepEqual(task.sceneVariation,first.plan.sections[0].variation);
+    else for(const key of ['randomFactor','scene','surfaces','space','camera','framing'])assert.notEqual(task.sceneVariation[key],first.plan.sections[0].variation[key],key);
+    assert.deepEqual(task.visualVariation,first.plan.visualVariation);
+    assert.ok(captured.at(-1).prompt.includes(task.sceneVariation.scene));
+    assert.ok(captured.at(-1).prompt.includes(task.sceneVariation.props));
+    assert.deepEqual(captured.at(-1).references,['/media/product.png']);
+  }
+  assert.equal(captured.length,2);assert.notEqual(captured[0].prompt,captured[1].prompt);
+  await app.call('/api/generate',{agent_task_id:'variation_first',firebase_tasks:[{slot:0,taskId:'variation_image'}]});
+  assert.equal(captured.length,2);
+});
+
 test('stale scene plans require replanning before image charges or provider calls',async t=>{
   let calls=0;
   const app=await fixture(t,{provider:async()=>{calls++;return png;}});
@@ -40,6 +68,33 @@ test('stale scene plans require replanning before image charges or provider call
     assert.equal(response.status,409);assert.match(data.error,/重新构思/);
   }
   assert.equal(calls,0);assert.equal(app.store.state.balance,before);
+});
+
+test('legacy SKU collage is rejected before any image charge; replanning binds the real SKU reference',async t=>{
+  const calls=[];const app=await fixture(t,{provider:async p=>{calls.push(p);return png;}});
+  const payload={agent_task_id:'sku_fix',product_name:'玄关柜子',product_desc:'耐看耐用',generation_mode:'fast',visual_style:'scene_advertising',
+    custom_layout:{main:1,sub:5,aplus:3},categorized_images:[{filename:'产品主体图_1',url:'/media/main.png'},{filename:'SKU图_1',url:'/media/sku.png'}],
+    slot_directives:[{slot:5,ref_images:['SKU图_1'],aspect_ratio:'1:1'}]};
+  const old=buildPlan(payload),section=old.sections.find(s=>s.slot===5);
+  delete section.outputRole;delete section.skuContractVersion;
+  app.store.task('agent_tasks/sku_fix',{status:'completed',payload,plan:old});
+  const before=app.store.state.balance;
+  const request={agent_task_id:'sku_fix',sop_text:old.text,firebase_tasks:[{slot:5,taskId:'sku_fixed_image'}]};
+  const blocked=await app.call('/api/generate',request);
+  assert.equal(blocked.response.status,409);assert.match(blocked.data.error,/重新构思/);
+  assert.equal(calls.length,0);assert.equal(app.store.state.balance,before);
+  assert.equal(app.store.state.tasks['hyrule_tasks/sku_fixed_image'],undefined);
+  // An old SOP without its agent ID must not bypass the guard by building a new plan.
+  const orphaned=await app.call('/api/generate',{...payload,agent_task_id:undefined,
+    sop_text:'【卖点图5】\n完整SKU商品占约10%—20%，主标题：要点，一眼看清。',firebase_tasks:request.firebase_tasks});
+  assert.equal(orphaned.response.status,409);assert.equal(calls.length,0);assert.equal(app.store.state.balance,before);
+  await app.call('/api/agent',{...payload,agent_task_id:'sku_replanned'});
+  const agent=await app.settled('agent_tasks/sku_replanned');assert.equal(agent.status,'completed');
+  const result=await app.call('/api/generate',{...request,agent_task_id:'sku_replanned',sop_text:agent.result});
+  assert.equal(result.response.status,202);
+  assert.equal((await app.settled('hyrule_tasks/sku_fixed_image')).status,'completed');
+  assert.equal(calls.length,1);assert.deepEqual(calls[0].references,['/media/sku.png']);
+  assert.match(calls[0].prompt,/SKU规格确认/);assert.doesNotMatch(calls[0].prompt,/10%—20%|要点，一眼看清/);
 });
 
 test('saved original plans remain usable and new scene evidence reaches the provider',async t=>{
@@ -302,4 +357,18 @@ test('restart marks an interrupted download recoverable without rerunning genera
   assert.equal(recovered.store.state.tasks['hyrule_tasks/interrupted_download'].status,'failed');
   assert.equal(recovered.store.state.tasks['hyrule_tasks/interrupted_download'].phase,'download_failed');
   assert.equal(recovered.store.state.tasks['hyrule_tasks/interrupted_download'].resultUrl,'https://generated.example/result.png');
+});
+
+
+test('edit and generation requests preserve more than eight references in selection order',async t=>{
+  const captured=[],app=await fixture(t,{provider:async p=>{captured.push(p);return png;}});
+  const refs=Array.from({length:21},()=>app.saveImage(png));
+  await app.call('/api/inpaint',{task_id:'many_edit',prompt:'换背景',edit_reference_images:refs,edit_has_base:true});
+  assert.equal((await app.settled('hyrule_tasks/many_edit')).status,'completed');
+  assert.deepEqual(captured[0].references,refs);
+  assert.match(captured[0].prompt,/重新搭建背景结构/);
+  const product={product_name:'鞋柜',custom_layout:{main:1},categorized_images:refs.map((url,i)=>({url,filename:'本品'+i})),slot_directives:[{slot:0,ref_images:refs.map((_,i)=>'本品'+i)}]};
+  await app.call('/api/generate',{...product,firebase_tasks:[{slot:0,taskId:'many_main'}]});
+  assert.equal((await app.settled('hyrule_tasks/many_main')).status,'completed');
+  assert.deepEqual(captured[1].references,refs);
 });

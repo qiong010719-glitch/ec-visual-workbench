@@ -118,7 +118,7 @@ export async function resolveImage(source, mediaDirectory) {
 }
 
 export function createImageProvider(configuration, mediaDirectory, {download=createImageDownloader(configuration)} = {}) {
-  return async ({prompt, references = [], ratio = '1:1', model:requestedModel, onProgress}) => {
+  return async ({prompt, references = [], ratio = '1:1', model:requestedModel, background, onProgress}) => {
     const key = configuration.SUANZHOU_IMAGE_API_KEY;
     if (!key) throw new Error('未配置专用图片密钥；没有提交生图请求。');
     const base = (configuration.SUANZHOU_IMAGE_BASE_URL || 'https://api.suanzhou.vip/v1').replace(/\/$/, '');
@@ -131,8 +131,10 @@ export function createImageProvider(configuration, mediaDirectory, {download=cre
     if (references.length) {
       const form = new FormData();
       form.set('model', model); form.set('prompt', completePrompt); form.set('size', size); form.set('quality', 'auto');
+      if(['opaque','transparent'].includes(background))form.set('background',background);
+      if(background==='transparent')form.set('output_format','png');
       if (preferInline) form.set('response_format', 'b64_json');
-      for (let i = 0; i < Math.min(references.length, 8); i++) {
+      for (let i = 0; i < references.length; i++) {
         const bytes = await resolveImage(references[i], mediaDirectory);
         const [mime, extension] = imageType(bytes);
         form.append('image[]', new Blob([bytes], {type: mime}), `reference-${i}${extension}`);
@@ -140,13 +142,18 @@ export function createImageProvider(configuration, mediaDirectory, {download=cre
       body = form; endpoint = '/images/edits';
     } else {
       headers['Content-Type'] = 'application/json';
-      body = JSON.stringify({model, prompt: completePrompt, size, quality: 'auto', ...(preferInline ? {response_format: 'b64_json'} : {})}); endpoint = '/images/generations';
+      body = JSON.stringify({model, prompt: completePrompt, size, quality: 'auto', ...(['opaque','transparent'].includes(background)?{background}:{}),...(background==='transparent'?{output_format:'png'}:{}), ...(preferInline ? {response_format: 'b64_json'} : {})}); endpoint = '/images/generations';
     }
     await onProgress?.({phase:'generating',model});
     // Never automatically repeat generation: a timeout may still have incurred charges.
     const response = await fetch(base + endpoint, {method: 'POST', headers, body, signal: AbortSignal.timeout(480000)});
     await onProgress?.({providerHttpStatus:response.status,providerRequestId:response.headers.get('x-request-id') || null});
-    if (!response.ok) throw new Error(`${model} 图片接口 HTTP ${response.status}。请检查专用图片密钥、余额及模型权限；没有自动更换模型。`);
+    if (!response.ok) {
+      const failure=await response.json().catch(()=>null);
+      const detail=typeof failure?.error?.message==='string'?failure.error.message:typeof failure?.message==='string'?failure.message:'';
+      const safe=detail.replaceAll(key,'[REDACTED]').replace(/Bearer\s+\S+/gi,'Bearer [REDACTED]').slice(0,400);
+      throw new Error(`${model} 图片接口 HTTP ${response.status}。${safe||'请检查专用图片密钥、余额及模型权限。'}；没有截断参考图、自动重试或更换模型。`);
+    }
     const json = await response.json();
     const providerModel = typeof json.model === 'string' ? json.model : null;
     await onProgress?.({providerModel});

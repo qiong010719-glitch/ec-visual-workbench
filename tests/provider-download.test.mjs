@@ -105,3 +105,22 @@ test('inline image preference is sent to both generation and edit endpoints',asy
   assert.equal(requests[1].path,'/images/edits');
   assert.match(requests[1].body,/name="response_format"\r\n\r\nb64_json/);
 });
+
+
+test('multipart forwards every reference beyond eight and reports upstream limits without retries',async t=>{
+  const requests=[];
+  const upstream=http.createServer(async(request,response)=>{
+    const chunks=[];for await(const chunk of request)chunks.push(chunk);
+    const body=Buffer.concat(chunks).toString('utf8');requests.push(body);
+    response.writeHead(400,{'Content-Type':'application/json'});
+    response.end(JSON.stringify({error:{message:'too many reference images: received 21, token image-only-test'}}));
+  });
+  await new Promise(resolve=>upstream.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>upstream.close(resolve)));
+  const provider=createImageProvider({SUANZHOU_IMAGE_API_KEY:'image-only-test',SUANZHOU_IMAGE_BASE_URL:'http://127.0.0.1:'+upstream.address().port},'.');
+  const references=Array(21).fill('data:image/png;base64,'+png.toString('base64'));
+  await assert.rejects(provider({prompt:'test',references}),error=>{
+    assert.match(error.message,/HTTP 400.*received 21/);assert.ok(!error.message.includes('image-only-test'));return true;
+  });
+  assert.equal(requests.length,1);assert.equal((requests[0].match(/name="image\[\]"/g)||[]).length,21);
+  assert.match(requests[0],/reference-20\.png/);
+});

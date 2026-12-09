@@ -11,15 +11,25 @@ function showUltraFastWarning() {
     let raf = 0;
     function place() {
         raf = 0;
+        // Hidden views have no slider geometry. Do not force layout while another
+        // workspace is active; the dashboard observer schedules its return.
+        if (!seg.getClientRects().length) return;
         const active = seg.querySelector('.mode-btn.mode-active');
-        if (!active) { seg.classList.remove('has-thumb'); return; }
+        if (!active) { if (seg.classList.contains('has-thumb')) seg.classList.remove('has-thumb'); return; }
         const pad = 4;
-        thumb.style.width = active.offsetWidth + 'px';
-        thumb.style.transform = 'translateX(' + (active.offsetLeft - pad) + 'px)';
-        seg.classList.add('has-thumb');
+        // Read geometry together, then write only changed values. classList.add
+        // emits a mutation even when the token exists: observing that mutation
+        // used to reschedule this function forever and retrigger Tailwind's scan.
+        const width = active.offsetWidth + 'px';
+        const transform = 'translateX(' + (active.offsetLeft - pad) + 'px)';
+        if (thumb.style.width !== width) thumb.style.width = width;
+        if (thumb.style.transform !== transform) thumb.style.transform = transform;
+        if (!seg.classList.contains('has-thumb')) seg.classList.add('has-thumb');
     }
     const schedule = () => { if (!raf) raf = requestAnimationFrame(place); };
-    new MutationObserver(schedule).observe(seg, { subtree: true, attributes: true, attributeFilter: ['class'] });
+    new MutationObserver(records => {
+        if (records.some(record => record.target.matches('.mode-btn'))) schedule();
+    }).observe(seg, { subtree: true, attributes: true, attributeFilter: ['class'] });
     const dash = document.getElementById('view-dashboard');
     if (dash) new MutationObserver(() => { schedule(); setTimeout(schedule, 60); }).observe(dash, { attributes: true, attributeFilter: ['class'] });
     if (window.ResizeObserver) new ResizeObserver(schedule).observe(seg);

@@ -103,12 +103,41 @@
     if(['pending','running'].includes(task.status)) {
       const label=slot.querySelector('.animate-pulse');
       if(label)label.textContent=task.status==='pending'?'排队中…':task.phase==='downloading'?(task.downloadAttempt>1?`下载重试（${task.downloadAttempt}/3）…`:'正在下载图片…'):'正在生成图片…';
+    } else if(task.status==='failed' && task.canRetryExport) {
+      slot.classList.remove('standby');slot.classList.add('failed');
+      slot.innerHTML=`<div style="padding:16px;text-align:center"><strong>原图已生成，导出需要调整</strong><p class="local-muted">${escape(task.error||'请检查导出设置')}</p><button type="button" class="local-action" data-export-retry>调整图片并导出</button><p class="local-muted">使用已有原图，不重新提交生成。</p></div>`;
+      slot.querySelector('[data-export-retry]').onclick=()=>window.TaobaoImageOutput?.open({url:task.rawImageUrl,taskId:task.taskId,outputSpec:task.outputSpec,textLayers:task.textLayers,forbiddenTerms:task.forbiddenTerms,hasBakedText:task.hasBakedText});
     } else if(task.status==='failed' && task.canRetryDownload) {
       slot.classList.remove('standby');slot.classList.add('failed');
       slot.innerHTML=`<div style="padding:16px;text-align:center"><strong>图片已生成，下载未完成</strong><p class="local-muted">${escape(task.error || '下载失败')}</p><button type="button" class="local-action" data-download-retry>重试下载</button><p class="local-muted">只取回已有图片，不重新生图</p></div>`;
       if(slot.id.startsWith('ultra-'))slot.firstElementChild.classList.add('ultra-card-img-wrap');
       slot.querySelector('[data-download-retry]').onclick=event=>recoverSlot(task,event.currentTarget,slot.id.startsWith('ultra-'));
     }
+  });
+  window.addEventListener('taobao-image-export-saved',async event=>{
+    const project=event.detail;if(!project?.outputUrl||typeof imageSlots==='undefined')return;
+    const sources=new Set([project.sourceUrl,project.parentSourceUrl,project.previousOutputUrl,...(project.outputHistory||[]).map(v=>typeof v==='string'?v:v.outputUrl)].filter(Boolean));
+    let changed=false;
+    for(let i=0;i<imageSlots.length;i++){
+      const item=imageSlots[i];if(!item)continue;
+      const current=item.history?.[item.currentIndex]||item.url;
+      if(!sources.has(current))continue;
+      if(item.history){item.history=[...item.history,project.outputUrl];item.currentIndex=item.history.length-1;}
+      item.url=project.outputUrl;changed=true;if(typeof renderSlot==='function')renderSlot(i);
+    }
+    if(!changed){
+      // A pending export had no gallery image yet. Recover only the task currently
+      // shown by that slot, so an old product cannot overwrite a new workspace.
+      const nodes=[...document.querySelectorAll('[data-local-task-id]')];
+      for(const node of nodes){try{
+        const task=await api('/api/tasks/hyrule_tasks/'+encodeURIComponent(node.dataset.localTaskId));
+        if(task?.exportProjectId!==project.id||task.status!=='completed')continue;
+        imageSlots[task.slot]={url:project.outputUrl,id:task.taskId,finalPrompt:task.prompt||''};
+        activeKieTasks=activeKieTasks.filter(t=>t.taskId!==task.taskId);changed=true;
+        if(typeof renderSlot==='function')renderSlot(task.slot);
+      }catch{}}
+    }
+    if(changed&&typeof saveAppState==='function')saveAppState();
   });
   async function openDownloadRecovery() {
     try {
@@ -123,6 +152,11 @@
           card.innerHTML=`<b>${escape(current.createdAt?new Date(current.createdAt).toLocaleString('zh-CN'):'图片任务')} · 图片 ${Number(current.slot)+1}</b><p class="local-muted">${escape(current.taskId)}</p><div data-result></div>`;
           const result=card.querySelector('[data-result]');
           if(current.status==='completed' && current.imageUrl){result.innerHTML=`<img class="local-thumb" src="${escape(current.imageUrl)}" alt="已恢复图片"><a class="local-action" href="${escape(current.imageUrl)}" download>下载图片</a>`;return;}
+          if(current.canRetryExport&&current.rawImageUrl){
+            result.innerHTML=`<p>${escape(current.error||'原图已生成，请调整导出设置。')}</p><button class="local-action" data-export-retry>继续处理原图并导出</button>`;
+            result.querySelector('[data-export-retry]').onclick=()=>{dialog.close();window.TaobaoImageOutput?.open({url:current.rawImageUrl,taskId:current.taskId,outputSpec:current.outputSpec,textLayers:current.textLayers,forbiddenTerms:current.forbiddenTerms,hasBakedText:current.hasBakedText});};
+            return;
+          }
           if(current.status==='failed') {
             result.innerHTML=`<p>${escape(current.error || '下载未完成')}</p><button class="local-action" data-retry>重试下载</button>`;
             result.querySelector('[data-retry]').onclick=async event=>{
@@ -167,7 +201,7 @@
   let currentDraft=null;
   function currentImages() {
     return [...new Set([
-      ...(typeof imageSlots!=='undefined'?imageSlots:[]).filter(Boolean).map(v=>v.url),
+      ...(typeof imageSlots!=='undefined'?imageSlots:[]).filter(Boolean).map(v=>v.history?.[v.currentIndex]||v.url),
       ...(typeof editHistory!=='undefined'?editHistory:[]),
       ...(typeof mobileSlots!=='undefined'?mobileSlots:[]).filter(Boolean).map(v=>v.url)
     ].filter(v=>typeof v==='string' && v.startsWith('/media/')))];
@@ -178,10 +212,12 @@
     row.querySelector('button').onclick=()=>row.remove();return row;
   }
   async function openDraftEditor(draft) {
+    let workbench;
+    try{workbench=draft?.workbench || (!draft && await window.TaobaoDrafts?.capture());}catch(error){notify(error.message,true);return;}
     currentDraft=draft || null;
-    const images=draft?.images || currentImages();
+    const images=draft?.images || (workbench ? TaobaoLayout.activeSlots(workbench.app.customLayout.taobao).map(({slot})=>workbench.app.imageSlots[slot]).filter(Boolean).map(s=>s.history?.[s.currentIndex]||s.url) : currentImages());
     const dialog=modal('localDraftEditor',`<div class="local-head"><h2>${draft?'编辑':'保存'}商品草稿</h2><button data-close>关闭</button></div>
-      <p class="local-muted">保存到本机草稿，不是淘宝草稿箱，也没有发布到淘宝。资料包可交给人工上架；平台必填字段仍需按实际类目匹配。</p>
+      <p class="local-muted">保存到本机草稿，不是淘宝草稿箱，也没有发布到淘宝。${workbench?'本品素材、工作台设置、逐图要求、对标选择和成图会一并保存。':'此旧草稿只含商品资料和成图。'}</p>
       <form id="draftForm"><label>商品标题<input id="draftTitle" required maxlength="160" value="${escape(draft?.title || $('prodName').value)}"></label>
       <div class="local-grid"><label>目标平台<select id="draftPlatform"><option>通用</option><option>淘宝</option><option>抖店</option><option>Amazon</option></select></label><label>状态<input value="草稿 · 未发布" readonly></label></div>
       <label>商品说明<textarea id="draftDescription" rows="3">${escape(draft?.description || $('prodDesc').value)}</textarea></label>
@@ -197,13 +233,15 @@
         if(!data.code || !data.name || data.price==='' || data.stock==='') throw new Error('请补齐每条 SKU 的编码、名称、价格和库存');
         return {...data,price:Number(data.price),stock:Number(data.stock)};
       });
-      return {id:currentDraft?.id,title:$('draftTitle').value,platform:$('draftPlatform').value,description:$('draftDescription').value,skus,images,sop:draft?.sop || $('sopText').value,status:'draft'};
+      const result={id:currentDraft?.id,title:$('draftTitle').value,platform:$('draftPlatform').value,description:$('draftDescription').value,skus,images,sop:draft?.sop ?? $('sopText').value,status:'draft'};
+      if(workbench){result.workbench=structuredClone(workbench);Object.assign(result.workbench.app,{prodName:result.title,prodDesc:result.description,sopText:result.sop});}
+      return result;
     };
     async function save() {
       const result=await api('/api/drafts',read());
       const persisted=(await api('/api/drafts')).find(v=>v.id===result.id);
       if(!persisted || persisted.updatedAt!==result.updatedAt) throw new Error('保存后的草稿未能重新读取');
-      currentDraft=persisted;notify('草稿已保存并重新读取核对');return persisted;
+      window.TaobaoActiveDraftId=persisted.id;currentDraft=persisted;notify('草稿已保存并重新读取核对');return persisted;
     }
     $('draftForm').onsubmit=async event=>{event.preventDefault();try {await save();$('draftError').textContent='已保存 · 未发布';}catch(error){$('draftError').textContent=error.message;}};
     $('draftExport').onclick=async()=>{try {const saved=await save();await exportDraft(saved);}catch(error){$('draftError').textContent=error.message;}};
@@ -231,7 +269,8 @@
       if(!drafts.length) $('draftCards').innerHTML='<p class="local-muted" style="margin-top:24px">尚未保存草稿。可以先完善产品资料，再添加生成图片。</p>';
       for(const draft of drafts) {
         const card=document.createElement('article');card.className='local-card';
-        card.innerHTML=`<div class="local-head"><strong>${escape(draft.title)}</strong><span class="local-pill">草稿 · 未发布</span></div><p class="local-muted">${escape(draft.platform)} · ${draft.skus.length} 个 SKU · ${draft.images.length} 张图片 · ${escape(new Date(draft.updatedAt).toLocaleString('zh-CN'))}</p><div class="local-row"><button data-edit>打开草稿</button><button data-export>导出 ZIP</button></div>`;
+        card.innerHTML=`<div class="local-head"><strong>${escape(draft.title)}</strong><span class="local-pill">草稿 · 未发布</span></div><p class="local-muted">${escape(draft.platform)} · ${draft.images.length} 张图片 · ${escape(new Date(draft.updatedAt).toLocaleString('zh-CN'))}</p><div class="local-row">${draft.workbench?'<button class="primary" data-restore>继续编辑</button>':''}<button data-edit>查看资料</button><button data-export>导出 ZIP</button></div>`;
+        card.querySelector('[data-restore]')?.addEventListener('click',async event=>{event.currentTarget.disabled=true;try{await window.TaobaoDrafts.restore(draft.id);dialog.close();}catch(error){notify(error.message,true);event.currentTarget.disabled=false;}});
         card.querySelector('[data-edit]').onclick=()=>{dialog.close();openDraftEditor(draft);};
         card.querySelector('[data-export]').onclick=()=>exportDraft(draft).catch(e=>notify(e.message,true));
         $('draftCards').appendChild(card);

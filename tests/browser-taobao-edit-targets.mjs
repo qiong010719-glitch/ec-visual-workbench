@@ -1,0 +1,45 @@
+// Real local UI + local server, only fixture image generation. No paid calls.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import sharp from 'sharp';
+import {createWorkbench,root} from '../src/server.mjs';
+const {chromium}=await import(process.env.PLAYWRIGHT_MODULE_URL||'playwright');
+const directory=fs.mkdtempSync(path.join(os.tmpdir(),'tb-edit-target-ui-'));
+const fixture=await sharp({create:{width:300,height:300,channels:3,background:'#b8c1c6'}}).png().toBuffer();
+const calls=[],requests=[],errors=[],external=[];
+const app=createWorkbench({dataDirectory:directory,configuration:{},provider:async payload=>{calls.push(payload);return fixture;},researchOptions:{client:{configured:false}}});
+await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));const base='http://127.0.0.1:'+app.server.address().port;
+const context=await chromium.launchPersistentContext(path.join(directory,'browser-profile'),{channel:'msedge',headless:true,viewport:{width:1500,height:1200}});
+await context.addInitScript(()=>{localStorage.setItem('aplus_newbie_tour_v1','true');localStorage.setItem('hyrule_result_tour_done','true');});
+await context.route('**/*',route=>{const req=route.request(),url=new URL(req.url());if(url.origin!==base&&!['blob:','data:'].includes(url.protocol)){external.push(url.origin);return route.abort();}if(url.pathname==='/api/inpaint'&&req.method()==='POST')requests.push(req.postDataJSON());return route.continue();});
+const page=context.pages()[0]||await context.newPage();page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(30000);page.setDefaultNavigationTimeout(60000);
+try{
+  await page.goto(base,{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>window.TaobaoEditTargets&&typeof __idbRestored!=='undefined'&&__idbRestored);
+  await page.locator('#nav-edit').click();await page.locator('[data-edit-target="subject"]').click();
+  assert.match(await page.locator('#editMatLabel').textContent(),/人物或动物参考图/);
+  await page.locator('#editRunBtn').click();assert.equal(requests.length,0);assert.match(await page.locator('#editStatus').textContent(),/先上传要编辑的底图/);
+  await page.locator('#editBaseInput').setInputFiles({name:'base.png',mimeType:'image/png',buffer:fixture});
+  await page.locator('#editMatInput').setInputFiles({name:'subject.png',mimeType:'image/png',buffer:fixture});
+  await page.waitForFunction(()=>editBase&&editMaterials.length===1&&!editBusy);
+  await page.locator('#editPrompt').fill('仅把现有角色替换成参考中的动物');await page.locator('#editRunBtn').click();
+  await page.waitForFunction(()=>!editBusy&&editHistory.length===1);
+  assert.equal(requests[0].edit_target,'subject');assert.equal(requests[0].edit_has_base,true);
+  assert.match(calls[0].prompt,/后续图片只定义要替换的人物或动物/);
+  assert.doesNotMatch(calls[0].prompt,/其后的参考图是本品素材/);
+  const subjectTask=Object.values(app.store.state.tasks).find(t=>t.taskId===requests[0].task_id);
+  assert.deepEqual(subjectTask.referenceRoles.map(r=>r.role),['edit-base','replacement-subject']);
+  await page.locator('[data-edit-target="scene"]').click();assert.match(await page.locator('#editMatLabel').textContent(),/场景参考图/);
+  await page.locator('#editPrompt').fill('换成明亮展厅，保留产品和动物');await page.locator('#editRunBtn').click();
+  await page.waitForFunction(()=>!editBusy&&editHistory.length===2);
+  assert.equal(requests[1].edit_target,'scene');assert.match(calls[1].prompt,/背景结构、材质与景深至少三处明显变化/);
+  const sceneTask=Object.values(app.store.state.tasks).find(t=>t.taskId===requests[1].task_id);
+  assert.deepEqual(sceneTask.referenceRoles.map(r=>r.role),['edit-base','scene-reference']);
+  await page.locator('[data-edit-target="free"]').click();assert.equal(await page.locator('#editReplaceCol').isVisible(),false);
+  await page.locator('[data-edit-target="product"]').click();assert.equal(await page.locator('#editReplaceCol').isVisible(),true);
+  const unrelated=await page.evaluate(()=>prepareTaobaoEditPayload({slot_idx:0,prompt:'仅清除烙印文字'}));assert.equal(unrelated.edit_target,undefined);
+  assert.equal(calls.length,2);assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
+  const output=path.join(root,'tests/results/taobao-edit-targets');fs.mkdirSync(output,{recursive:true});await page.screenshot({path:path.join(output,'editor.png')});
+  const result={passed:true,checks:8,fixtureImageCalls:calls.length,realImageCalls:0,errors,external};fs.writeFileSync(path.join(output,'report.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
+}finally{await context.close();app.server.closeAllConnections();await new Promise(resolve=>app.server.close(resolve));fs.rmSync(directory,{recursive:true,force:true});}

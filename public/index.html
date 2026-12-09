@@ -5,7 +5,6 @@
     <script src="/local/bridge.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AUPlus 电商视觉工作台 · 本地复刻</title>
-    <script src="vendor/tailwindcss-play.js"></script>
     <script src="vendor/Tone.js"></script>
     <script src="vendor/jszip.min.js"></script>
     <script src="vendor/html2canvas.min.js"></script>
@@ -15,6 +14,10 @@
     <script src="vendor/driver.js.iife.js"></script>
 
     <link rel="stylesheet" href="/original/original-01.css">
+    <link rel="stylesheet" href="/local/service-settings.css">
+    <link rel="stylesheet" href="/local/video-studio.css">
+    <link rel="stylesheet" href="/local/taobao-video.css">
+    <link rel="stylesheet" href="/vendor/workbench-utilities.css">
 </head>
 <body class="custom-scrollbar antialiased">
 <!-- ── 桌面壁纸层（Aqua Glass 主题） ── -->
@@ -657,11 +660,54 @@
             <div id="nav-notes" class="category-icon" data-label="图库" title="快速 / 大师模式的生成结果" onclick="switchView('adventure-log', this)"><svg width="45" height="45" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div>
             <div id="nav-ultra" class="category-icon" data-label="极速" onclick="switchView('ultra-log', this)" title="极速飙车模式的生成结果"><svg width="45" height="45" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></div>
             <div id="nav-edit" class="category-icon" data-label="编辑" onclick="switchView('edit-studio', this)" title="编辑模式：保留风格、替换产品"><svg width="45" height="45" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg></div>
-            <div id="nav-rating" class="category-icon" data-label="评价" onclick="showRatingModal()" title="评价本次生成，帮助模型进步"><svg width="45" height="45" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg></div>
-            <div id="nav-partners" class="category-icon" data-label="合作" onclick="switchView('partners', this)" title="更多好产品 · 合作展示"><svg width="45" height="45" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="M7 4v16M17 4v16M2 9h5M2 15h5M17 9h5M17 15h5"/></svg><span class="partner-dot" id="partnerDot"></span></div>
+            <button type="button" id="nav-videos" class="category-icon" data-label="AI视频" onclick="switchView('videos', this)" title="AI 视频：固定模特、分镜与成片" aria-label="AI 视频"><svg width="45" height="45" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="3"/><path d="m16 10 5-3v10l-5-3zM8 9l4 3-4 3z"/></svg></button>
+            <button type="button" id="nav-settings" class="category-icon" data-label="设置" onclick="switchView('settings', this)" title="设置：管理四类服务密钥" aria-label="设置"><svg width="45" height="45" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m9.5 3-.7 2.4-2.4 1-.2-.1-2.2-.5-2 3.4 1.6 1.8.3 2.6L2.3 15l2 3.5 2.4-.5 2.1 1L9.5 21h5l.7-2.2 2.1-1 2.4.5 2-3.5-1.6-1.4.3-2.6L22 9l-2-3.4-2.4.6-2.4-1L14.5 3z"/><circle cx="12" cy="12" r="3.5"/></svg></button>
         </nav>
 
         <div class="main-content">
+            <section id="view-videos" class="hidden taobao-video-view custom-scrollbar" aria-label="AI 视频工作台"></section>
+            <section id="view-settings" class="service-settings-view custom-scrollbar hidden" aria-labelledby="serviceSettingsTitle">
+                <div class="service-settings-content">
+                    <header class="service-settings-header">
+                        <span class="service-settings-eyebrow">服务密钥</span>
+                        <h1 id="serviceSettingsTitle">设置</h1>
+                        <p>管理生图、文字、视频和链接分析的服务密钥。</p>
+                    </header>
+                    <div class="service-settings-hint">
+                        <strong>请在对应的网站获取对应的密钥</strong>
+                        <p>文字生成、图片生成、视频生成和链接抓取的服务地址、模型及调用方式由网站内置，用户无法修改。你只需要填写对应的密钥。</p>
+                    </div>
+                    <form id="serviceKeysForm" autocomplete="off">
+                        <div class="service-key-grid">
+                            <section class="service-key-card">
+                                <div class="service-key-heading"><label for="serviceImageKey">生图密钥</label><span data-secret-status="SUANZHOU_IMAGE_API_KEY">读取中</span></div>
+                                <p>算舟 · 用于商品图片生成与编辑</p>
+                                <input id="serviceImageKey" name="SUANZHOU_IMAGE_API_KEY" type="password" maxlength="4000" autocomplete="new-password" spellcheck="false" placeholder="填写生图密钥" aria-describedby="serviceKeyHelp">
+                            </section>
+                            <section class="service-key-card">
+                                <div class="service-key-heading"><label for="serviceTextKey">文字密钥</label><span data-secret-status="PLANNER_API_KEY">读取中</span></div>
+                                <p>算舟 · 用于文字构思与生成</p>
+                                <input id="serviceTextKey" name="PLANNER_API_KEY" type="password" maxlength="4000" autocomplete="new-password" spellcheck="false" placeholder="填写文字密钥" aria-describedby="serviceKeyHelp">
+                            </section>
+                            <section class="service-key-card">
+                                <div class="service-key-heading"><label for="serviceVideoKey">视频密钥</label><span data-secret-status="VIDEO_API_KEY">读取中</span></div>
+                                <p>算舟 · 用于 AI 视频生成，请到 <a href="https://api.suanzhou.vip/" target="_blank" rel="noopener noreferrer">算舟网站</a>获取视频密钥</p>
+                                <input id="serviceVideoKey" name="VIDEO_API_KEY" type="password" maxlength="4000" autocomplete="new-password" spellcheck="false" placeholder="填写视频密钥" aria-describedby="serviceKeyHelp">
+                            </section>
+                            <section class="service-key-card">
+                                <div class="service-key-heading"><label for="serviceLinkKey">链接分析密钥</label><span data-secret-status="APIFY_API_TOKEN">读取中</span></div>
+                                <p>Apify · 用于商品链接抓取</p>
+                                <input id="serviceLinkKey" name="APIFY_API_TOKEN" type="password" maxlength="4000" autocomplete="new-password" spellcheck="false" placeholder="填写 Apify API Token" aria-describedby="serviceKeyHelp">
+                            </section>
+                        </div>
+                        <div class="service-settings-footer">
+                            <p id="serviceKeyHelp">密钥使用当前 Windows 账户加密保存在本机，不回显。留空表示保留已保存的密钥；填写新密钥后保存即可替换。</p>
+                            <div class="service-settings-actions"><button type="button" id="reloadServiceKeys">重新读取状态</button><button type="submit" id="saveServiceKeys" disabled>保存密钥</button></div>
+                        </div>
+                        <p id="serviceKeysStatus" role="status" aria-live="polite">打开设置后读取密钥状态。</p>
+                    </form>
+                </div>
+            </section>
             <section id="view-dashboard" class="dashboard-view">
                 <header class="ws-header">
                     <div class="ws-title-wrap">
@@ -879,7 +925,7 @@
                                         可以不高清、不精致（Agent 会重新打光、渲染材质），但<strong class="text-white">细节必须看得清</strong>——拍糊了 AI 只能瞎猜。<strong class="text-white">只传 1 张最能代表整体外观的</strong>（系统只取第 1 张当保真锚点），其他角度请放到对应分类。<br><br>
                                         <strong class="text-white">3. 别指望一张图让 AI 脑补全部</strong><br>
                                         AI 不会凭空造出你没给的细节。偶尔成功只是因为那个品类在模型里见得多而已。<br><br>
-                                        <strong class="text-white">4. 最多 8 张，大小不限</strong><br>
+                                        <strong class="text-white">4. 不设固定张数上限，自动压缩</strong><br>
                                         系统会自动压缩到最适合 AI 识别的尺寸，手机直拍的大图直接传即可。
                                     </div>
                                 </div>
@@ -888,10 +934,10 @@
                                     <button onclick="dismissNewbie()" class="px-3 py-1 rounded border border-zonai-yellow text-zonai-yellow text-[10px] hover:bg-zonai-yellow hover:text-black transition">我已了解</button>
                                 </div>
                             </h3>
-                            <span class="text-[10px] text-zonai-teal/60 font-mono tracking-widest" id="uploadCountIndicator">0/8</span>
+                            <span class="text-[10px] text-zonai-teal/60 font-mono tracking-widest" id="uploadCountIndicator">0 张</span>
                         </div>
                         
-                       <p class="text-[13px] font-semibold mb-1 shrink-0" style="color: var(--text-2);">图片最多 8 张，大小不限（系统自动压缩，不影响识别）。点击格子或直接拖拽图片传入。</p>
+                       <p class="text-[13px] font-semibold mb-1 shrink-0" style="color: var(--text-2);">参考图不设固定张数上限（系统自动压缩）。点击格子或直接拖拽图片传入。</p>
 
                         <input type="file" id="hiddenFileInput" multiple accept="image/*" class="hidden" onchange="handleDirectUpload(this)">
                         
@@ -971,7 +1017,7 @@
                 <div class="results-side flex flex-col relative z-20">
                     <header class="mb-6">
                         <h2 class="text-6xl text-sheikah-blue italic game-title tracking-widest">快速模式与大师模式</h2>
-                        <p class="text-zonai-yellow font-black text-sm mt-2 tracking-wide animate-pulse">⚡ 重绘单张图片 = 2点</p>
+                        <p class="text-zonai-yellow font-black text-sm mt-2 tracking-wide animate-pulse">重绘前可确认需求，费用以生成服务实际账单为准</p>
                         <span class="text-[10px] text-sheikah-blue/40 block mt-4 uppercase tracking-[0.4em] font-mono">生成记录</span>
                     </header>
                     <div id="progressStatus" class="flex-grow status-box-enhanced font-mono text-xs space-y-4">
@@ -987,7 +1033,7 @@
 </div>
                         <div class="mt-4 pt-4 border-t border-sheikah-blue/20 text-[#00FF00] flex items-start gap-2 animate-[pulse_2s_ease-in-out_infinite]" style="">
     <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
-    <span class="text-[10px] leading-relaxed font-['PingFang SC'] tracking-wide">请等待所有图片加载完毕后再进行重绘或编辑，以免截图失败影响评价系统。</span>
+    <span class="text-[10px] leading-relaxed font-['PingFang SC'] tracking-wide">图片加载后即可查看、编辑或下载；加载失败可重试，不会重新生成图片。</span>
 </div>
                     </div>
                     <div class="master-sword-container"><img src="Weapon_Sword_070.png" id="staticSword" onerror="this.style.display='none'"></div>
@@ -1104,7 +1150,7 @@
                 <!-- 右：素材 + 指令 + 结果 -->
                 <div class="flex-grow flex flex-col gap-4 z-10 overflow-y-auto custom-scrollbar pr-2">
                     <div class="p-4 bg-black/40 border border-zonai-yellow/40 rounded-xl">
-                        <label id="editMatLabel" class="text-xs text-zonai-yellow font-mono tracking-widest block mb-2">① 产品素材图 <span class="text-white/40">(最多4张，产品替换必备)</span></label>
+                        <label id="editMatLabel" class="text-xs text-zonai-yellow font-mono tracking-widest block mb-2">① 产品素材图 <span class="text-white/40">(不限张数，产品替换必备)</span></label>
                         <div id="editMatList" class="flex flex-wrap gap-2 mb-2"></div>
                         <button id="editMatAddBtn" onclick="document.getElementById('editMatInput').click()" class="action-mini-btn w-full py-2">📎 添加正确的产品素材图（多角度更稳）</button>
                         <input type="file" id="editMatInput" accept="image/*" multiple class="hidden" onchange="editHandleMaterials(this.files)">
@@ -1315,7 +1361,6 @@
         <button id="tipCenterClose" type="button">知道了</button>
     </div>
 </div>
-<script src="/original/original-07.js"></script>
 
 <div id="fieldEditorModal" class="fe-overlay">
     <div class="fe-box" id="feBox">
@@ -1347,15 +1392,12 @@
 
 <!-- ========== 聚光灯（鼠标光源） ========== -->
 <div id="spotlightLayer"></div>
-<script src="/original/original-10.js"></script>
 
 
 <!-- ========== v8 交互动效：揭幕显影 / 3D 微倾 / 磁吸上传 / SOP 打字机 ========== -->
-<script src="/original/original-11.js"></script>
 
 
 <!-- ========== 拖放吸收特效 ========== -->
-<script src="/original/original-12.js"></script>
 
 
 <!-- ========== 壁纸引导提示 ========== -->
@@ -1373,6 +1415,19 @@
 <script src="/local/taobao-layout.js"></script>
 <script src="/local/taobao-files.js"></script>
 <script src="/local/taobao-shell.js"></script>
+<script src="/local/taobao-edit-targets.js"></script>
+<script src="/local/taobao-benchmarks.js"></script>
+<script src="/local/taobao-model.js"></script>
+<script src="/local/taobao-drafts.js"></script>
+<link rel="stylesheet" href="/local/taobao-design-controls.css">
+<script src="/local/taobao-design-controls.js"></script>
+<link rel="stylesheet" href="/local/image-output-editor.css">
+<script src="/local/image-output-editor.js"></script>
+<script src="/local/service-settings.js"></script>
+<script src="/local/video-studio.js"></script>
+<script src="/local/taobao-video.js"></script>
+<link rel="stylesheet" href="/local/workbench-motion.css">
+<script src="/local/workbench-motion.js"></script>
 </body>
 </html>
 

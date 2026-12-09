@@ -25,8 +25,14 @@ export class Store {
     fs.renameSync(temporary, this.file);
   }
   task(key, patch) {
+    const existed = Object.hasOwn(this.state.tasks, key), previous = this.state.tasks[key];
     this.state.tasks[key] = {...this.state.tasks[key], ...patch, updatedAt: new Date().toISOString()};
-    this.save();
+    try {this.save();}
+    catch (error) {
+      if (existed) this.state.tasks[key] = previous;
+      else delete this.state.tasks[key];
+      throw error;
+    }
     return this.state.tasks[key];
   }
 }
