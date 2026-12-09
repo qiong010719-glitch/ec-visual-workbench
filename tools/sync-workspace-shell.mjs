@@ -6,12 +6,15 @@ import {fileURLToPath} from 'node:url';
 // This also updates an already running desktop server, without restarting user tasks.
 const root=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const fragment=fs.readFileSync(path.join(root,'public/local/workspace-shell.html'),'utf8').trim().replace(/^<!--[^]*?-->\s*/,'');
-const pages=['index.html','workspace.html','sourcing.html','merchant.html','temu-listings.html','platform-listings.html','cockpit.html','free-sourcing.html','listing-workflow.html'];
+const pages=['index.html','workspace.html','sourcing.html','merchant.html','temu-listings.html','platform-listings.html','cockpit.html','free-sourcing.html','listing-workflow.html','rongyue-dashboard.html'];
 const bootstrap='<script src="/local/workspace-appearance.js"></script><script src="/local/workspace-notice.js"></script>';
-const styles='<link rel="stylesheet" href="/local/workspace-shell.css"><link rel="stylesheet" href="/local/workspace-glass-business.css" data-glass-business><link rel="stylesheet" href="/local/workspace-notice.css">';
+const shellStyles='<link rel="stylesheet" href="/local/workspace-shell.css">';
+const businessStyles='<link rel="stylesheet" href="/local/workspace-glass-business.css" data-glass-business>';
+const noticeStyles='<link rel="stylesheet" href="/local/workspace-notice.css">';
 const check=process.argv.includes('--check');
 for(const name of pages){
   const file=path.join(root,'public',name),original=fs.readFileSync(file,'utf8');
+  const styles=shellStyles+(name==='rongyue-dashboard.html'?'':businessStyles)+noticeStyles;
   let html=original.replace(/<html\b([^>]*)>/i,(_tag,attributes)=>{
     const classes=/\bclass="([^"]*)"/.exec(attributes);
     const names=new Set((classes?.[1]||'').split(/\s+/).filter(Boolean));names.add('workspace-shell-enabled');

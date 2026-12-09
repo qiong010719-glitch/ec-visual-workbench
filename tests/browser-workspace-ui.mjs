@@ -7,6 +7,7 @@ import {chromium} from 'playwright';
 // UI-only fixture: no model, real account, source folder or ERP is contacted.
 const root=path.resolve('public'),pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1kAAAAASUVORK5CYII=','base64');
 const media={url:'/media/fixture.png',filename:'frame.png'},writes=[],errors=[];
+const navigationPaths=['/cockpit.html','/rongyue-dashboard.html','/products','/sourcing','/content','/listings?mode=images','/tasks','/settings'];
 const state={revision:1,context:{revision:1,productId:'p1',platform:'amazon',storeKey:'',erpKey:''},platforms:[{id:'amazon'},{id:'temu'}],stores:[{key:'temu-ca',name:'加拿大店',expectedSite:'加拿大站',platform:'temu',erpKey:'erp1',executionSupported:true},{key:'amazon-us',name:'亚马逊美国店',expectedSite:'美国站',platform:'amazon',erpKey:'erp1',executionSupported:false}],products:[{id:'p1',name:'实木相框',description:'8 × 10 英寸，保留实木纹理',images:[media],versions:[{id:'v-a',platform:'amazon',status:'completed',images:[media,media],createdAt:'2026-11-19T02:00:00Z'},{id:'v-t',platform:'temu',status:'completed',images:[media],createdAt:'2026-11-19T03:00:00Z'}]}],tasks:[{id:'t1',title:'相框主图',type:'单品设计',platform:'amazon',status:'completed',productId:'p1',url:'/content?product=p1&platform=amazon',createdAt:'2026-11-19T02:00:00Z'},{id:'t2',title:'图片裂变',type:'图片裂变',platform:'temu',status:'running',url:'/listings?mode=images'},{id:'t3',title:'待核对批次',type:'店铺上架',platform:'temu',status:'attention',url:'/listings?mode=images'}]};
 let nextId=1,conflictNext=false;
 const shell=html=>html.replace('</head>','<link rel="stylesheet" href="/local/workspace-shell.css"><script src="/local/workspace-shell.js" defer></script></head>');
@@ -47,7 +48,7 @@ const idle=()=>page.waitForFunction(()=>!document.getElementById('contentPlatfor
 try {
   await page.goto(base+'/content?product=p1&platform=amazon');
   await page.locator('#contentPage:not([hidden])').waitFor();
-  assert.deepEqual(await page.locator('.workbench-nav a').evaluateAll(links=>links.map(link=>link.getAttribute('href'))),['/cockpit.html','/products','/sourcing','/content','/listings?mode=images','/tasks','/settings']);
+  assert.deepEqual(await page.locator('.workbench-nav a').evaluateAll(links=>links.map(link=>link.getAttribute('href'))),navigationPaths);
   assert.equal(await page.locator('.workbench-nav a[aria-current="page"]').getAttribute('href'),'/content');
   assert.equal(await page.inputValue('#contentPlatform'),'amazon');
   assert.deepEqual(await page.locator('#contentStore option').allTextContents(),['暂不关联店铺','亚马逊美国店 · 美国站']);
@@ -137,7 +138,7 @@ try {
   await page.goto(base+'/design');await page.locator('.workspace-shell').waitFor();assert.equal(await page.locator('#macTitlebar').count(),1);assert.equal(await page.locator('.purah-pad .main-content').count(),1);assert.equal(await page.evaluate(()=>getComputedStyle(document.body).paddingTop),'0px');
   await page.setViewportSize({width:390,height:844});await page.goto(base+'/content');await page.locator('#contentPage:not([hidden])').waitFor();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),'mobile content must not overflow horizontally');
-  assert.equal(await page.locator('.workbench-nav a').count(),7);
+  assert.equal(await page.locator('.workbench-nav a').count(),navigationPaths.length);
   state.products=[];state.context={...state.context,productId:'',platform:'amazon',storeKey:'',erpKey:'',revision:state.context.revision+1};
   await page.goto(base+'/content');await page.locator('#contentPage:not([hidden])').waitFor();assert.equal(await page.isEnabled('#startSingleDesign'),true);
   await page.click('#startSingleDesign');await page.waitForURL('**/design?platform=amazon');

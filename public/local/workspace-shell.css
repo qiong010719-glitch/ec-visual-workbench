@@ -107,7 +107,8 @@ html.workspace-shell-enabled .workspace-shell .ws-shell-menu-toggle {display:non
   html.workspace-shell-enabled .workspace-shell .workbench-nav a {min-height:40px;padding-top:8px;padding-bottom:8px}
   .workspace-shell .ws-shell-bottom {padding-top:14px}.workspace-shell .ws-shell-platforms {padding-bottom:12px}
 }
-@media(max-height:580px) and (min-width:761px) {.workspace-shell .ws-shell-menu {overflow-y:auto}.workspace-shell .ws-shell-bottom {margin-top:18px}}
+@media(min-width:761px) {.workspace-shell .ws-shell-menu {overflow-y:auto}}
+@media(max-height:580px) and (min-width:761px) {.workspace-shell .ws-shell-bottom {margin-top:18px}}
 @media(max-width:760px) {
   html.workspace-shell-enabled {--shell-left:0px;--workbench-header-height:0px}
   html.workspace-shell-enabled body {padding:0 12px;display:block}

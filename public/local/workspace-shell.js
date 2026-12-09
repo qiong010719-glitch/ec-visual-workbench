@@ -3,6 +3,7 @@
   'use strict';
   const icons = {
     overview:'<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M14 17.5h7m-3.5-3.5v7"/>',
+    dashboard:'<path d="M3 3v18h18M7 16v-3m5 3V6m5 10v-6"/>',
     products:'<path d="m12 3 9 5-9 5-9-5Zm-9 5v9l9 5 9-5V8M12 13v9M7.5 5.5l9 5"/>',
     sourcing:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5m-13-10h5m-2.5-2.5v5"/>',
     content:'<path d="m13 3 1.8 5.2L20 10l-5.2 1.8L13 17l-1.8-5.2L6 10l5.2-1.8ZM5 15l1 3 3 1-3 1-1 3-1-3-3-1 3-1ZM20 2v4m-2-2h4"/>',
@@ -16,6 +17,7 @@
   const icon = name => '<svg viewBox="0 0 24 24" aria-hidden="true">' + icons[name] + '</svg>';
   const entries = [
     {id:'overview',label:'工作台总览',url:'/cockpit.html'},
+    {id:'dashboard',label:'经营看板',url:'/rongyue-dashboard.html'},
     {id:'products',label:'商品库',url:'/products'},
     {id:'sourcing',label:'选品与采集',url:'/sourcing'},
     {id:'content',label:'内容制作',url:'/content'},
@@ -26,6 +28,7 @@
   function activeEntry() {
     const path = location.pathname.replace(/\/+$/, '') || '/';
     if (path === '/cockpit.html') return 'overview';
+    if (path === '/rongyue-dashboard.html') return 'dashboard';
     if (path === '/products') return 'products';
     if (path === '/sourcing/listing' || path === '/listing-workflow.html') return 'listings';
     if (path === '/sourcing' || path === '/sourcing/free' || path === '/free-sourcing.html') return 'sourcing';
@@ -36,7 +39,7 @@
   }
   function mount() {
     document.documentElement.classList.add('workspace-shell-enabled');
-    if (!document.querySelector('link[data-glass-business]')) {
+    if (!document.body.classList.contains('rongyue-dashboard-page') && !document.querySelector('link[data-glass-business]')) {
       const styles = document.createElement('link'); styles.rel = 'stylesheet'; styles.href = '/local/workspace-glass-business.css'; styles.dataset.glassBusiness = ''; document.head.append(styles);
     }
     let header = document.querySelector('header.workbench-header');
