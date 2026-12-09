@@ -1,54 +1,68 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
 import { connectOpenBitProfile } from './lib/open-bit-profile.mjs';
+import { readShopeeProducts } from './lib/shopee-products.mjs';
 
-const profile = process.argv[2] || 'Shopee-店铺2';
 const listUrl = 'https://seller.scs.shopee.cn/product/item/list';
-const limit = 10;
 
-async function readFirstPage(page) {
-  await page.goto(listUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
-  const pager = page.locator('.ssc-pagination:visible');
-  try {
-    await pager.locator('.pager-item.active').filter({ hasText: /^\s*1\s*$/ }).waitFor({ timeout: 25000 });
-  } catch (error) {
-    throw new Error('无法确认「我的商品」第一页，请检查此环境的商家登录状态和商品列表。', { cause: error });
-  }
-
-  const totalLabel = await pager.locator('.total-container').innerText();
-  const match = totalLabel.match(/共\s*([\d,]+)\s*条/);
-  if (!match) throw new Error('无法识别商品列表的总条数');
-  const total = Number(match[1].replaceAll(',', ''));
-  const count = Math.min(limit, total);
-  const cards = page.locator('tr.ssc-table-row .product-item .basic-info-text:visible');
-  if (count > 0) await cards.nth(count - 1).waitFor({ timeout: 15000 });
-  const products = await cards.evaluateAll((nodes, count) => nodes.slice(0, count).map(node => {
-    const value = selector => node.querySelector(selector)?.innerText.trim() || '';
-    const productId = node.innerText.match(/Seller Product ID\s*[:：]\s*(\S+)/i)?.[1];
-    return {
-      productId, name: value('.basic-title'), priceText: value('.basic-content-name'),
-      category: value('.basic-content-category'),
-    };
-  }), count);
-  if (products.length !== count || products.some(p => !p.productId || !p.name) ||
-      new Set(products.map(p => p.productId)).size !== count) {
-    throw new Error('商品行缺失、编号重复或标题为空，本次读取无效');
-  }
-  return { profile, capturedAt: new Date().toISOString(), total, products };
-}
-
-async function main() {
+async function collect(profile, allPages) {
   const browser = await connectOpenBitProfile(profile);
   try {
     const [context] = browser.contexts();
-    // 在同一个已登录环境内重新加载第一页，保留卖家原来的筛选和浏览位置。
+    // 使用同一环境的新标签页，卖家当前的筛选和浏览位置会保留。
     const page = await context.newPage();
     try {
-      console.log(JSON.stringify(await readFirstPage(page), null, 2));
+      await page.goto(listUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      const result = await readShopeeProducts(page, {
+        allPages,
+        onProgress({ pageNumber, pageCount, readCount, total }) {
+          if (allPages && (pageNumber % 10 === 0 || pageNumber === pageCount)) {
+            console.error(`已读取 ${pageNumber}/${pageCount} 页，累计 ${readCount}/${total} 件商品`);
+          }
+        },
+      });
+      return { profile, capturedAt: new Date().toISOString(), ...result };
     } finally {
       await page.close();
     }
   } finally {
     await browser.close();
   }
+}
+
+async function saveResult(fileName, json) {
+  const target = path.resolve(fileName);
+  const directory = path.dirname(target);
+  await mkdir(directory, { recursive: true });
+  const temporary = path.join(directory, `.${path.basename(target)}.${randomUUID()}.tmp`);
+  try {
+    await writeFile(temporary, json, { encoding: 'utf8', flag: 'wx' });
+    await rename(temporary, target);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+  return target;
+}
+
+async function main() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: { all: { type: 'boolean', default: false }, output: { type: 'string' } },
+  });
+  if (positionals.length > 1 || values.output?.trim() === '') {
+    throw new Error('用法：node tools/read-shopee-products.mjs [窗口名称] [--all] [--output 文件路径]');
+  }
+  const profile = positionals[0] ?? 'Shopee-店铺2';
+  const result = await collect(profile, values.all);
+  const json = JSON.stringify(result, null, 2);
+  if (values.output === undefined) {
+    console.log(json);
+    return;
+  }
+  const target = await saveResult(values.output, json + '\n');
+  console.log(`已保存 ${result.products.length} 件商品，共读取 ${result.pagesRead} 页，文件位于 ${target}`);
 }
 
 main().catch(error => {
