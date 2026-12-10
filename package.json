@@ -1,6 +1,6 @@
 {
   "name": "ec-visual-workbench-local",
-  "version": "1.0.13",
+  "version": "1.0.14",
   "private": true,
   "type": "module",
   "main": "desktop/main.mjs",

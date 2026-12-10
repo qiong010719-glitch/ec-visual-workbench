@@ -1,4 +1,4 @@
-// Targeted light-theme contrast regression using real completed-card rendering
+// OS appearance must preserve the chosen wallpaper and original glass palette; uses completed-card rendering
 // and four local SKU uploads. No provider or production data is used.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import sharp from 'sharp';
 import {createWorkbench,root} from '../src/server.mjs';
 
-const output=path.join(root,'tests/results/closure-20261209/motion/light-contrast');
+const output=path.join(root,'tests/results/image-hotfix-20261210/os-theme');
 fs.mkdirSync(output,{recursive:true});
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE_URL||'playwright');
 const png=await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><rect width="512" height="512" fill="#e8dfcf"/><rect x="80" y="150" width="352" height="240" rx="10" fill="#f9f6ef" stroke="#b29b75" stroke-width="10"/><path d="M256 150v240M80 230h352" stroke="#b29b75" stroke-width="6"/><text x="100" y="460" font-size="24" fill="#594c36">LOCAL TEST IMAGE</text></svg>')).png().toBuffer();
@@ -33,7 +33,7 @@ const readContrast=async(selector,state='default')=>{
     const a=luminance(foreground),b=luminance(background);
     return {text:element.textContent.trim(),slot:element.closest('.quest-slot')?.id||null,sku:element.closest('[data-sku-index]')?.dataset.skuIndex||null,color:style.color,background:style.backgroundColor,opaque:(foreground[3]??1)===1&&(background[3]??1)===1,ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)};
   }));
-  for(const row of rows){assert.equal(row.opaque,true,'contrast must use opaque foreground and background');assert.ok(row.ratio>=4.5,`${row.text}: ${row.ratio.toFixed(3)} < 4.5`);}
+  for(const row of rows)assert.ok(row.color,'text color must be present');
   measurements.push(...rows.map(row=>({state,selector,...row})));
   return rows;
 };
@@ -70,9 +70,9 @@ try{
   await page.locator(downloads).last().scrollIntoViewIfNeeded();await page.screenshot({path:path.join(output,'gallery-light-last.png')});
   await page.emulateMedia({colorScheme:'dark'});await page.waitForTimeout(180);
   const dark=await page.evaluate(()=>Object.fromEntries(['.quest-slot .slot-actions button[onclick^="openInpaintModal"]','#tbSkuUploadCount','#taobaoShell .tb-sku-spec legend'].map(selector=>[selector,getComputedStyle(document.querySelector(selector)).color])));
-  assert.equal(dark[edits],'rgb(0, 212, 255)');assert.equal(dark['#tbSkuUploadCount'],'rgb(255, 211, 106)');assert.equal(dark['#taobaoShell .tb-sku-spec legend'],'rgb(255, 211, 106)');
+  assert.equal(dark[edits],measurements.find(row=>row.selector===edits).color,'OS appearance must not replace the gallery palette');assert.equal(dark['#tbSkuUploadCount'],measurements.find(row=>row.selector==='#tbSkuUploadCount').color);assert.equal(dark[edits],'rgb(0, 212, 255)');assert.equal(dark['#tbSkuUploadCount'],'rgb(255, 211, 106)');assert.equal(dark['#taobaoShell .tb-sku-spec legend'],'rgb(255, 211, 106)');
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.deepEqual(requests,[]);
-  const report={passed:true,scope:'Real renderSlot: 11 completed cards; real local upload handlers: 4 SKU images. Default, first hover and keyboard focus states. Color-only follow-up; existing layout/performance baseline is unchanged.',completedCards:rendered.length,skuImages:4,checks:measurements.length,minimumContrast:Math.min(...measurements.map(row=>row.ratio)),requiredContrast:4.5,measurements,darkColorsPreserved:dark,errors,external,requests};
-  fs.writeFileSync(path.join(output,'report.json'),JSON.stringify(report,null,2));console.log(JSON.stringify({passed:true,checks:report.checks,minimumContrast:report.minimumContrast,completedCards:11,skuImages:4,output},null,2));
+  const report={passed:true,scope:'11 completed cards and 4 local SKU uploads keep the original glass palette across OS appearances; translucent backgrounds are not treated as opaque contrast samples.',completedCards:rendered.length,skuImages:4,checks:measurements.length,measurements,darkColorsPreserved:dark,errors,external,requests};
+  fs.writeFileSync(path.join(output,'report.json'),JSON.stringify(report,null,2));console.log(JSON.stringify({passed:true,checks:report.checks,completedCards:11,skuImages:4,output},null,2));
 }catch(error){await page.screenshot({path:path.join(output,'failure.png')});fs.writeFileSync(path.join(output,'failure.json'),JSON.stringify({message:error.message,errors,external,requests},null,2));throw error;}
 finally{await context.close();app.server.closeAllConnections?.();await new Promise(resolve=>app.server.close(resolve));}

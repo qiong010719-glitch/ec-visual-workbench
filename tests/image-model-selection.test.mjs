@@ -99,6 +99,32 @@ test('an explicitly different upstream model is rejected instead of labeling its
   assert.equal(app.requests.length,1);
 });
 
+test('Image 2 accepts its Codex response name for generation and reference edits without changing the request',async t=>{
+  const app=await fixture(t,{respond:(_req,res)=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({model:'gpt-image-2-codex',data:[{b64_json:png.toString('base64')}]}));}});
+  const ref=app.saveImage(png);
+  for(const withReference of [false,true]){
+    const id='codex_alias_'+withReference;
+    await app.post('/api/generate',{model:image2,prompt:'产品图',...(withReference?{images:[ref]}:{}),firebase_tasks:[{taskId:id,slot:0}]});
+    const task=await app.settled(id);
+    assert.equal(task.status,'completed');assert.ok(task.imageUrl);
+    assert.equal(task.model,image2);assert.equal(task.providerModel,'gpt-image-2-codex');
+    const result=await fetch(app.base+task.imageUrl);assert.equal(result.status,200);
+    assert.deepEqual(Buffer.from(await result.arrayBuffer()),png);
+  }
+  assert.deepEqual(app.requests.map(r=>[r.model,r.path]),[[image2,'/images/generations'],[image2,'/images/edits']]);
+});
+
+test('the Codex response name cannot satisfy Sunburst and unknown suffixes are still rejected',async t=>{
+  for(const [requested,reported] of [[sunburst,'gpt-image-2-codex'],[image2,'gpt-image-2-other'],[image2,sunburst]]){
+    await t.test(requested+' / '+reported,async t=>{
+      const app=await fixture(t,{respond:(_req,res)=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({model:reported,data:[{b64_json:png.toString('base64')}]}));}});
+      await app.post('/api/generate',{model:requested,prompt:'产品图',firebase_tasks:[{taskId:'mismatch_alias',slot:0}]});
+      const task=await app.settled('mismatch_alias');
+      assert.equal(task.status,'failed');assert.equal(task.imageUrl,undefined);assert.match(task.error,/模型.*不一致/);assert.equal(app.requests.length,1);
+    });
+  }
+});
+
 test('a queued request retains its own model while another request chooses a different one',async t=>{
   let release;const gate=new Promise(r=>release=r);let calls=0;
   const app=await fixture(t,{configuration:{IMAGE_CONCURRENCY:'1'},respond:async(_req,res,body)=>{if(++calls===1)await gate;res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({model:body.model,data:[{b64_json:png.toString('base64')}]}));}});
