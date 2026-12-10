@@ -397,7 +397,7 @@ async function uploadImageToFirebase(dataUrl, filename) {
                 if (j && j.refunded > 0) {
                     if (typeof loadCredits === 'function') loadCredits();
                     if (typeof _showSimpleToast === 'function')
-                        _showSimpleToast(`已退回 ${j.refunded} 点（${note || '生成失败'}）`, '#FFD60A');
+                        _showSimpleToast(`已撤销 ${j.refunded} 个测试点数记录；实际费用以服务商账单为准`, '#FFD60A');
                 }
             } catch (e) { /* 退款失败不影响主流程，下次重试或人工补 */ }
         }
@@ -989,6 +989,7 @@ window.addEventListener('DOMContentLoaded', function () {
                 activeAgentTask: activeAgentTask,
                 lastAgentTaskId: lastAgentTaskId,
                 activeKieTasks: activeKieTasks,
+                localImageFailures: window.LocalImageTaskState?.capture() || null,
                 // 👑 核心修复1：强制把暗号写入本地硬盘，刷新绝对不会丢！
                 lastAgentTask: window._lastAgentTaskId || null,
                 // ★ 5 控制旋钮状态
@@ -1036,7 +1037,11 @@ window.addEventListener('DOMContentLoaded', function () {
                         btn.classList.toggle('mode-active', btn.dataset.mode === state.generationMode);
                     });
                 }
-                if (state.designScope) document.getElementById('designScope').value = state.designScope;
+                if (state.designScope) {
+                    const scopeEl = document.getElementById('designScope');
+                    if (state.designScope === 'custom' && ![...scopeEl.options].some(option => option.value === 'custom')) scopeEl.add(new Option('淘宝壳 · 主图 / SKU图 / 详情', 'custom'));
+                    scopeEl.value = state.designScope;
+                }
                 if (state.targetMarket) document.getElementById('targetMarket').value = state.targetMarket;
                 if (state.modelEthnicity && document.getElementById('modelEthnicity')) document.getElementById('modelEthnicity').value = state.modelEthnicity;
                 if (state.modelChoice === 'gpt-image-2-image-to-image') state.modelChoice = 'gpt-image-2';
@@ -2795,9 +2800,9 @@ function billNote(t) { return `<div class="bill-sub">${t}</div>`; }
                 ref.off();
                 requestRefund(taskId, '生成超时');
                 activeKieTasks = activeKieTasks.filter(t => t.slot !== slotIdx); saveAppState();
-                renderSlotFailure(slotIdx, '生成超时', `等待超过 ${Math.round(watchdogMsFor('image')/60000)} 分钟无响应<br>超时不消耗点数，可直接重试`, false);
+                renderSlotFailure(slotIdx, '生成超时', `等待超过 ${Math.round(watchdogMsFor('image')/60000)} 分钟无响应<br>结果尚未确认，请先核对服务账单，避免重复生成`, false);
                 if (!isInpaint && activeKieTasks.length === 0) {
-                    document.getElementById('logContent').innerHTML = "<span class='text-red-400'>本批次已结束（含超时槽位）。超时不扣点数，点槽位内的「重新生图」即可重试。</span>";
+                    document.getElementById('logContent').textContent = '本批次等待已结束，部分结果尚未确认。费用以服务商账单为准；请先核对原任务，避免重复生成。';
                 }
             });
 
@@ -2818,7 +2823,7 @@ function billNote(t) { return `<div class="bill-sub">${t}</div>`; }
                     clearWatchdog('img:' + taskId);
                     requestRefund(taskId, '生成失败');
                     activeKieTasks = activeKieTasks.filter(t => t.slot !== slotIdx); saveAppState();
-                    renderSlotFailure(slotIdx, '生成失败', '⚡ 接口抽风导致的失败不消耗点数', false); ref.off();
+                    renderSlotFailure(slotIdx, '生成失败', '未收到有效图片，费用以服务商账单为准。', false); ref.off();
 
                     // ⛑️ Bug E 修复：失败也算"这一槽完成了"——本批次全部 settled 时也要触发自动截图，否则一批里最后一张失败永远卡死
                     if (!isInpaint && activeKieTasks.length === 0) {
@@ -3043,6 +3048,7 @@ function billNote(t) { return `<div class="bill-sub">${t}</div>`; }
             const strictReq = document.getElementById('strictReq').value;
             const scope = document.getElementById('designScope').value;
             const generationMode = document.getElementById('generationMode').value;
+            const isUltra = generationMode === 'ultra_fast';
 
             // 🚀 极速狂飙模式：跳过"一键构思"步骤，主按钮直接走 ultra 路径生图
             // (满版生成走 summonAgent 的 ultra 分支；单图重绘继续走下方 /api/generate
@@ -3072,7 +3078,10 @@ function billNote(t) { return `<div class="bill-sub">${t}</div>`; }
             }
 
             playZeldaSound('click'); const btn = document.getElementById('mainBtn'); btn.disabled = true; btn.classList.remove('ready-to-fuse'); btn.innerHTML = `正在下发任务…`;
-            switchView('adventure-log', document.getElementById('nav-notes')); document.getElementById('logContent').innerHTML = "正在向云端派发生成任务…";
+            switchView(isUltra ? 'ultra-log' : 'adventure-log', document.getElementById(isUltra ? 'nav-ultra' : 'nav-notes'));
+            const generationLog = document.getElementById(isUltra ? 'ultraLogContent' : 'logContent');
+            generationLog.textContent = '正在向云端派发生成任务…';
+            if (isUltra && !document.getElementById('ultra-slot-' + targetIdx)) buildUltraGalleryLayout();
 
             let generatedTasks = []; const batchId = Date.now();
             const titles = getCurrentSlotTitles();
@@ -3091,7 +3100,8 @@ function billNote(t) { return `<div class="bill-sub">${t}</div>`; }
                 for (const task of generatedTasks) {
                     if (clearPrevious && targetIdx === null) imageSlots[task.slot] = null;
                     activeKieTasks.push({slot:task.slot,taskId:task.taskId});
-                    resumeKieListener(task.slot,task.taskId);
+                    if (isUltra) resumeUltraKieListener(task.slot,task.taskId);
+                    else resumeKieListener(task.slot,task.taskId);
                 }
                 saveAppState();
             };
@@ -3106,7 +3116,7 @@ function billNote(t) { return `<div class="bill-sub">${t}</div>`; }
                         _mat.lost.join('、') + '</b><br><br>请在左侧素材区重新上传这几张图后再生成。<br>（本次未提交，不扣点数）');
                     return;
                 }
-                if (_mat.revived) document.getElementById('logContent').innerHTML =
+                if (_mat.revived) generationLog.innerHTML =
                     `<span class="text-zonai-yellow">检测到 ${_mat.revived} 张素材链接已过期，已自动重新上传，继续生成…</span>`;
                 saveAppState();
 
@@ -3157,7 +3167,7 @@ function billNote(t) { return `<div class="bill-sub">${t}</div>`; }
                 btn.disabled = false; btn.innerHTML = `<img src="totk-what-were-your-favorite-ultrahand-creations-v0-c6lyir7oo06e1.png" class="ultrahand-icon-fixed"><span>开始生成</span>`;
                 // 备用通道是「全部跑完一次性写回」，中途槽位不会有任何变化 —— 必须提前说清楚，
                 // 否则用户会以为卡死了（默认通道则是一张张点亮）
-                document.getElementById('logContent').innerHTML =
+                generationLog.innerHTML =
                     (payload.channel === 'flyfus')
                         ? "任务已下发（备用通道）。<span class='text-zonai-yellow'>本通道会等整套图全部生成完毕后一起显示，中途槽位没有变化是正常的</span>，请耐心等待，正常约 2-3 分钟。"
                         : "任务已下发，云端正在生成，出图会自动出现在右侧…";
@@ -3165,11 +3175,11 @@ function billNote(t) { return `<div class="bill-sub">${t}</div>`; }
                 btn.disabled = false;
                 if (error.submissionRejected) {
                     btn.innerHTML = `开始生成`;
-                    document.getElementById('logContent').textContent = error.message;
+                    generationLog.textContent = error.message;
                 } else {
                     watchSubmittedTasks(false);
                     btn.innerHTML = `提交状态待确认`;
-                    document.getElementById('logContent').textContent = '提交结果尚未确认，正在查询任务状态。原图保留；请先核对任务记录，不要重复提交以免重复计费。';
+                    generationLog.textContent = '提交结果尚未确认，正在查询任务状态。原图保留；请先核对任务记录，不要重复提交以免重复计费。';
                 }
                 saveAppState();
             }
@@ -3438,6 +3448,8 @@ function _showSimpleToast(msg, color) {
             let slots = [];
             if (scope === 'ultra_main_8' || scope === 'ultra_old_aplus_4' || scope === 'ultra_premium_aplus_5') {
                 if (titles[0]) slots.push({ idx: 0, title: titles[0] });
+            } else if (scope === 'custom') {
+                titles.forEach((title, idx) => { if (title) slots.push({idx, title}); });
             }
             let html = '<div class="ultra-single-col custom-scrollbar">';
             slots.forEach(({ idx, title }) => { html += buildUltraSlotHtml(idx, title); });
@@ -3462,6 +3474,12 @@ function _showSimpleToast(msg, color) {
         function resumeUltraKieListener(slotIdx, taskId) {
             const slot = document.getElementById(`ultra-slot-${slotIdx}`);
             if (!slot) return;
+            if (!slot.querySelector('.ultra-card-img-wrap')) {
+                const template = document.createElement('template');
+                template.innerHTML = buildUltraSlotHtml(slotIdx, getCurrentSlotTitles()[slotIdx] || '图片 ' + (slotIdx + 1));
+                slot.replaceChildren(...template.content.firstElementChild.childNodes);
+            }
+            slot.classList.remove('failed'); slot.classList.add('standby');
             const imgWrap = slot.querySelector('.ultra-card-img-wrap');
             if (imgWrap) imgWrap.innerHTML = `<div class="animate-pulse italic text-xs tracking-widest font-mono text-center pt-10" style="color:#00FFC5;">生成中…</div>`;
             const ref = db.ref('hyrule_tasks/' + taskId);
@@ -3471,10 +3489,10 @@ function _showSimpleToast(msg, color) {
                 ref.off();
                 requestRefund(taskId, '生成超时');
                 activeKieTasks = activeKieTasks.filter(t => t.slot !== slotIdx); saveAppState();
-                renderSlotFailure(slotIdx, '生成超时', `等待超过 ${Math.round(watchdogMsFor('image')/60000)} 分钟无响应<br>超时不消耗点数，可直接重试`, true);
+                renderSlotFailure(slotIdx, '生成超时', `等待超过 ${Math.round(watchdogMsFor('image')/60000)} 分钟无响应<br>结果尚未确认，请先核对服务账单，避免重复生成`, true);
                 if (activeKieTasks.length === 0) {
                     const el = document.getElementById('ultraLogContent');
-                    if (el) el.innerHTML = "<span style='color:#f87171;'>本批次已结束（含超时槽位）。超时不扣点数，可直接重试。</span>";
+                    if (el) el.textContent = '本批次等待已结束，部分结果尚未确认。费用以服务商账单为准；请先核对原任务，避免重复生成。';
                 }
             });
 
@@ -3492,7 +3510,7 @@ function _showSimpleToast(msg, color) {
                     clearWatchdog('img:' + taskId);
                     requestRefund(taskId, '生成失败');
                     activeKieTasks = activeKieTasks.filter(t => t.slot !== slotIdx); saveAppState();
-                    renderSlotFailure(slotIdx, '生成失败', '⚡ 接口抽风导致的失败不消耗点数', true); ref.off();
+                    renderSlotFailure(slotIdx, '生成失败', '未收到有效图片，费用以服务商账单为准。', true); ref.off();
                 }
             });
         }
@@ -3501,6 +3519,11 @@ function _showSimpleToast(msg, color) {
         function renderUltraSlot(idx) {
             const data = imageSlots[idx]; if (!data) return;
             const slot = document.getElementById(`ultra-slot-${idx}`); if (!slot) return;
+            if (!slot.querySelector('.ultra-card-img-wrap')) {
+                const template = document.createElement('template');
+                template.innerHTML = buildUltraSlotHtml(idx, getCurrentSlotTitles()[idx] || '图片 ' + (idx + 1));
+                slot.replaceChildren(...template.content.firstElementChild.childNodes);
+            }
             slot.classList.remove('standby', 'failed');
             const imgWrap = slot.querySelector('.ultra-card-img-wrap');
             if (imgWrap) {
@@ -3967,11 +3990,11 @@ if (response.status === 402) { triggerError('点数不足', '剩余点数不够�
         function qmListen(it) {
             const ref = db.ref('hyrule_tasks/' + it.taskId);
             const refund = (why) => { if (it.chargeId && typeof requestRefund === 'function') { rememberChargeId(it.taskId, it.chargeId); requestRefund(it.taskId, why); } };
-            armWatchdog('img:' + it.taskId, 'image', () => { ref.off(); if (it.status === 'pending') { it.status = 'failed'; it.err = '超过 12 分钟无响应（已自动退回 1 点）'; refund('手机版生成超时'); qmSave(); qmRender(); qmSummary(); } });
+            armWatchdog('img:' + it.taskId, 'image', () => { ref.off(); if (it.status === 'pending') { it.status = 'failed'; it.err = '超过 12 分钟无响应（费用以服务商账单为准）'; refund('手机版生成超时'); qmSave(); qmRender(); qmSummary(); } });
             ref.on('value', snap => {
                 const d = snap.val(); if (!d) return;
                 if (d.status === 'completed' && d.imageUrl) { clearWatchdog('img:' + it.taskId); ref.off(); it.status = 'done'; it.result = d.imageUrl; it.err = ''; qmSave(); qmRender(); qmSummary(); }
-                else if (d.status === 'failed') { clearWatchdog('img:' + it.taskId); ref.off(); it.status = 'failed'; it.err = (d.errorMsg || d.error || '云端生成失败') + '（已自动退回 1 点）'; refund('手机版生成失败'); qmSave(); qmRender(); qmSummary(); }
+                else if (d.status === 'failed') { clearWatchdog('img:' + it.taskId); ref.off(); it.status = 'failed'; it.err = (d.errorMsg || d.error || '云端生成失败') + '（费用以服务商账单为准）'; refund('手机版生成失败'); qmSave(); qmRender(); qmSummary(); }
             });
         }
         function qmSummary() {
@@ -4369,7 +4392,7 @@ if (response.status === 402) { triggerError('点数不足', '剩余点数不够�
                 const btn = document.getElementById('editRunBtn');
                 btn.disabled = false; btn.textContent = '⚡ 开始编辑生成';
             };
-            editWatchdogTimer = setTimeout(() => { settle(); editSetStatus('⏱️ 等待超过 8 分钟无响应，请重新点击生成。', '#ff6b6b'); requestRefund(taskId, '编辑生成超时'); }, 8 * 60 * 1000);
+            editWatchdogTimer = setTimeout(() => { settle(); editSetStatus('⏱️ 等待超过 8 分钟，结果尚未确认，请先核对服务账单，避免重复生成。', '#ff6b6b'); requestRefund(taskId, '编辑生成超时'); }, 8 * 60 * 1000);
             ref.on('value', (snap) => {
                 const data = snap.val(); if (!data) return;
                 if (data.status === 'completed' && data.imageUrl) {

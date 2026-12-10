@@ -78,11 +78,83 @@
     if($('localPlanLabel')&&data.plan?.visualStyle)$('localPlanLabel').textContent+=' · '+(data.plan.generationMode==='master'?'大师':'快速')+' · '+data.plan.visualStyle.label;
   });
   window.addEventListener('local-task-failure',event => notify(event.detail.error || '生成失败',true));
+  const generationSubmissions = new Set();
+  const imageContext = () => JSON.stringify(['prodName','sopText','generationMode'].map(id => $(id)?.value || ''));
+  let failureState = {context:imageContext(), tasks:{}};
+  function currentFailures() {
+    const context=imageContext();
+    if(failureState.context!==context)failureState={context,tasks:{}};
+    return failureState.tasks;
+  }
+  function failureSnapshot(task) {
+    return Object.fromEntries(['taskId','slot','status','error','phase','canRetryDownload','canRetryExport','rawImageUrl','outputSpec','textLayers','forbiddenTerms','hasBakedText'].filter(key=>task[key]!==undefined).map(key=>[key,task[key]]));
+  }
+  window.LocalImageTaskState={capture(){return {version:1,context:imageContext(),tasks:Object.values(currentFailures()).map(entry=>failureSnapshot(entry.task))};}};
+  function showSavedFailures() {
+    const prefix=$('generationMode').value==='ultra_fast'?'ultra-slot-':'slot-';
+    // A layout refresh can replace the DOM while a request is still running.
+    // Reattach read-only status listeners rather than leaving a stale retry card.
+    for(const task of activeKieTasks) {
+      const slot=$(prefix+task.slot);
+      if(slot && slot.dataset.localTaskId!==task.taskId) {
+        if(prefix==='ultra-slot-')resumeUltraKieListener(task.slot,task.taskId);
+        else resumeKieListener(task.slot,task.taskId,!!task.isInpaint);
+      }
+    }
+    for(const entry of Object.values(currentFailures())) {
+      const slot=$(prefix+entry.task.slot);
+      if(!slot || generationSubmissions.has(entry.task.slot) || activeKieTasks.some(task=>task.slot===entry.task.slot))continue;
+      if(slot.dataset.localTaskId && slot.dataset.localTaskId!==entry.task.taskId)continue;
+      slot.dataset.localTaskId=entry.task.taskId;slot.dataset.localTaskContext=imageContext();
+      renderTaskFailure(entry.task,slot,entry);
+    }
+  }
+  let failureRenderQueued=false;
+  function queueFailureRender() {
+    if(failureRenderQueued)return;failureRenderQueued=true;
+    queueMicrotask(()=>{failureRenderQueued=false;showSavedFailures();});
+  }
+  for(const name of ['buildGalleryLayout','buildUltraGalleryLayout','renderSlot','renderUltraSlot']) {
+    const original=window[name];if(!original)continue;
+    window[name]=function(...args){const result=original.apply(this,args);queueFailureRender();return result;};
+  }
+  async function refreshSavedFailure(entry) {
+    const context=imageContext(),slotIndex=entry.task.slot;
+    if(currentFailures()[slotIndex]!==entry)return;
+    entry.check='checking';showSavedFailures();
+    try {
+      const task=await api('/api/tasks/hyrule_tasks/'+encodeURIComponent(entry.task.taskId));
+      if(imageContext()!==context || currentFailures()[slotIndex]!==entry)return;
+      if(!task)throw Error('未查到原任务');
+      task.taskId=entry.task.taskId;task.slot=slotIndex;
+      if(task.status==='failed') {
+        entry.task=failureSnapshot(task);entry.check='ready';showSavedFailures();saveAppState();
+      } else if(task.status==='completed' && task.imageUrl) {
+        delete currentFailures()[slotIndex];
+        imageSlots[slotIndex]={url:task.imageUrl,id:task.taskId,finalPrompt:task.prompt||''};
+        if($('generationMode').value==='ultra_fast')renderUltraSlot(slotIndex);else renderSlot(slotIndex);
+        saveAppState();
+      } else if(['pending','running'].includes(task.status)) {
+        delete currentFailures()[slotIndex];
+        if(!activeKieTasks.some(item=>item.taskId===task.taskId))activeKieTasks.push({slot:slotIndex,taskId:task.taskId,isInpaint:true});
+        saveAppState();
+        if($('generationMode').value==='ultra_fast')resumeUltraKieListener(slotIndex,task.taskId);else resumeKieListener(slotIndex,task.taskId,true);
+      } else throw Error('原任务状态尚未确认');
+    } catch(error) {
+      if(imageContext()!==context || currentFailures()[slotIndex]!==entry)return;
+      entry.check='unknown';showSavedFailures();
+    }
+  }
   // Bind updates to the task that owns each visible slot; older products must not overwrite it.
   for(const [name,prefix] of [['resumeKieListener','slot-'],['resumeUltraKieListener','ultra-slot-']]) {
     const original=window[name];
     window[name]=function(slot,taskId,...args){
-      const element=$(prefix+slot);if(element)element.dataset.localTaskId=taskId;
+      const previous=currentFailures()[slot];delete currentFailures()[slot];
+      for(const otherPrefix of ['slot-','ultra-slot-']) {
+        const other=$(otherPrefix+slot);
+        if(otherPrefix!==prefix && previous && other?.dataset.localTaskId===previous.task.taskId && other.querySelector('.local-task-failure'))other.textContent='已重新提交，请查看正在生成的任务。';
+      }
+      const element=$(prefix+slot);if(element){element.dataset.localTaskId=taskId;element.dataset.localTaskContext=imageContext();}
       return original.call(this,slot,taskId,...args);
     };
   }
@@ -95,23 +167,44 @@
       if(ultra)resumeUltraKieListener(task.slot,task.taskId);else resumeKieListener(task.slot,task.taskId,true);
     } catch(error){button.disabled=false;notify(error.message,true);}
   }
-  window.addEventListener('local-image-task-update',event=>{
-    const task=event.detail;
-    if(['pending','running'].includes(task.status))clearWatchdog('img:'+task.taskId);
-    const slot=[$('slot-'+task.slot),$('ultra-slot-'+task.slot)].find(el=>el?.dataset.localTaskId===task.taskId);
-    if(!slot)return;
-    if(['pending','running'].includes(task.status)) {
-      const label=slot.querySelector('.animate-pulse');
-      if(label)label.textContent=task.status==='pending'?'排队中…':task.phase==='downloading'?(task.downloadAttempt>1?`下载重试（${task.downloadAttempt}/3）…`:'正在下载图片…'):'正在生成图片…';
-    } else if(task.status==='failed' && task.canRetryExport) {
+  function renderTaskFailure(task,slot,entry) {
+    if(entry?.check && entry.check!=='ready') {
+      slot.classList.remove('standby');slot.classList.add('failed');
+      slot.innerHTML=`<div class="local-task-failure" role="status"><strong>上次生成未完成</strong><p>${escape(task.error||'原任务结果尚未确认')}</p><small>先查询原任务，不会重新生成或产生新的生成请求。</small><button type="button" class="local-action" data-task-check ${entry.check==='checking'?'disabled':''}>${entry.check==='checking'?'正在查询原任务…':'查询原任务'}</button></div>`;
+      slot.querySelector('[data-task-check]').onclick=()=>refreshSavedFailure(entry);
+    } else if(task.canRetryExport) {
       slot.classList.remove('standby');slot.classList.add('failed');
       slot.innerHTML=`<div style="padding:16px;text-align:center"><strong>原图已生成，导出需要调整</strong><p class="local-muted">${escape(task.error||'请检查导出设置')}</p><button type="button" class="local-action" data-export-retry>调整图片并导出</button><p class="local-muted">使用已有原图，不重新提交生成。</p></div>`;
       slot.querySelector('[data-export-retry]').onclick=()=>window.TaobaoImageOutput?.open({url:task.rawImageUrl,taskId:task.taskId,outputSpec:task.outputSpec,textLayers:task.textLayers,forbiddenTerms:task.forbiddenTerms,hasBakedText:task.hasBakedText});
-    } else if(task.status==='failed' && task.canRetryDownload) {
+    } else if(task.canRetryDownload) {
       slot.classList.remove('standby');slot.classList.add('failed');
       slot.innerHTML=`<div style="padding:16px;text-align:center"><strong>图片已生成，下载未完成</strong><p class="local-muted">${escape(task.error || '下载失败')}</p><button type="button" class="local-action" data-download-retry>重试下载</button><p class="local-muted">只取回已有图片，不重新生图</p></div>`;
       if(slot.id.startsWith('ultra-'))slot.firstElementChild.classList.add('ultra-card-img-wrap');
       slot.querySelector('[data-download-retry]').onclick=event=>recoverSlot(task,event.currentTarget,slot.id.startsWith('ultra-'));
+    } else {
+      slot.classList.remove('standby');slot.classList.add('failed');
+      slot.innerHTML=`<div class="local-task-failure" role="status"><strong>生成未完成</strong><p>${escape(task.error||'未收到有效图片，请检查连接后再试。')}</p><small>费用以服务商账单为准。重新生成会提交新请求。</small><button type="button" class="local-action" data-generation-retry>重新生成</button></div>`;
+      slot.querySelector('[data-generation-retry]').onclick=async event=>{
+        if(slot.dataset.localTaskContext!==imageContext()){notify('商品或方案已改变，请按当前方案生成。',true);return;}
+        const button=event.currentTarget;button.disabled=true;
+        try{await window.triggerGeneration(task.slot);}catch(error){notify(error.message,true);}
+        finally{if(button.isConnected)button.disabled=false;}
+      };
+    }
+  }
+  window.addEventListener('local-image-task-update',event=>{
+    const task=event.detail;
+    if(['pending','running'].includes(task.status))clearWatchdog('img:'+task.taskId);
+    const slot=[$('slot-'+task.slot),$('ultra-slot-'+task.slot)].find(el=>el?.dataset.localTaskId===task.taskId);
+    if(!slot || slot.dataset.localTaskContext!==imageContext())return;
+    if(['pending','running'].includes(task.status)) {
+      const label=slot.querySelector('.animate-pulse');
+      if(label)label.textContent=task.status==='pending'?'排队中…':task.phase==='downloading'?(task.downloadAttempt>1?`下载重试（${task.downloadAttempt}/3）…`:'正在下载图片…'):'正在生成图片…';
+    } else if(task.status==='failed') {
+      const entry={task:failureSnapshot(task),check:'ready'};currentFailures()[task.slot]=entry;
+      renderTaskFailure(task,slot,entry);saveAppState();
+    } else if(task.status==='completed') {
+      delete currentFailures()[task.slot];saveAppState();
     }
   });
   window.addEventListener('taobao-image-export-saved',async event=>{
@@ -174,7 +267,21 @@
   }
   const restoreState=window.__loadAppStateFrom;
   window.__loadAppStateFrom=function(...args) {
+    failureState={context:'',tasks:{}};
     restoreState.apply(this,args);
+    let saved;try{saved=JSON.parse(args[0]||'null')?.localImageFailures;}catch{}
+    failureState={context:imageContext(),tasks:{}};
+    if(saved?.version===1 && saved.context===failureState.context && Array.isArray(saved.tasks)) {
+      for(const task of saved.tasks) {
+        if(!Number.isInteger(task.slot)||task.slot<0||typeof task.taskId!=='string'||!task.taskId||task.status!=='failed')continue;
+        const entry={task:failureSnapshot(task),check:'checking'};failureState.tasks[task.slot]=entry;
+        queueMicrotask(()=>refreshSavedFailure(entry));
+      }
+      if(saved.tasks.length && !activeKieTasks.length) {
+        const ultra=$('generationMode').value==='ultra_fast';switchView(ultra?'ultra-log':'adventure-log',$(ultra?'nav-ultra':'nav-notes'));
+      }
+    }
+    queueFailureRender();
     const count=imageSlots.filter(Boolean).length;
     if(count && !activeKieTasks.length) {
       const log=$($('generationMode').value==='ultra_fast'?'ultraLogContent':'logContent');
@@ -186,11 +293,17 @@
     if(!original)continue;
     window[name]=async function(...args) {
       if(name==='summonAgent' && $('generationMode').value!=='ultra_fast') return original.apply(this,args);
+      const slot=name==='triggerGeneration'&&Number.isInteger(args[0])?args[0]:null;
+      if(slot!==null && (generationSubmissions.has(slot)||activeKieTasks.some(task=>task.slot===slot))) {
+        notify('这张图片已提交，正在查询原任务；请等待结果，不会重复提交。');return;
+      }
+      if(slot!==null)generationSubmissions.add(slot);
       try {
         const status=await api('/api/status');
         if(!status.imageConfigured) {notify('尚未配置专用图片密钥，请在通道状态中查看。',true);return;}
-        return original.apply(this,args);
+        return await original.apply(this,args);
       } catch(error) {notify(error.message,true);}
+      finally{if(slot!==null){generationSubmissions.delete(slot);queueFailureRender();}}
     };
   }
   window.renderCostBill=function(...args) {

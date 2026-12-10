@@ -3,7 +3,7 @@ import path from 'node:path';
 import https from 'node:https';
 import dns from 'node:dns/promises';
 import net from 'node:net';
-import {resolveImageModel} from './image-models.mjs';
+import {resolveImageModel, matchesImageResponseModel} from './image-models.mjs';
 
 export function imageType(bytes) {
   if (bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) return ['image/png', '.png'];
@@ -157,7 +157,7 @@ export function createImageProvider(configuration, mediaDirectory, {download=cre
     const json = await response.json();
     const providerModel = typeof json.model === 'string' ? json.model : null;
     await onProgress?.({providerModel});
-    if (providerModel && providerModel !== model && !new RegExp('^'+model.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'-\\d{4}-\\d{2}-\\d{2}$').test(providerModel)) throw new Error('图片接口返回的模型与所选模型不一致，已停止接收结果；没有自动更换模型。');
+    if (!matchesImageResponseModel(model, providerModel)) throw new Error('图片接口返回的模型与所选模型不一致，已停止接收结果；没有自动更换模型。请核对服务账单后再决定是否重新生成。');
     const item = json.data?.[0];
     if (!item) throw new Error('图片接口未返回图片；没有使用占位图替代');
     let bytes;
