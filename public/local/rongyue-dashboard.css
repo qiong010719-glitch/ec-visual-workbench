@@ -90,7 +90,7 @@ html[data-cockpit-theme="light"] .rongyue-dashboard-shell {
 
 .rongyue-dashboard-shell .back-link:hover { color: var(--cockpit-text); }
 
-.rongyue-dashboard-shell .site-header .sample-badge {
+.rongyue-dashboard-shell .site-header .status {
   display: inline-flex;
   padding: .25em .55em;
   font-size: 12px;
@@ -248,7 +248,7 @@ html[data-cockpit-theme="light"] .rongyue-dashboard-shell {
 
 .rongyue-dashboard-shell .panel-heading p { margin: 4px 0 0; }
 
-.rongyue-dashboard-shell :is(.status, .sample-badge) {
+.rongyue-dashboard-shell .status {
   --status-color: var(--dashboard-warning);
 
   align-items: center;
@@ -268,7 +268,16 @@ html[data-cockpit-theme="light"] .rongyue-dashboard-shell {
 }
 
 .rongyue-dashboard-shell .status-success { --status-color: var(--cockpit-success); }
-.rongyue-dashboard-shell .status-failed { --status-color: var(--cockpit-danger); }
+.rongyue-dashboard-shell :is(.status-failed, .status-blocked) { --status-color: var(--cockpit-danger); }
+
+.rongyue-dashboard-shell .source-table td {
+  vertical-align: top;
+}
+
+.rongyue-dashboard-shell :is(.source-note, .highlight-value) { overflow-wrap: anywhere; }
+.rongyue-dashboard-shell .highlight-value { display: block; font-variant-numeric: tabular-nums; }
+.rongyue-dashboard-shell .highlight-list { grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); }
+.rongyue-dashboard-shell .highlight-list li + li { border-top: 0; }
 
 .rongyue-dashboard-shell .table-scroll {
   max-width: 100%;

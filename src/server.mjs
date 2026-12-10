@@ -35,6 +35,7 @@ import {createDxmTemplatePublisher} from './dxm-template-publish.mjs';
 import {createDxmAllocationBrowser} from './dxm-allocation-browser.mjs';
 import {createDxmRequiredPlatformBrowser} from './dxm-required-platform-browser.mjs';
 import {COLLECTION_QUERY_REVISION} from './dxm-collection-query.mjs';
+import {loadRongyueDashboard} from './rongyue/live-dashboard.mjs';
 
 export const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 export const WORKSPACE_REVISION='crossborder-raw-listing-source-20261130';
@@ -322,6 +323,11 @@ export function createWorkbench({dataDirectory = path.join(root, 'data'), config
       response.setHeader('Referrer-Policy', 'same-origin');
       response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.kwcdn.com; connect-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; frame-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'");
       if (pathname === '/api/session' && request.method === 'GET') return json(response,200,{token:csrf,user:{id:'local-owner',email:'local@workbench.local'}});
+      if (pathname === '/api/rongyue/dashboard' && request.method === 'GET') {
+        const selectedStore = url.searchParams.get('store');
+        if (selectedStore !== null && !/^\d{1,15}$/.test(selectedStore)) throw fail(400, '店铺编号无效');
+        return json(response,200,await loadRongyueDashboard(dataDirectory,selectedStore));
+      }
       if (pathname === '/api/temu/config' && request.method === 'GET') return json(response,200,{platform:'temu',workspacePlatform:legacyUi?'legacy':'temu',generationWorkflow:'shared',formats:{'1:1':temuFormats['1:1']},maxImages:14,maxSets:TEMU_MAX_SETS,detailImages:'same-as-main-images-in-order',fissionEnabled:true,publishEnabled:false});
       if (pathname.startsWith('/api/') && !['GET','HEAD'].includes(request.method) && request.headers['x-workbench-token'] !== csrf) throw fail(403, '本地会话已过期，请刷新页面');
       if(freeSourcing.isBusy()&&request.method==='POST'&&!pathname.startsWith('/api/free-sourcing')&&!(/^\/api\/listing-workflow\/jobs\/[a-zA-Z0-9_-]+\/stop$/.test(pathname)&&listingWorkflow.isBusy()))throw fail(409,'免费采集正在操作浏览器，请等当前步骤完成或暂停后再操作其他任务。');

@@ -152,8 +152,13 @@ async function auditPage(page, route, merchant, site) {
   }, null, { timeout: 14000 }).catch(() => {});
   // 等列表结束加载以区分空表、占位骨架和当前页上的业务行。
   await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
-  if (new URL(page.url()).origin !== origin || new URL(page.url()).pathname !== pathname) {
+  const opened = new URL(page.url());
+  if (opened.origin !== origin || opened.pathname !== pathname) {
     return { ...base, status: 'blocked', note: '跳转到其他页面，待核实登录和权限。' };
+  }
+  const openedRegion = opened.searchParams.get('shop_region')?.toUpperCase();
+  if (site && openedRegion && openedRegion !== site) {
+    return { ...base, status: 'unverified', note: '页面站点与本次计划站点不一致。' };
   }
   if ((await header.innerText()).trim() !== merchant.name) throw new Error('店铺身份变化');
   const data = await page.evaluate(inspectContent, { label });
@@ -162,14 +167,15 @@ async function auditPage(page, route, merchant, site) {
     data.records.length || data.fields.length || data.rowsVisible ? 'partial' : 'unverified';
   const note = data.blocked ? '页面显示权限受限。' : empty ? '当前筛选出现空态，其他时段及详情待核。' :
     '当前页字段盘点，其他页签、分页、详情及历史范围待分别核对。';
-  return { ...base, status, note, ...data };
+  return { ...base, status, note, ...data, ...(openedRegion && openedRegion === site ? { site } : {}) };
 }
 
 export async function collectTiktok(browser, { labels, checkIdentity } = {}) {
   const ctx = browser.contexts()[0];
   const original = ctx?.pages().find(p => new URL(p.url()).origin === origin);
   if (!original) throw new Error('指定比特环境中没有已打开的 TikTok 全托管商家中心。');
-  const site = new URL(original.url()).searchParams.get('shop_region');
+  const region = new URL(original.url()).searchParams.get('shop_region')?.toUpperCase();
+  const site = /^[A-Z]{2}$/.test(region || '') ? region : null;
   const page = await ctx.newPage();
   try {
     const pace = createPace();
@@ -209,7 +215,11 @@ export async function collectTiktok(browser, { labels, checkIdentity } = {}) {
     await pace();
     const final = await merchantIdentity(page, site);
     if (final.externalId !== identity.externalId || final.name !== identity.name) throw new Error('采集前后 TikTok 商户身份不一致。');
-    return { identity, modules };
+    const shopId = identity.sites.find(item => item.site === site)?.shopId;
+    const scopedModules = site ? modules.map(module => ({
+      ...module, scopeKey: 'region:' + site, ...(module.site && shopId ? { shopId } : {}),
+    })) : modules;
+    return { identity, modules: scopedModules };
   } finally {
     await page.close();
   }

@@ -34,7 +34,7 @@
 
 ## 读写与三级看板
 
-采集器把审计 JSON 保存在客户数据目录。导入器按文件事务写入，重复导入同一文件可复用已有结果。当前试点库填充身份、站点、采集结果和观察记录。指标归一化、实时汇率和正式报表发布属于后续接入步骤。
+审计 JSON 仍可导入独立试点库。正式采集由 Windows 任务计划启动脚本，按已登记的店铺身份写入正式库，工作台从同一数据目录只读查询。正式库保留每轮页面快照与观察记录，同时把已核对的商品、库存和单据字段映射到业务表。跨平台销售额进入合计前，仍需逐来源对账并确认币种和汇率。
 
 正式发布按店铺、业务子页、站点、统计区间、筛选条件生成稳定的 scope_key。只有取得完整结果或确认空表的该范围才推进游标。部分采集保留本轮证据及上次成功读数，并在界面标明两种时间。查询已发布数据使用 current_complete_snapshot。来源变化而未核对的指标留空。
 
@@ -81,3 +81,15 @@ WHERE snap.run_id = (
   ORDER BY finished_at DESC, id DESC LIMIT 1
 ) ORDER BY m.code, snap.page_key;
 ```
+
+## 每小时采集部署
+
+正式库位于工作台数据目录下的 `rongyue/dashboard.sqlite`，与试点库分别保存。启动脚本按照 V1 建表，再应用 V2 迁移。同行数据按已核验的店铺和站点保存，同一小时同一店铺只领取一次。进程中断后下次运行会记录未完成的批次。
+
+同目录的 `sync-config.json` 保存四家试点的 `platform`、`profile`、`externalId`、`idKind`、可选 `name` 和 `operatingMode`，外部店铺 ID 用字符串。比特浏览器须在同一个 Windows 用户的登录会话下可用。Windows 任务 `Rongyue Store Dashboard Sync` 在每个整点启动，工作台窗口关闭期间也由系统运行。
+
+```powershell
+pwsh -NoProfile -File tools/rongyue/register-hourly.ps1 -ConfigPath ../desktop-preview-data/rongyue/sync-config.json -StartNow
+```
+
+采集使用已登录窗口，只读取可见的已授权业务数据。当前适配器按各自已验证的字段和筛选范围运行。银行账户、推广权限、未完成全分页和未对账口径等状态随本轮结果展示。查看入口为工作台侧栏「经营看板」。
