@@ -75,7 +75,7 @@
     return {value: known.length ? integer.format(known.reduce((total, value) => total + Number(value), 0)) : '—', count: known.length};
   };
   const coverageText = (total, count) => {
-    const covered = total.covered ? `已折算 ${total.covered}/${count} 家店` : '销售口径待核对';
+    const covered = total.covered ? `已折算 ${total.covered}/${count} 家店` : '统一销售额尚未接入';
     return total.missing.length ? `${total.covered ? covered + ' · ' : ''}报价待补 · ${total.missing.join('、')}` : covered;
   };
 
@@ -99,20 +99,52 @@
     const attention = stores.filter(store => ['partial', 'failed', 'blocked'].includes(store.sync.status)).length;
     return `<section class="metrics" aria-label="关键指标">
       <article class="metric card"><div class="card-body"><span>折算销售额</span><strong>${total.covered ? currency.format(total.amount) : '—'}</strong><small>${escape(coverageText(total, stores.length))}</small></div></article>
-      <article class="metric card"><div class="card-body"><span>销售订单</span><strong>${orders.value}</strong><small>${orders.count ? '覆盖 ' + orders.count + ' 家店' : '订单口径待核对'}</small></div></article>
+      <article class="metric card"><div class="card-body"><span>销售订单</span><strong>${orders.value}</strong><small>${orders.count ? '覆盖 ' + orders.count + ' 家店' : '尚未取得店铺级订单笔数'}</small></div></article>
       <article class="metric card"><div class="card-body"><span>需关注同步</span><strong>${integer.format(attention)}</strong><small>部分成功、失败或受限的店铺</small></div></article>
       <article class="metric card"><div class="card-body"><span>已接入店铺</span><strong>${stores.length} / ${planned}</strong><small>${withData} 家已取得数据</small></div></article>
     </section>`;
   }
 
+  const missingSales = {
+    shein: '首页成交金额暂缺',
+    shopee: '现有销量件数与结算摘要，缺成交金额',
+    temu: '现有销量件数与商品流量，缺店铺成交金额',
+    tiktok: '销售表现页暂未取得实际金额',
+  };
+  const missingOrders = {
+    shein: '已采销量件数与支付人数，缺订单笔数',
+    shopee: '已采销量件数，缺订单笔数',
+    temu: '已采商品维度订单，缺店铺总笔数',
+    tiktok: '销售表现页暂未取得订单笔数',
+  };
+
+  function storeSales(store) {
+    const normalized = store.metrics?.sales;
+    if (normalized != null) {
+      return {title:'原币销售额', value:[normalized, store.currency].filter(Boolean).join(' ')};
+    }
+    const native = store.highlights?.find(item => item.groupId === 'SH01' && item.label === '成交金额');
+    if (native) {
+      const date = native.sourceTime ? '平台更新 ' + native.sourceTime : '采集于 ' + time(native.observedAt);
+      return {title:'平台成交金额', value:native.value, note:`SHEIN 首页 · ${date} · 统计周期待核对`};
+    }
+    return {title:'销售额', value:'—', note:missingSales[store.platform]};
+  }
+
+  function storeOrders(store) {
+    const orders = orderCount([store]);
+    return {title:'销售订单', value:orders.value, note:orders.count ? null : missingOrders[store.platform]};
+  }
+
   function storeTable(stores) {
     if (!stores.length) return '<p class="card-body empty">暂无已接入店铺。</p>';
+    const cell = metric => `<td>${escape(metric.value)}${metric.note ? `<small>${escape(metric.title === '平台成交金额' ? metric.title + ' · ' + metric.note : metric.note)}</small>` : ''}</td>`;
     return `<div class="table-scroll table-responsive" tabindex="0" aria-label="店铺列表"><table class="table table-vcenter card-table">
-      <thead><tr><th scope="col">店铺</th><th scope="col">同步状态</th><th scope="col">原币销售额</th><th scope="col">订单</th><th scope="col">最近取得数据</th></tr></thead>
+      <thead><tr><th scope="col">店铺</th><th scope="col">同步状态</th><th scope="col">销售额</th><th scope="col">销售订单</th><th scope="col">最近取得数据</th></tr></thead>
       <tbody>${stores.map(store => `<tr>
         <td><a class="store-link" href="${storeLink(store)}">${escape(store.name)}</a><small>${escape(storeMeta(store))}</small></td>
-        <td>${status(store.sync.status)}</td><td>${store.metrics?.sales == null ? '—' : escape([store.metrics.sales, store.currency].filter(Boolean).join(' '))}</td>
-        <td>${orderCount([store]).value}</td><td>${time(store.sync.lastSuccessAt)}</td></tr>`).join('')}</tbody></table></div>`;
+        <td>${status(store.sync.status)}</td>${cell(storeSales(store))}${cell(storeOrders(store))}
+        <td>${time(store.sync.lastSuccessAt)}</td></tr>`).join('')}</tbody></table></div>`;
   }
 
   function highlightPanel(stores, showStore, limit = Infinity) {
@@ -218,7 +250,11 @@
     const snapshots = (store.snapshots || []).filter(snapshot => !group || snapshot.groupId === group.id);
     const allEmpty = snapshots.length > 0 && snapshots.every(snapshot => snapshot.status === 'empty');
     const noRows = query ? '没有匹配的记录。' : allEmpty ? '已采集的查询范围内没有记录。' : '本栏目暂未取得可展示的记录。';
+    const summary = [storeSales(store), storeOrders(store)].map(metric => `
+      <article class="metric card"><div class="card-body"><span>${escape(metric.title)}</span>
+      <strong>${escape(metric.value)}</strong>${metric.note ? `<small>${escape(metric.note)}</small>` : ''}</div></article>`).join('');
     return `${heading(platform, store)}
+      ${group ? '' : `<section class="metrics store-metrics" aria-label="店铺销售指标">${summary}</section>`}
       <section class="panel card"><div class="card-body sync-note"><div><strong>最近尝试</strong><p class="subtle">${time(store.sync.lastAttemptAt)} · ${escape(store.sync.message)}</p></div>
         <div><strong>最近取得数据</strong><p class="subtle">${time(store.sync.lastSuccessAt)}</p></div>
         <div><strong>下次计划</strong><p class="subtle">${store.sync.nextAt ? time(store.sync.nextAt) : '暂无计划'}</p></div></div></section>

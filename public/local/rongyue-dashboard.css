@@ -187,6 +187,10 @@ html[data-cockpit-theme="light"] .rongyue-dashboard-shell {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
+.rongyue-dashboard-shell .store-metrics {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .rongyue-dashboard-shell .dashboard-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
