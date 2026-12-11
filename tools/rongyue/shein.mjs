@@ -24,6 +24,8 @@ async function readIdentity(page) {
   return { ...unverified(), externalId: id, idKind: 'shop_id', source: 'SHEIN 右上角店铺菜单 / 店铺ID' };
 }
 
+export { readIdentity as readSheinIdentity };
+
 function readRecords(main, code) {
   const visible = el => Boolean(el.getClientRects().length);
   const rows = [...main.querySelectorAll('tbody tr')].filter(visible);
@@ -133,7 +135,7 @@ export async function dismissSheinOrdersGuide(page, { waitForAppearance = false 
   return true;
 }
 
-export async function readSheinOrders(page, pace, { scope = '发货订单默认筛选', previousIds } = {}) {
+export async function readSheinOrders(page, pace, { scope = '发货订单默认筛选', previousIds, onViewport } = {}) {
   const pager = page.locator('main .soui-pagination:visible').last();
   const totalOf = summary => Number(summary.match(/共\s*([\d,]+)\s*条/)?.[1]?.replaceAll(',', ''));
   await pager.waitFor({ timeout: 18000 });
@@ -173,6 +175,7 @@ export async function readSheinOrders(page, pace, { scope = '发货订单默认�
     for (let steps = 0; expectedCount && steps < 200; steps++) {
       const visibleOrders = new Map();
       const lines = await page.locator('main').last().evaluate(readRecords, 'SH02');
+      if (onViewport) await onViewport(i);
       for (const line of lines) {
         if (!visibleOrders.has(line.orderId)) visibleOrders.set(line.orderId, []);
         visibleOrders.get(line.orderId).push(line);
@@ -204,6 +207,13 @@ export async function readSheinOrders(page, pace, { scope = '发货订单默认�
   return { records, pagesRead: pageCount, expectedOrders: total, uniqueOrders: ids.size, scope };
 }
 
+export async function selectSheinDelivered(page, pace) {
+  await pace();
+  await dismissSheinOrdersGuide(page);
+  const filter = page.locator('main').getByText('已送货', { exact: true }).filter({ visible: true });
+  await filter.click({ timeout: 8000 });
+}
+
 async function collectOrderScopes(page, pace, source) {
   // 分页先出现时，引导仍可能在几秒后挂载。
   await dismissSheinOrdersGuide(page, { waitForAppearance: true });
@@ -216,10 +226,7 @@ async function collectOrderScopes(page, pace, source) {
   const deliveredScope = { label: '发货订单（已送货）', scope: '已送货', scopeKey: 'delivered' };
   let delivered;
   try {
-    await pace();
-    await dismissSheinOrdersGuide(page);
-    const filter = page.locator('main').getByText('已送货', { exact: true }).filter({ visible: true });
-    await filter.click({ timeout: 8000 });
+    await selectSheinDelivered(page, pace);
     const previousIds = [...new Set(initial.records.map(line => line.orderId))];
     delivered = verified(await readSheinOrders(page, pace, { scope: '已送货', previousIds }));
   } catch (error) {
