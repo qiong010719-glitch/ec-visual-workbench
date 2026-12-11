@@ -107,7 +107,17 @@ async function gated(page) {
     await page.getByText(/^(请完成安全验证|访问过于频繁|请求过于频繁)$/).filter({ visible: true }).count() > 0;
 }
 
+export async function dismissSheinOrdersGuide(page) {
+  const skip = page.locator('[id^="react-joyride-step-"] button[data-action="skip"][aria-label="Skip"]:visible');
+  if (await skip.count() !== 1) return false;
+  await skip.click({ timeout: 6000 });
+  await page.locator('.react-joyride__tooltip:visible,.react-joyride__spotlight:visible')
+    .first().waitFor({ state: 'hidden', timeout: 6000 });
+  return true;
+}
+
 async function readOrders(page, pace) {
+  await dismissSheinOrdersGuide(page);
   const pager = page.locator('main .soui-pagination:visible').last();
   const summary = await pager.innerText();
   const total = Number(summary.match(/共\s*([\d,]+)\s*条/)?.[1]?.replaceAll(',', ''));
@@ -132,6 +142,7 @@ async function readOrders(page, pace) {
     records.push(...lines);
     if (i < pageCount) {
       await pace();
+      await dismissSheinOrdersGuide(page);
       await pager.getByRole('button', { name: String(i + 1), exact: true }).click();
     }
   }
