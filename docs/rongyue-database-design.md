@@ -88,6 +88,8 @@ WHERE snap.run_id = (
 
 同目录的 `sync-config.json` 保存四家试点的 `platform`、`profile`、`externalId`、`idKind`、可选 `name` 和 `operatingMode`，外部店铺 ID 用字符串。比特浏览器须在同一个 Windows 用户的登录会话下可用。Windows 任务 `Rongyue Store Dashboard Sync` 在每个整点启动，工作台窗口关闭期间也由系统运行。
 
+整点任务按配置顺序逐店执行，轮到一家店时打开对应的比特窗口。采集结束后先保存本轮结果或失败状态，再关闭这家店的窗口并回读确认，随后处理下一家。
+
 ```powershell
 pwsh -NoProfile -File tools/rongyue/register-hourly.ps1 -ConfigPath ../desktop-preview-data/rongyue/sync-config.json -StartNow
 ```

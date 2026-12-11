@@ -173,8 +173,7 @@ async function auditPage(page, route, merchant, site) {
 export async function collectTiktok(browser, { labels, checkIdentity } = {}) {
   const ctx = browser.contexts()[0];
   const original = ctx?.pages().find(p => new URL(p.url()).origin === origin);
-  if (!original) throw new Error('指定比特环境中没有已打开的 TikTok 全托管商家中心。');
-  const region = new URL(original.url()).searchParams.get('shop_region')?.toUpperCase();
+  const region = original && new URL(original.url()).searchParams.get('shop_region')?.toUpperCase();
   const site = /^[A-Z]{2}$/.test(region || '') ? region : null;
   const page = await ctx.newPage();
   try {

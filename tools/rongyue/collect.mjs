@@ -8,7 +8,7 @@ export const platforms = {
   tiktok: {profile: 'TikTok-店铺5', entry: 'collectTiktok', hosts: ['tiktok.com', 'tiktokshopglobalselling.com']},
 };
 
-export async function collectRongyue(platform, {profile = platforms[platform]?.profile, expectedId, maxPages = 1} = {}) {
+export async function collectRongyue(platform, {profile = platforms[platform]?.profile, expectedId, maxPages = 1, onWindow} = {}) {
   if (!Object.hasOwn(platforms, platform)) throw new Error('请选择 shein、temu、shopee 或 tiktok');
   const {entry, hosts} = platforms[platform];
   const adapter = await import(`./${platform}.mjs`);
@@ -20,7 +20,9 @@ export async function collectRongyue(platform, {profile = platforms[platform]?.p
   }
 
   let profileId;
-  const browser = await connectOpenBitProfile(profile, undefined, {openIfClosed: true, onProfile: id => { profileId = id; }});
+  const browser = await connectOpenBitProfile(profile, undefined, {
+    openIfClosed: true, onProfile: id => { profileId = id; }, onWindow,
+  });
   try {
     const result = await withReadLimits(browser, hosts, () => adapter[entry](browser, {maxPages, checkIdentity}));
     if (!result.identity?.externalId) {

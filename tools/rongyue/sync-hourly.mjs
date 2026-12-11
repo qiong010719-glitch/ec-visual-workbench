@@ -3,6 +3,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 import { collectRongyue, platforms } from './collect.mjs';
+import { closeBitProfileWindow } from '../lib/open-bit-profile.mjs';
 import { openRongyueStore, ensureStore, beginRun, finishRun, recoverInterruptedRuns } from '../../src/rongyue/live-store.mjs';
 
 function acquireWorkerLock(filename) {
@@ -52,11 +53,24 @@ async function main() {
       if (!run) continue;
       let audit;
       let failure;
+      let window;
       try {
-        audit = await collectRongyue(binding.platform, {profile: binding.profile, expectedId: binding.externalId});
-      } catch (error) { failure = error; }
-      const summary = finishRun(database, run, binding, audit, failure);
-      console.log(JSON.stringify({time: new Date().toISOString(), platform: binding.platform, ...summary}));
+        try {
+          audit = await collectRongyue(binding.platform, {
+            profile: binding.profile, expectedId: binding.externalId, onWindow: handle => { window = handle; },
+          });
+        } catch (error) { failure = error; }
+        const summary = finishRun(database, run, binding, audit, failure);
+        console.log(JSON.stringify({time: new Date().toISOString(), platform: binding.platform, ...summary}));
+      } finally {
+        if (window) {
+          try { await closeBitProfileWindow(window); }
+          catch (error) {
+            process.exitCode = 1;
+            console.error(`${binding.profile} 的采集窗口关闭异常：${error.message}`);
+          }
+        }
+      }
     }
   } finally {
     database?.close();
