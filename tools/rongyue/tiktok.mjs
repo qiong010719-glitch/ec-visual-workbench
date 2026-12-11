@@ -68,13 +68,15 @@ async function merchantIdentity(page, site) {
     source: '右上角店铺名 → 设置 → 商家资料 → 商户信息与店铺信息', supplierId: fields.supplierId, sites: fields.sites };
 }
 
-function inspectContent({ label }) {
-  const area = document.querySelector('main') || document.body;
+export function inspectContent({ label }, root = document) {
+  const area = root.querySelector('main') || root.body;
   const visible = e => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0;
   const lines = area.innerText.split(/[\t\n]+/).map(x => x.trim()).filter(Boolean);
   const fieldSet = new Set();
   const records = [];
   const observed = [];
+  const pageColumns = label === '合规资质' ? ['EPR 商品类目', '影响站点', '更新时间'] :
+    label === '涉税信息报送数据' ? ['支付给平台的佣金、服务费等总额'] : [];
   // 只保存明确的业务列。综合信息单元格可能同时含联系人或地址，单独解析其商业标识。
   const businessColumns = new Set([
     'SPU SKU 商品名称 商品货号 SKU货号 仓库名称 规格 库存数量',
@@ -93,7 +95,10 @@ function inspectContent({ label }) {
     if (!visible(table)) continue;
     // Arco 固定表头的表格把 thead 与 tbody 放在两个相邻的 table。
     const headerTable = table.querySelector('thead') ? table : table.closest('.arco-table-content-inner')?.querySelector('table');
-    const heads = [...(headerTable?.querySelectorAll('thead th') || [])].map(e => e.innerText.trim());
+    const heads = [...(headerTable?.querySelectorAll('thead th') || [])].map(e => {
+      const text = e.innerText.trim();
+      return pageColumns.length ? text.replace(/\s+/g, ' ') : text;
+    });
     for (const h of heads) if (h && h.length < 45 && !/操作|选择/.test(h)) fieldSet.add(h);
     const rows = [...table.querySelectorAll('tbody tr')].filter(e => visible(e) && e.cells.length > 1);
     for (const row of rows) {
@@ -101,7 +106,13 @@ function inspectContent({ label }) {
       for (const cell of row.cells) {
         const key = heads[cell.cellIndex] || '';
         const text = cell.innerText.trim();
-        if (businessColumns.has(key) && text && !text.includes('\n') && text.length <= 180) rowFields[key] = text;
+        if (pageColumns.includes(key)) {
+          // 这些页面会用换行显示多个站点或拆开的日期和时间。
+          const value = text.replace(/\s+/g, ' ');
+          if (value && value.length <= 180 && !/^(?:[-—–]+|暂无|N\/A)$/i.test(value)) rowFields[key] = value;
+        } else if (businessColumns.has(key) && text && !text.includes('\n') && text.length <= 180) {
+          rowFields[key] = text;
+        }
         if (key === '款式信息') {
           const spu = text.match(/\bSPU\s*[:：]\s*([\w-]+)/);
           const name = text.match(/商品名称\s*[:：]\s*([^\n]+)/);
@@ -144,12 +155,19 @@ async function auditPage(page, route, merchant, site) {
   const header = page.locator(merchantNameSelector).last();
   await header.waitFor({ timeout: 20000 });
   if ((await header.innerText()).trim() !== merchant.name) throw new Error('店铺身份变化');
-  await page.waitForFunction(() => {
+  const expectedTableHeader = label === '合规资质' ? 'EPR 商品类目' :
+    label === '涉税信息报送数据' ? '年份-季度' : null;
+  await page.waitForFunction(expectedHeader => {
     const main = document.querySelector('main');
     if (!main || /页面正在加载中/.test(main.innerText)) return false;
     const content = main.innerText.trim();
-    return content.length > 90 || /暂无数据|没有权限|无权访问|暂无记录|暂无结果|无访问权限/.test(content);
-  }, null, { timeout: 14000 }).catch(() => {});
+    if (/暂无数据|没有权限|无权访问|暂无记录|暂无结果|无访问权限/.test(content)) return true;
+    if (!expectedHeader) return content.length > 90;
+    const hasHeader = [...main.querySelectorAll('thead th')]
+      .some(header => header.innerText.trim().replace(/\s+/g, ' ') === expectedHeader);
+    return hasHeader && [...main.querySelectorAll('table tbody tr')].some(row =>
+      row.cells.length > 1 && row.getBoundingClientRect().height > 0 && row.innerText.trim());
+  }, expectedTableHeader, { timeout: 14000 }).catch(() => {});
   // 等列表结束加载以区分空表、占位骨架和当前页上的业务行。
   await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
   const opened = new URL(page.url());

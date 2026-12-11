@@ -3,7 +3,7 @@ import { createPace } from './pace.mjs';
 const origin = 'https://sso.geiwohuo.com';
 const sections = [
   ['SH01', '首页实时数据', '/home', 'main .s-dashboard-item'],
-  ['SH02', '发货订单', '/pfmp/order-management/new-order', 'main .pfm-table-wrapper tbody tr'],
+  ['SH02', '发货订单', '/pfmp/order-management/new-order'],
   ['SH03', '商品列表', '/spmp/commdities/list', 'main .main-spec-column'],
   ['SH04', '营销活动报名', '/mbrs/marketing/list', 'main [class*="activitiesItem"]'],
   ['SH05', '经营分析', '/sbn/managementAnalysis/index', 'main tbody tr'],
@@ -47,11 +47,14 @@ function readRecords(main, code) {
       if (!orderId) return [];
       const skc = extract(text, /SKC[:：]\s*([\w-]+)/);
       const orderedAt = extract(text, new RegExp('下单时间[:：]\\s*' + date));
-      return [...table.querySelectorAll('tbody tr')].flatMap(row => {
+      const itemRows = [...table.querySelectorAll('tbody tr')].filter(visible);
+      const itemCount = extract(table.querySelector('thead')?.innerText || '', /商品信息\s*(\d+)/);
+      const lines = itemRows.flatMap(row => {
         const [info, quantityText, deliveryText, availableDaysText, amountText] = cells(row);
         const platformSku = extract(info || '', /平台SKU[:：]\s*([\w-]+)/);
         return platformSku ? [{ orderId, skc, platformSku, orderedAt, quantityText, deliveryText, availableDaysText, amountText }] : [];
       });
+      return lines.length === itemRows.length && (!itemCount || Number(itemCount) === lines.length) ? lines : [];
     });
   }
   if (code === 'SH03') {
@@ -107,20 +110,45 @@ async function gated(page) {
     await page.getByText(/^(请完成安全验证|访问过于频繁|请求过于频繁)$/).filter({ visible: true }).count() > 0;
 }
 
-export async function dismissSheinOrdersGuide(page) {
+export async function dismissSheinOrdersGuide(page, { waitForAppearance = false } = {}) {
   const skip = page.locator('[id^="react-joyride-step-"] button[data-action="skip"][aria-label="Skip"]:visible');
+  if (waitForAppearance) {
+    try {
+      await skip.first().waitFor({ state: 'visible', timeout: 6000 });
+    } catch (error) {
+      if (error.name !== 'TimeoutError') throw error;
+      return false;
+    }
+  }
   if (await skip.count() !== 1) return false;
   await skip.click({ timeout: 6000 });
-  await page.locator('.react-joyride__tooltip:visible,.react-joyride__spotlight:visible')
+  await page.locator([
+    '.react-joyride__tooltip:visible',
+    '.react-joyride__spotlight:visible',
+    '.react-joyride__overlay:visible',
+    '[id^="react-joyride-step-"][role="alertdialog"]:visible',
+    '[id^="react-joyride-step-"] [role="alertdialog"]:visible',
+  ].join(', '))
     .first().waitFor({ state: 'hidden', timeout: 6000 });
   return true;
 }
 
-async function readOrders(page, pace) {
-  await dismissSheinOrdersGuide(page);
+export async function readSheinOrders(page, pace, { scope = '发货订单默认筛选', previousIds } = {}) {
   const pager = page.locator('main .soui-pagination:visible').last();
+  const totalOf = summary => Number(summary.match(/共\s*([\d,]+)\s*条/)?.[1]?.replaceAll(',', ''));
+  await pager.waitFor({ timeout: 18000 });
+  if (previousIds) {
+    // 切换筛选时页签先变，等旧筛选的订单离开后才读取新的总数。
+    await page.waitForFunction(oldIds => {
+      const cards = [...document.querySelectorAll('main .pfm-table-wrapper')].filter(el => el.offsetWidth);
+      const ids = cards.map(el => el.closest('.bg-white')?.innerText.match(/订单号[:：]\s*([\w-]+)/)?.[1]);
+      const pager = [...document.querySelectorAll('main .soui-pagination')].findLast(el => el.offsetWidth);
+      if (ids.length) return ids.every(id => id && !oldIds.includes(id));
+      return oldIds.length > 0 && /共\s*0\s*条/.test(pager?.innerText || '');
+    }, previousIds, { timeout: 15000 });
+  }
   const summary = await pager.innerText();
-  const total = Number(summary.match(/共\s*([\d,]+)\s*条/)?.[1]?.replaceAll(',', ''));
+  const total = totalOf(summary);
   const pageSize = Number(summary.match(/(\d+)\s*条\/页/)?.[1]);
   if (!Number.isSafeInteger(total) || !pageSize) throw new Error('无法核实单据总数');
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
@@ -128,27 +156,78 @@ async function readOrders(page, pace) {
   const records = [];
   for (let i = 1; i <= pageCount; i++) {
     const expectedCount = Math.min(pageSize, total - ids.size);
-    await page.waitForFunction(({ index, oldIds, expected }) => {
-      const pager = [...document.querySelectorAll('main .soui-pagination')].findLast(el => el.offsetWidth);
-      if (pager?.querySelector('.soui-button-primary')?.textContent.trim() !== String(index)) return false;
-      const orders = [...document.querySelectorAll('main .pfm-table-wrapper')].filter(el => el.offsetWidth)
-        .map(el => el.closest('.bg-white')?.innerText.match(/订单号[:：]\s*([\w-]+)/)?.[1]);
-      return orders.length === expected && orders.every(id => id && !oldIds.includes(id)) && new Set(orders).size === expected;
-    }, { index: i, oldIds: [...ids], expected: expectedCount }, { timeout: 12000 });
-    const lines = await page.locator('main').last().evaluate(readRecords, 'SH02');
-    const pageIds = new Set(lines.map(line => line.orderId));
-    if (pageIds.size !== expectedCount || [...pageIds].some(id => ids.has(id))) throw new Error('发货订单缺页或行明细不齐');
-    for (const id of pageIds) ids.add(id);
-    records.push(...lines);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    if (expectedCount) {
+      await page.waitForFunction(({ index, oldIds }) => {
+        const pager = [...document.querySelectorAll('main .soui-pagination')].findLast(el => el.offsetWidth);
+        if (pager?.querySelector('.soui-button-primary')?.textContent.trim() !== String(index)) return false;
+        return [...document.querySelectorAll('main .pfm-table-wrapper')].filter(el => el.offsetWidth)
+          .some(el => {
+            const id = el.closest('.bg-white')?.innerText.match(/订单号[:：]\s*([\w-]+)/)?.[1];
+            return id && !oldIds.includes(id);
+          });
+      }, { index: i, oldIds: [...ids] }, { timeout: 12000 });
+    }
+    const pageOrders = new Map();
+    // 列表只渲染视口附近的订单，逐段滚动并按订单号保留已读明细。
+    for (let steps = 0; expectedCount && steps < 200; steps++) {
+      const visibleOrders = new Map();
+      const lines = await page.locator('main').last().evaluate(readRecords, 'SH02');
+      for (const line of lines) {
+        if (!visibleOrders.has(line.orderId)) visibleOrders.set(line.orderId, []);
+        visibleOrders.get(line.orderId).push(line);
+      }
+      for (const [id, items] of visibleOrders) {
+        if (!ids.has(id)) pageOrders.set(id, items);
+      }
+      if (pageOrders.size >= expectedCount) break;
+      const moved = await page.evaluate(async () => {
+        const before = window.scrollY;
+        window.scrollBy({ top: Math.floor(window.innerHeight / 2), behavior: 'instant' });
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return window.scrollY > before;
+      });
+      if (!moved) break;
+    }
+    if (pageOrders.size !== expectedCount) throw new Error('发货订单缺页或行明细不齐');
+    for (const [id, items] of pageOrders) {
+      ids.add(id);
+      records.push(...items);
+    }
     if (i < pageCount) {
       await pace();
       await dismissSheinOrdersGuide(page);
       await pager.getByRole('button', { name: String(i + 1), exact: true }).click();
     }
   }
-  const end = (await pager.innerText()).match(/共\s*([\d,]+)\s*条/)?.[1]?.replaceAll(',', '');
-  if (Number(end) !== total || ids.size !== total) throw new Error('发货订单总数发生变化');
-  return { records, pagesRead: pageCount, expectedOrders: total, uniqueOrders: ids.size, scope: '发货订单默认筛选' };
+  if (totalOf(await pager.innerText()) !== total || ids.size !== total) throw new Error('发货订单总数发生变化');
+  return { records, pagesRead: pageCount, expectedOrders: total, uniqueOrders: ids.size, scope };
+}
+
+async function collectOrderScopes(page, pace, source) {
+  // 分页先出现时，引导仍可能在几秒后挂载。
+  await dismissSheinOrdersGuide(page, { waitForAppearance: true });
+  function verified({ records, ...coverage }) {
+    const status = records.length ? 'complete' : 'empty';
+    const note = records.length ? '本筛选已按页面总数核对订单和 SKU 明细' : '本筛选的订单总数为 0';
+    return { ...result('SH02', source, status, note, records), coverage, pagesRead: coverage.pagesRead };
+  }
+  const initial = await readSheinOrders(page, pace);
+  const deliveredScope = { label: '发货订单（已送货）', scope: '已送货', scopeKey: 'delivered' };
+  let delivered;
+  try {
+    await pace();
+    await dismissSheinOrdersGuide(page);
+    const filter = page.locator('main').getByText('已送货', { exact: true }).filter({ visible: true });
+    await filter.click({ timeout: 8000 });
+    const previousIds = [...new Set(initial.records.map(line => line.orderId))];
+    delivered = verified(await readSheinOrders(page, pace, { scope: '已送货', previousIds }));
+  } catch (error) {
+    if (await gated(page)) throw error;
+    const reason = error.name === 'TimeoutError' ? '已送货筛选或列表未及时加载' : error.message;
+    delivered = result('SH02', source, 'unverified', reason);
+  }
+  return [verified(initial), { ...delivered, ...deliveredScope }];
 }
 
 export async function collectShein(browser, {checkIdentity} = {}) {
@@ -195,23 +274,19 @@ export async function collectShein(browser, {checkIdentity} = {}) {
           await detail.goto(origin + '/#' + route, { waitUntil: 'domcontentloaded', timeout: 30000 });
         }
         if (stopReason || await gated(detail)) throw new Error('需要登录验证或停止读取');
-        await detail.locator(selector).filter({ visible: true }).first().waitFor({ timeout: 18000 });
+        if (code !== 'SH02') await detail.locator(selector).filter({ visible: true }).first().waitFor({ timeout: 18000 });
         if (!verifyAtHome && (await readIdentity(detail)).externalId !== identity.externalId) throw new Error('店铺身份变化');
-        const orderResult = code === 'SH02' ? await readOrders(detail, pace) : null;
-        const records = orderResult?.records ?? await detail.locator('main').last().evaluate(readRecords, code);
+        const orderModules = code === 'SH02' ? await collectOrderScopes(detail, pace, source) : null;
+        const records = orderModules ? null : await detail.locator('main').last().evaluate(readRecords, code);
         if (verifyAtHome) {
           await pace();
           await detail.goto(origin + '/#/home', { waitUntil: 'domcontentloaded', timeout: 30000 });
           await detail.locator('main .s-dashboard-item').first().waitFor({ timeout: 18000 });
         }
         if ((await readIdentity(detail)).externalId !== identity.externalId) throw new Error('店铺身份变化');
-        const module = result(code, source, records.length ? 'partial' : 'unverified',
-          records.length ? '默认视图的已核实字段，未做全部子菜单对账' : '仅能识别入口，缺少可确认的记录', records);
-        if (orderResult) {
-          const { records: unused, ...coverage } = orderResult;
-          module.coverage = coverage;
-        }
-        modules.push(module);
+        if (orderModules) modules.push(...orderModules);
+        else modules.push(result(code, source, records.length ? 'partial' : 'unverified',
+          records.length ? '默认视图的已核实字段，未做全部子菜单对账' : '仅能识别入口，缺少可确认的记录', records));
       } catch {
         if (await gated(detail)) stopReason = '平台要求登录或验证，结束本店本轮读取';
         modules.push(result(code, source, 'blocked', stopReason || '页面加载、字段标识或当前店铺身份未通过核对'));
