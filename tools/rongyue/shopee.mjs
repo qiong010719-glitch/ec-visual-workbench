@@ -1,5 +1,6 @@
 import { readShopeeProducts } from '../lib/shopee-products.mjs';
 import { createPace } from './pace.mjs';
+import { createShopeeSession, isShopeeLogin, ShopeeLoginRequired } from './shopee-session.mjs';
 
 const origin = 'https://seller.scs.shopee.cn';
 class IdentityChange extends Error {}
@@ -22,26 +23,10 @@ const routes = [
   ['SP05','早鸟价降价活动','/payment/early-bird-back-margin/list',['营销活动ID/名称','报名来源','早鸟价活动周期时限']],
 ];
 
-async function identity(page) {
-  const response = page.waitForResponse(r => {
-    const u = new URL(r.url());
-    return u.origin === origin && u.pathname === '/api/v4/basis/srm/supplier_user/current_user_v2' && r.ok();
-  }, { timeout: 35000 });
-  const [r] = await Promise.all([response, page.goto(origin + '/product/item/list', {waitUntil:'domcontentloaded'})]);
-  const { data } = await r.json();
-  const id = data?.supplier_id;
-  if (!id || (typeof id === 'number' && !Number.isSafeInteger(id))) throw new Error('无法确认当前全托管供应商编号');
-  const header = page.locator('.app-header-right .app-header-username');
-  await header.waitFor();
-  const name = (await header.innerText()).trim();
-  if (!name) throw new Error('卖家中心右上角名称为空');
-  return { platform:'shopee', externalId:String(id), idKind:'scs_supplier_id', name,
-    source:'卖家中心右上角及 current_user_v2.data.supplier_id（全托管供应商维度）' };
-}
-
 async function inspect(page, [code, title, path, labels], identityName, pace) {
   const result = {code, title, source:path, fields:[], records:[], status:'unverified', note:''};
   await page.goto(origin + path, {waitUntil:'domcontentloaded',timeout:40000});
+  if (isShopeeLogin(page.url())) throw new ShopeeLoginRequired('虾皮采集过程中会话失效，需要人工登录');
   await page.locator('.app-header-username').waitFor({timeout:25000});
   if ((await page.locator('.app-header-username').innerText()).trim() !== identityName) throw new IdentityChange('店铺名称变化，本轮已暂停');
   const main = page.locator('.app-main');
@@ -95,21 +80,23 @@ async function inspect(page, [code, title, path, labels], identityName, pace) {
 export async function collectShopee(browser, {checkIdentity} = {}) {
   const page = await browser.contexts()[0].newPage();
   const pace = createPace();
+  const session = createShopeeSession(page, {pace});
   try {
     await pace();
-    const start = await identity(page);
+    const start = await session.identity();
     checkIdentity?.(start);
     const modules = [];
     for (const route of routes) {
       await pace();
       try { modules.push(await inspect(page,route,start.name,pace)); }
       catch (error) {
-        if (error instanceof IdentityChange) throw error;
+        if (error instanceof IdentityChange || error instanceof ShopeeLoginRequired) throw error;
+        if (isShopeeLogin(page.url())) throw new ShopeeLoginRequired('虾皮采集过程中会话失效，需要人工登录');
         modules.push({code:route[0],title:route[1],source:route[2],fields:[],records:[],status:'unverified',note:'页面未能完整回读'});
       }
     }
     await pace();
-    const end = await identity(page);
+    const end = await session.identity({allowLogin:false});
     if (start.externalId !== end.externalId || start.name !== end.name) throw new Error('店铺身份变化，丢弃本次采集');
     return {identity:start,modules};
   } finally { await page.close(); }
