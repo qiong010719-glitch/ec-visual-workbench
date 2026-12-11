@@ -1,4 +1,5 @@
 import { createPace } from './pace.mjs';
+import { enterTemuMerchantCenter, isTemuRegionSelection, TemuEntryError } from './temu-entry.mjs';
 
 const origin = 'https://agentseller.temu.com';
 const mallSelector = '[class*="account-info_mallInfo"]';
@@ -25,9 +26,22 @@ function listen(page, path) {
   }, { timeout: 24000 });
 }
 
-async function readIdentity(page) {
-  const [response] = await Promise.all([listen(page, identityPath), open(page, '/goods/list')]);
-  const result = await response.json();
+async function readIdentity(page, enter) {
+  const identity = listen(page, identityPath).then(response => response.json());
+  void identity.catch(() => {});
+  await open(page, '/goods/list');
+  const regionSelection = async () => {
+    if (!enter) throw new IdentityError('Temu 返回地区选择页，未完成商家身份核对');
+    return enter();
+  };
+  if (isTemuRegionSelection(page.url())) return regionSelection();
+  if (new URL(page.url()).origin !== origin || /^\/auth(?:\/|$)/.test(new URL(page.url()).pathname)) {
+    throw new IdentityError('Temu 商家中心需要登录或完成平台验证');
+  }
+  const selected = page.waitForURL(isTemuRegionSelection, {waitUntil:'commit', timeout:24000})
+    .then(() => null, () => identity);
+  const result = await Promise.race([identity, selected]);
+  if (result === null || isTemuRegionSelection(page.url())) return regionSelection();
   await page.waitForFunction(({selector,names}) => names.includes(document.querySelector(selector)?.innerText.trim()),
     {selector:mallSelector,names:(result.result?.mallList ?? []).map(m=>m.mallName)}, {timeout:10000});
   const name = (await page.locator(mallSelector).first().innerText({ timeout: 10000 })).trim();
@@ -179,12 +193,14 @@ async function readAds(page, pace) {
 
 export async function collectTemu(browser, { maxPages = 1, checkIdentity } = {}) {
   if (!Number.isSafeInteger(maxPages) || maxPages < 1) throw new Error('maxPages 应为正整数');
-  const page = await browser.contexts()[0].newPage();
+  let page = await browser.contexts()[0].newPage();
+  const ownedPages = new Set([page]);
   const waitInterval = createPace();
   let restricted = false;
-  page.on('response', response => {
+  const watchLimit = response => {
     if (new URL(response.url()).origin === origin && response.status() === 429) restricted = true;
-  });
+  };
+  page.on('response', watchLimit);
   async function pace() {
     await waitInterval();
     const gate = page.getByText(/^(请完成安全验证|请先完成验证|访问过于频繁|请求过于频繁)$/).filter({visible:true});
@@ -194,7 +210,16 @@ export async function collectTemu(browser, { maxPages = 1, checkIdentity } = {})
   }
   try {
     await pace();
-    const identity = await readIdentity(page);
+    const identity = await readIdentity(page, async () => {
+      const entered = await enterTemuMerchantCenter(page, {pace});
+      if (entered !== page) {
+        ownedPages.add(entered);
+        entered.on('response', watchLimit);
+        page = entered;
+      }
+      await pace();
+      return readIdentity(page);
+    });
     checkIdentity?.(identity);
     const run = async (code, task) => {
       try {
@@ -230,6 +255,9 @@ export async function collectTemu(browser, { maxPages = 1, checkIdentity } = {})
     return { identity, modules };
   } catch (error) {
     return { identity: { platform:'temu',externalId:null,name:null,idKind:'mallId',source:null },
-      modules: codes.map(code => result(code,'blocked',[],[],error instanceof IdentityError ? error.message : '未能完成店铺身份核验')) };
-  } finally { await page.close(); }
+      modules: codes.map(code => result(code,'blocked',[],[],
+        error instanceof IdentityError || error instanceof TemuEntryError ? error.message : '未能完成店铺身份核验')) };
+  } finally {
+    await Promise.allSettled([...ownedPages].map(tab => tab.close()));
+  }
 }
