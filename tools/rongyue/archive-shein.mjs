@@ -6,15 +6,15 @@ import { connectOpenBitProfile, closeBitProfileWindow } from '../lib/open-bit-pr
 import { createPace, withReadLimits } from './pace.mjs';
 import { dismissSheinOrdersGuide, readSheinIdentity, readSheinOrders, selectSheinDelivered } from './shein.mjs';
 import { captureSheinArchiveView } from './shein-archive-dom.mjs';
-import { archiveSheinProducts } from './shein-archive-products.mjs';
+import { archiveSheinList } from './shein-archive-lists.mjs';
 
 const origin = 'https://sso.geiwohuo.com';
 const home = { file: 'home', name: '首页', route: '/home' };
 const orders = { name: '发货订单', route: '/pfmp/order-management/new-order', ready: 'main .soui-pagination:visible' };
 const products = { file: 'products', name: '商品列表', route: '/spmp/commdities/list', ready: 'main .soui-pagination:visible' };
+const violations = { file: 'violations', name: '违规管理', route: '/pgc/violation-management/list', ready: 'main .soui-pagination:visible' };
 const otherViews = [
   { file: 'operating-analysis', name: '经营分析', route: '/sbn/managementAnalysis/index', ready: 'main tbody tr:visible' },
-  { file: 'violations', name: '违规管理', route: '/pgc/violation-management/list', ready: 'main tbody tr:visible' },
   { file: 'store-assessment', name: '店铺评估', route: '/mgs/store-assessment/info/2', ready: 'main tbody tr:visible' },
 ];
 
@@ -80,7 +80,7 @@ async function archiveOrders(page, pace, previousIds) {
   };
 }
 
-async function captureStore(browser, binding, productsOnly) {
+async function captureStore(browser, binding, only) {
   const page = await browser.contexts()[0].newPage();
   const pace = createPace();
   const entries = [];
@@ -102,10 +102,10 @@ async function captureStore(browser, binding, productsOnly) {
       if (blocked) throw error;
     }
   }
-  function captureProducts() {
-    return capture(products.file, sourceOf(products), async () => {
-      await openView(page, products, pace);
-      const result = await archiveSheinProducts(page, pace, () => captureView(page, products));
+  function captureList(source) {
+    return capture(source.file, sourceOf(source), async () => {
+      await openView(page, source, pace);
+      const result = await archiveSheinList(page, pace, () => captureView(page, source), source.file);
       if (result.status === 'blocked') throw new Error(result.reason);
       return result;
     });
@@ -118,8 +118,8 @@ async function captureStore(browser, binding, productsOnly) {
   }
   try {
     identity = await confirmIdentity();
-    if (productsOnly) {
-      await captureProducts();
+    if (only) {
+      await captureList(only);
       await confirmIdentity();
       return { identity, entries };
     }
@@ -143,7 +143,8 @@ async function captureStore(browser, binding, productsOnly) {
     } else {
       save('orders-delivered', deliveredSource, { status: 'unverified', reason: '默认订单范围未完成，无法核对筛选切换前的数据' });
     }
-    await captureProducts();
+    await captureList(products);
+    await captureList(violations);
     for (const source of otherViews) {
       await capture(source.file, sourceOf(source), async () => {
         await openView(page, source, pace);
@@ -162,7 +163,10 @@ async function main() {
     config: { type: 'string' },
     output: { type: 'string' },
     'products-only': { type: 'boolean' },
+    'violations-only': { type: 'boolean' },
   } });
+  if (values['products-only'] && values['violations-only']) throw new Error('请只指定一个归档页面');
+  const only = values['products-only'] ? products : values['violations-only'] ? violations : null;
   const configPath = path.resolve(values.config ?? '../desktop-preview-data/rongyue/sync-config.json');
   const dataDir = path.dirname(configPath);
   const config = JSON.parse((await readFile(configPath, 'utf8')).replace(/^\uFEFF/, ''));
@@ -178,7 +182,7 @@ async function main() {
       throw new Error('整点任务正在使用比特窗口，请待本轮结束后再采集');
     }
     browser = await connectOpenBitProfile(stores[0].profile, undefined, { openIfClosed: true, onWindow: handle => { window = handle; } });
-    archive = await withReadLimits(browser, ['shein.com', 'geiwohuo.com'], () => captureStore(browser, stores[0], values['products-only']));
+    archive = await withReadLimits(browser, ['shein.com', 'geiwohuo.com'], () => captureStore(browser, stores[0], only));
   } finally {
     try { await browser?.close(); }
     finally {

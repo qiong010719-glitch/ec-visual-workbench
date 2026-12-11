@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { captureSheinArchiveView } from '../tools/rongyue/shein-archive-dom.mjs';
+import { archiveSheinList } from '../tools/rongyue/shein-archive-lists.mjs';
 
 test('SHEIN 归档保留页面表头、原值、订单和 SKU 的结构', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'rongyue-shein-archive-dom-'));
@@ -48,6 +49,32 @@ test('SHEIN 归档保留页面表头、原值、订单和 SKU 的结构', async 
     assert.equal(snapshot.pagination.pageSize, 10);
     assert.equal(snapshot.pagination.total, 1);
     assert.equal(snapshot.pagination.nextAvailable, false);
+
+    await page.setContent('<main>' +
+      '<table><thead><tr><th></th><th>违规单号</th><th>处罚动作</th><th>处罚时间</th></tr></thead>' +
+      '<tbody></tbody></table>' +
+      '<div class="soui-pagination"><span>共0条</span> <button class="soui-button-primary">1</button> <button>2</button> 1 / 页</div>' +
+      '<script>setTimeout(function () {' +
+      'document.querySelector(".soui-pagination span").innerText = "共2条";' +
+      'document.querySelector("tbody").innerHTML = "<tr><td></td><td>CASE-1<br>原始备注</td><td colspan=2>部分字段为空</td></tr>";' +
+      '}, 250);</script>' +
+      '<script>document.querySelectorAll("button")[1].onclick = function () {' +
+      'document.querySelector(".soui-button-primary").classList.remove("soui-button-primary");' +
+      'this.classList.add("soui-button-primary"); document.querySelector("tbody tr").cells[1].innerHTML = "CASE-2<br>另一条备注";' +
+      '};</script></main>');
+    const capture = () => page.evaluate(captureSheinArchiveView);
+    const violations = await archiveSheinList(page, async () => {}, capture, 'violations');
+    assert.equal(violations.status, 'complete');
+    assert.equal(violations.rowsRead, 2);
+    assert.equal(violations.pagesRead, 2);
+    assert.deepEqual(violations.pages.map(({ view }) => view.tables[0].bodyRows[0].cells[1].text),
+      ['CASE-1\n原始备注', 'CASE-2\n另一条备注']);
+
+    await page.setContent('<main><table><thead><tr><th>违规单号</th></tr></thead><tbody></tbody></table><p>暂无数据</p>' +
+      '<div class="soui-pagination">共0条 10 / 页</div></main>');
+    const emptyViolations = await archiveSheinList(page, async () => {}, capture, 'violations');
+    assert.equal(emptyViolations.status, 'empty');
+    assert.equal(emptyViolations.rowsRead, 0);
 
     await page.setContent('<main><h1>人工验证</h1><input type="password"></main>');
     const blocked = await page.evaluate(captureSheinArchiveView);
