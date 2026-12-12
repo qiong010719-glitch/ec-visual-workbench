@@ -18,42 +18,58 @@ function readLoom(main, keyLabel) {
   const candidates = wrappers.flatMap(wrapper => {
     const header = [...wrapper.querySelectorAll('.loom-table-head-row')].find(visible);
     if (!header) return [];
-    const headings = rowsOf(header, '.loom-table-head-cell').map(textOf);
+    // 分组表头里的叶子列与数据行一一对应，分组标题本身不占数据列。
+    const headings = [...header.querySelectorAll('.loom-table-head-cell')]
+      .filter(cell => visible(cell) && !cell.querySelector('.loom-table-head-cell')).map(textOf);
     const column = headings.findIndex(heading => heading.split('\n')[0].trim() === keyLabel);
     return column < 0 ? [] : [{ wrapper, headings, column }];
   });
-  if (candidates.length !== 1) return { total, pageSize, page, empty, rows: [] };
+  if (candidates.length !== 1) return { total, pageSize, page, empty, rows: [], candidates: candidates.length };
 
   const [{ wrapper, headings, column }] = candidates;
   const privateLabel = /^(?:密码|登录账号|登录账户|店铺ID|商家ID|访问令牌|授权令牌|验证码|短信验证码|证书密钥|私钥|access[ _-]?token|refresh[ _-]?token|session[ _-]?token|api[ _-]?key)$/i;
+  const seenWidths = new Set();
+  let rowsWithKey = 0;
+  let alignedRows = 0;
   const rows = [...wrapper.querySelectorAll('.loom-table-body .loom-table-row')].filter(visible).flatMap(row => {
     const cells = rowsOf(row, '.loom-table-cell');
+    seenWidths.add(cells.length);
+    if (cells.length !== headings.length) return [];
+    alignedRows++;
     const values = textOf(cells[column]).split('\n').map(value => value.trim());
     let [key] = values;
     if (keyLabel === '退货与报废申请单及状态') {
       const ids = new Set(values.filter(value => /^[A-Za-z\d][\w-]*$/.test(value) && /\d/.test(value)));
       key = ids.size === 1 ? [...ids][0] : null;
     }
-    if (cells.length !== headings.length || !key || !/^[A-Za-z\d][\w-]*$/.test(key)) return [];
+    if (!key || !/^[A-Za-z\d][\w-]*$/.test(key)) return [];
+    rowsWithKey++;
     return [{ key, cells: cells.map((cell, index) => {
       const redacted = privateLabel.test(headings[index].split('\n')[0].trim());
       const text = textOf(cell).replace(/(https?:\/\/[^\s?#]+)[?#][^\s]*/gi, '$1');
       return { text: redacted ? null : text, colSpan: 1, rowSpan: 1, header: false, ...(redacted ? { redacted: true } : {}) };
     }) }];
   });
-  return { total, pageSize, page, empty, headings, rows };
+  return { total, pageSize, page, empty, headings, rows, rowsWithKey, alignedRows, observedWidths: [...seenWidths], candidates: candidates.length };
 }
 
 async function waitForLoom(main, keyLabel, condition) {
   const until = Date.now() + timeout;
   let previousHeaders;
+  let last;
   do {
     const current = await main.evaluate(readLoom, keyLabel, { timeout });
     const headers = current.headings?.join('\n');
     if (condition(current) && (current.empty || (headers && previousHeaders === headers))) return current;
     previousHeaders = headers;
+    last = current;
     await pause(350);
   } while (Date.now() < until);
+  if (last?.candidates !== 1) throw new Error('可识别到编号列的虚拟列表为 ' + last.candidates + ' 个');
+  if (last.observedWidths.length && !last.alignedRows) {
+    throw new Error('虚拟表头列数为 ' + last.headings.length + '，无法与记录的 ' + last.observedWidths.join('、') + ' 格对齐');
+  }
+  if (last.observedWidths.length && !last.rowsWithKey) throw new Error('虚拟列表已渲染记录，未能确认' + keyLabel + '中的编号');
   throw new Error('未能确认虚拟列表或分页已加载');
 }
 
@@ -76,6 +92,19 @@ export async function archiveSheinLoom(page, pace, captureView, keyLabel, { maxP
 
   try {
     await pager.waitFor({ timeout });
+    if (keyLabel === '运单号') {
+      const viewport = await main.evaluate(element => {
+        if (location.hash.split('?')[0] !== '#/clms/business/way-bill') return null;
+        const tables = [...element.querySelectorAll('.loom-table')].filter(table => table.getClientRects().length);
+        if (tables.length !== 1) throw new Error('无法确认运单报表的横向滚动容器');
+        const [table] = tables;
+        const overflow = table.scrollWidth - table.clientWidth;
+        if (overflow <= 0) return null;
+        return { width: window.innerWidth + overflow + 100, height: window.innerHeight };
+      }, undefined, { timeout });
+      // 运单会省略可视区外的列。扩展本页视口后，仍逐行核对表头数和正文列数。
+      if (viewport) await page.setViewportSize(viewport);
+    }
     const initial = await waitForLoom(main, keyLabel, state => state.empty || (state.total > 0 && state.rows.length > 0));
     sourceTotal = initial.total;
     pageSize = initial.pageSize;

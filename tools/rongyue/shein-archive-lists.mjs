@@ -1,10 +1,12 @@
 const timeout = 18000;
 const productGuide = '.shein-components_userguidepro_tooltip[class*="spmp_style__userGuide"][role="alertdialog"]:visible';
+const skcPattern = 'SKC\\s*[:：]\\s*([\\w-]+)';
 const listKinds = {
   products: { title: '商品列表', keyName: '商品 SKC' },
   violations: { title: '违规列表', keyName: '违规单号', idHeading: '违规单号' },
   'product-feedback': { title: '商品评价', keyName: '评价ID', idHeading: '评价ID' },
-  'spot-inventory': { title: '现货库存管理', keyName: '库存 SKC', idHeading: '基础信息', splitTable: true, keyPattern: 'SKC\\s*[:：]\\s*([\\w-]+)' },
+  'product-quality': { title: '商品质量', keyName: '商品 SKC', idHeading: '商品信息', keyPattern: skcPattern, allowCrossPageOverlap: true },
+  'spot-inventory': { title: '现货库存管理', keyName: '库存 SKC', idHeading: '基础信息', splitTable: true, keyPattern: skcPattern },
 };
 
 async function finishProductGuide(page) {
@@ -83,11 +85,13 @@ function readArchivedKeys(view, { idHeading, keyPattern, splitTable }) {
 export async function archiveSheinList(page, pace, captureView, kind, { maxPages = Infinity } = {}) {
   if (!Object.hasOwn(listKinds, kind)) throw new Error('未配置列表归档方式：' + kind);
   const list = listKinds[kind];
-  const { title, keyName, idHeading, keyPattern, splitTable } = list;
+  const { title, keyName, idHeading, keyPattern, splitTable, allowCrossPageOverlap } = list;
   const pager = page.locator('main .soui-pagination:visible').last();
   const main = page.locator('main').last();
   const pages = [];
   const seen = new Set();
+  const seenPages = new Set();
+  let rowsRead = 0;
   let sourceTotal;
   let pageSize;
   let expectedPages;
@@ -96,7 +100,9 @@ export async function archiveSheinList(page, pace, captureView, kind, { maxPages
   function finish(status, reason) {
     return {
       status, reason, sourceTotal, pageSize, expectedPages, pagesRead: pages.length,
-      rowsRead: seen.size, pages, ...(unverifiedView ? { unverifiedView } : {}),
+      rowsRead, pages,
+      ...(allowCrossPageOverlap ? { uniqueRowsRead: seen.size, duplicateRowsRead: rowsRead - seen.size } : {}),
+      ...(unverifiedView ? { unverifiedView } : {}),
     };
   }
 
@@ -136,8 +142,8 @@ export async function archiveSheinList(page, pace, captureView, kind, { maxPages
     if (kind === 'products') await finishProductGuide(page);
 
     for (let index = 1; index <= expectedPages && index <= maxPages; index += 1) {
-      const expectedRows = Math.min(pageSize, sourceTotal - seen.size);
-      const handle = await page.waitForFunction(({ index, expectedRows, previous, idHeading, keyPattern, splitTable }) => {
+      const expectedRows = Math.min(pageSize, sourceTotal - rowsRead);
+      const handle = await page.waitForFunction(({ index, expectedRows, previous, previousPages, idHeading, keyPattern, splitTable }) => {
         const main = [...document.querySelectorAll('main')].at(-1);
         const pager = [...(main?.querySelectorAll('.soui-pagination') || [])].findLast(element => element.offsetWidth);
         if (Number(pager?.querySelector('.soui-button-primary')?.innerText.trim()) !== index) return false;
@@ -178,9 +184,15 @@ export async function archiveSheinList(page, pace, captureView, kind, { maxPages
             return /^[A-Za-z\d-]+$/.test(id || '') ? id : null;
           });
         }
-        return keys.length === expectedRows && new Set(keys).size === expectedRows &&
-          keys.every(key => key && !previous.includes(key)) ? keys : false;
-      }, { index, expectedRows, previous: [...seen], idHeading, keyPattern, splitTable }, { timeout });
+        if (keys.length !== expectedRows || new Set(keys).size !== expectedRows ||
+            !keys.every(key => key && !previous.includes(key))) return false;
+        // 商品质量的相邻页可能共享单条记录。比较整页编号集合，等待旧表内容被替换。
+        if (previousPages.length && previousPages.includes(JSON.stringify([...keys].sort()))) return false;
+        return keys;
+      }, {
+        index, expectedRows, previous: allowCrossPageOverlap ? [] : [...seen],
+        previousPages: [...seenPages], idHeading, keyPattern, splitTable,
+      }, { timeout });
       const keys = await handle.jsonValue();
       await handle.dispose();
       unverifiedView = await captureView();
@@ -196,7 +208,9 @@ export async function archiveSheinList(page, pace, captureView, kind, { maxPages
 
       pages.push({ number: index, rowsRead: keys.length, view: unverifiedView });
       unverifiedView = undefined;
+      rowsRead += keys.length;
       for (const key of keys) seen.add(key);
+      if (allowCrossPageOverlap) seenPages.add(JSON.stringify([...keys].sort()));
       if (index === expectedPages || index === maxPages) break;
 
       await pace();
@@ -212,6 +226,9 @@ export async function archiveSheinList(page, pace, captureView, kind, { maxPages
 
     if (seen.size === sourceTotal) {
       return finish('complete', '逐页去重的' + keyName + '数量与后台总数一致');
+    }
+    if (rowsRead === sourceTotal) {
+      return finish('partial', '已归档全部分页，平台列表存在跨页重复的' + keyName + '，唯一商品覆盖仍待核对');
     }
     return finish('partial', '本次达到分页范围上限');
   } catch (error) {

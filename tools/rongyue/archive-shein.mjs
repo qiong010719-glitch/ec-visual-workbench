@@ -8,6 +8,8 @@ import { dismissSheinOrdersGuide, readSheinIdentity, readSheinOrders, selectShei
 import { captureSheinArchiveView } from './shein-archive-dom.mjs';
 import { archiveSheinList } from './shein-archive-lists.mjs';
 import { archiveSheinLoom } from './shein-archive-loom.mjs';
+import { archiveSheinCompliance } from './shein-archive-compliance.mjs';
+import { selectSheinOrderScope, sheinOrderCategories, sheinOrderStatuses } from './shein-archive-order-scopes.mjs';
 import { sheinSupplementalViews } from './shein-archive-catalog.mjs';
 
 const origin = 'https://sso.geiwohuo.com';
@@ -54,6 +56,48 @@ function sourceOf(view, filter = null) {
     ...(view.category ? { category: view.category } : {}),
     filter: filter ?? { tab: null, criteria: '平台默认查询' },
   };
+}
+
+async function captureLedgerTabs(page, source, pace, save) {
+  for (const [file, tab] of [['ledger-reports', '日报'], ['ledger-monthly', '月报'], ['ledger-detail', '明细']]) {
+    const evidence = sourceOf(source, { tab, criteria: '其余条件保留页面默认值' });
+    try {
+      const title = page.locator('main .soui-tabs-tab:visible').getByText(tab, { exact: true });
+      const selected = page.locator('main .soui-tabs-tab[data-soui-state="active"]:visible').getByText(tab, { exact: true });
+      await title.waitFor({ timeout: 15000 });
+      let previous = null;
+      if (!await selected.count()) {
+        previous = await page.locator('main').last().evaluate(main => [...main.querySelectorAll('table')].filter(
+          table => table.getClientRects().length,
+        ).map(table => table.innerText).join('\n'));
+        await pace();
+        await title.click({ timeout: 8000 });
+      }
+      await selected.waitFor({ timeout: 8000 });
+      await page.waitForFunction(before => {
+        const main = [...document.querySelectorAll('main')].findLast(node => node.getClientRects().length);
+        if (!main) return false;
+        const loading = [...main.querySelectorAll('[aria-busy="true"],.soui-spin-spinning,[class*="style__spinner--"]')]
+          .some(node => node.getClientRects().length && getComputedStyle(node).visibility === 'visible');
+        if (loading) return false;
+        const tables = [...main.querySelectorAll('table')].filter(table => table.getClientRects().length);
+        if (tables.map(table => table.innerText).join('\n') === before) return false;
+        return tables.some(table => [...table.querySelectorAll('tbody tr')].some(row => row.cells.length > 1)) ||
+          main.innerText.split('\n').some(line => /^(暂无数据|暂无记录|未查询到数据)$/.test(line.trim()));
+      }, previous, { timeout: 20000 });
+      const view = await captureView(page, source, true);
+      const result = summarizeView(view);
+      if (result.status === 'snapshot' && result.sourceTotal > 0 && result.sourceTotal === result.rowsRead &&
+          view.pagination.currentPage === 1 && view.pagination.nextAvailable === false) {
+        result.status = 'complete';
+        result.pagesRead = 1;
+        result.reason = '当前台账查询的表格行数与后台总数一致';
+      }
+      save(file, evidence, result);
+    } catch (error) {
+      save(file, evidence, { status: 'unverified', reason: String(error.message).split(/\r?\n/)[0] });
+    }
+  }
 }
 
 async function archiveOrders(page, pace, previousIds) {
@@ -104,10 +148,16 @@ async function captureSupplemental(context, selected, pace, save) {
       await detail.waitForLoadState('networkidle', { timeout: 2000 }).catch(error => {
         if (error.name !== 'TimeoutError') throw error;
       });
+      if (source.file === 'ledger-reports') {
+        await captureLedgerTabs(detail, source, pace, save);
+        continue;
+      }
       const capture = () => captureView(detail, source, true);
       const view = await capture();
       if (view.state.verificationRequired) {
         result = { status: 'blocked', reason: '页面要求人工验证', view };
+      } else if (source.file === 'product-compliance' && view.state.pathMatches) {
+        result = await archiveSheinCompliance(detail, pace, capture);
       } else if (source.loomKey && view.state.pathMatches) {
         result = await archiveSheinLoom(detail, pace, capture, source.loomKey);
       } else if (source.paginated && view.state.pathMatches) {
@@ -128,7 +178,46 @@ async function captureSupplemental(context, selected, pace, save) {
   }
 }
 
-async function captureStore(browser, binding, only, supplemental) {
+async function captureOrderStatuses(context, pace, save, orderCategory) {
+  for (const [categoryIndex, category] of sheinOrderCategories.entries()) {
+    if (orderCategory && orderCategory !== category) continue;
+    const detail = await context.newPage();
+    try {
+      let categoryProblem = '';
+      try {
+        await openView(detail, { ...orders, ready: 'main .merchant-ui-tabs-panel-title:visible' }, pace);
+        await dismissSheinOrdersGuide(detail, { waitForAppearance: true });
+        await selectSheinOrderScope(detail, pace, { category });
+      } catch (error) {
+        categoryProblem = String(error.message).split(/\r?\n/)[0];
+      }
+      for (const [statusIndex, status] of sheinOrderStatuses.entries()) {
+        const file = 'orders-' + String(categoryIndex + 1) + '-' + String(statusIndex + 1);
+        const source = sourceOf(orders, { category, tab: status, criteria: '其余条件保留页面默认值' });
+        try {
+          if (categoryProblem) throw new Error(categoryProblem);
+          const evidence = await selectSheinOrderScope(detail, pace, { status });
+          if (evidence.empty) {
+            save(file, source, { status: 'empty', sourceTotal: 0, rowsRead: 0, reason: '已核对当前筛选为空',
+              view: await captureView(detail, orders, true) });
+            continue;
+          }
+          const result = await archiveOrders(detail, pace);
+          if (result.sourceTotal !== evidence.sourceTotal) throw new Error('归档期间筛选结果总数发生变化');
+          save(file, source, result);
+        } catch (error) {
+          const view = await captureView(detail, orders, true).catch(() => null);
+          save(file, source, { status: view?.state.verificationRequired ? 'blocked' : 'unverified',
+            reason: String(error.message).split(/\r?\n/)[0], view });
+        }
+      }
+    } finally {
+      await detail.close();
+    }
+  }
+}
+
+async function captureStore(browser, binding, only, supplemental, orderStatuses, orderCategory) {
   const context = browser.contexts()[0];
   const page = await context.newPage();
   const pace = createPace();
@@ -167,6 +256,11 @@ async function captureStore(browser, binding, only, supplemental) {
   }
   try {
     identity = await confirmIdentity();
+    if (orderStatuses) {
+      await captureOrderStatuses(context, pace, save, orderCategory);
+      await confirmIdentity();
+      return { identity, entries };
+    }
     if (supplemental.length) {
       await captureSupplemental(context, supplemental, pace, save);
       await confirmIdentity();
@@ -218,17 +312,28 @@ async function main() {
     output: { type: 'string' },
     'products-only': { type: 'boolean' },
     'violations-only': { type: 'boolean' },
+    'order-statuses': { type: 'boolean' },
+    'order-category': { type: 'string' },
     supplemental: { type: 'boolean' },
     category: { type: 'string', multiple: true },
+    page: { type: 'string', multiple: true },
   } });
-  const modes = [values['products-only'], values['violations-only'], values.supplemental || values.category].filter(Boolean);
+  const orderStatuses = values['order-statuses'] || Boolean(values['order-category']);
+  if (values['order-category'] && !sheinOrderCategories.includes(values['order-category'])) {
+    throw new Error('存在未识别的 SHEIN 订单类型');
+  }
+  const modes = [values['products-only'], values['violations-only'], orderStatuses,
+    values.supplemental || values.category || values.page].filter(Boolean);
   if (modes.length > 1) throw new Error('请只指定一种归档范围');
   const only = values['products-only'] ? products : values['violations-only'] ? violations : null;
-  const supplemental = values.category
-    ? sheinSupplementalViews.filter(source => values.category.includes(source.category))
-    : values.supplemental ? sheinSupplementalViews : [];
+  const supplemental = sheinSupplementalViews.filter(source =>
+    (values.page || values.category) ? values.page?.includes(source.file) || values.category?.includes(source.category) : values.supplemental,
+  );
   if (values.category?.some(category => !supplemental.some(source => source.category === category))) {
     throw new Error('存在未识别的 SHEIN 归档分类');
+  }
+  if (values.page?.some(file => !supplemental.some(source => source.file === file))) {
+    throw new Error('存在未识别的 SHEIN 归档页面');
   }
   const configPath = path.resolve(values.config ?? '../desktop-preview-data/rongyue/sync-config.json');
   const dataDir = path.dirname(configPath);
@@ -245,7 +350,8 @@ async function main() {
       throw new Error('整点任务正在使用比特窗口，请待本轮结束后再采集');
     }
     browser = await connectOpenBitProfile(stores[0].profile, undefined, { openIfClosed: true, onWindow: handle => { window = handle; } });
-    archive = await withReadLimits(browser, ['shein.com', 'geiwohuo.com'], () => captureStore(browser, stores[0], only, supplemental));
+    archive = await withReadLimits(browser, ['shein.com', 'geiwohuo.com'],
+      () => captureStore(browser, stores[0], only, supplemental, orderStatuses, values['order-category']));
   } finally {
     try { await browser?.close(); }
     finally {

@@ -2,7 +2,7 @@ export const sheinSupplementalViews = [
   { file: 'delivery-order-list', name: '发货单列表', route: '/pfmp/order-management/delivery/order/list', loomKey: '发货单信息', category: '订单' },
   { file: 'delivery-desk', name: '发货台', route: '/pfmp/order-management/delivery/desk-list', category: '订单' },
   { file: 'stock-record', name: '备货记录', route: '/idms/stock-record', category: '订单' },
-  { file: 'waybill-report', name: '运单报表', route: '/clms/business/way-bill', category: '订单' },
+  { file: 'waybill-report', name: '运单报表', route: '/clms/business/way-bill', loomKey: '运单号', category: '订单' },
   { file: 'return-requests', name: '退货申请', route: '/pfmp/return-management/return-plan-list', loomKey: '退货与报废申请单及状态', category: '订单' },
   { file: 'return-orders', name: '退货列表', route: '/pfmp/return-management/return-order-list', loomKey: '退货单号', category: '订单' },
   { file: 'receipt-return-exceptions', name: '收货/退货异常', route: '/pfmp/order-management/reconsider-list', landing: '/pfmp/order-management/reconsider-list/order-reconsider', category: '订单' },
@@ -16,7 +16,7 @@ export const sheinSupplementalViews = [
   { file: 'clearance-alerts', name: '退供预警', route: '/idms/clearance', category: '商品' },
   { file: 'product-diagnosis', name: '商品诊断', route: '/spmp/commoditiesDiagnosis/list', landing: '/spmc/commodities-diagnosis/list', category: '商品' },
   { file: 'product-feedback', name: '商品评价', route: '/mgs/store-management/product-feedback', paginated: true, category: '商品' },
-  { file: 'product-quality', name: '商品质量', route: '/pqmp/commoditiesQuality/list', category: '商品' },
+  { file: 'product-quality', name: '商品质量', route: '/pqmp/commoditiesQuality/list', paginated: true, category: '商品' },
   { file: 'samples', name: '样品管理', route: '/spmp/sampleClothing/list', landing: '/spmc/sample-clothing/list', category: '商品' },
 
   { file: 'marketing-activities', name: '营销活动报名', route: '/mbrs/marketing/list', category: '营销' },
@@ -31,6 +31,7 @@ export const sheinSupplementalViews = [
 
   { file: 'fund-overview', name: '我的资金管理', route: '/mws/seller/new-account-overview', category: '财务' },
   { file: 'merchant-bills', name: '商家账单', route: '/gsfs/finance-management/simple-platform-revenue/list', category: '财务' },
+  { file: 'ledger-reports', name: '台账报表', route: '/mils/ledger/list', category: '财务' },
   { file: 'supplementary-deductions', name: '补扣款列表', route: '/gsfs/finance-management/supplementary-deduction', category: '财务' },
 
   { file: 'compliance-dashboard', name: '合规中心看板', route: '/grcp/dashboard', category: '合规' },
