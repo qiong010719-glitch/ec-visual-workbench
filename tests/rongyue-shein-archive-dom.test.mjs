@@ -6,8 +6,9 @@ import test from 'node:test';
 import { chromium } from 'playwright';
 import { captureSheinArchiveView } from '../tools/rongyue/shein-archive-dom.mjs';
 import { archiveSheinList } from '../tools/rongyue/shein-archive-lists.mjs';
+import { archiveSheinLedgerDetails } from '../tools/rongyue/shein-archive-ledger-detail.mjs';
 
-test('SHEIN 归档保留页面表头、原值、订单和 SKU 的结构', async () => {
+test('SHEIN 归档保留页面表头、原值、订单和 SKU 的结构', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'rongyue-shein-archive-dom-'));
   let context;
   try {
@@ -75,6 +76,52 @@ test('SHEIN 归档保留页面表头、原值、订单和 SKU 的结构', async 
     const emptyViolations = await archiveSheinList(page, async () => {}, capture, 'violations');
     assert.equal(emptyViolations.status, 'empty');
     assert.equal(emptyViolations.rowsRead, 0);
+
+    await t.test('台账详情翻页识别重复表头和纵向合并格', async () => {
+      const route = '/mils/ledger/list/detail/0';
+      await page.goto('about:blank#' + route);
+      await page.setContent(`
+        <main>
+          <div class="soui-table-wrapper" id="ledger">
+            <table><thead><tr><th>交易日</th><th>SKC</th><th>SKU</th></tr></thead>
+              <tbody><tr><td>示例日期甲</td><td>SKC-A</td><td>SKU-A</td></tr>
+                <tr><td>示例日期乙</td><td>SKC-B</td><td>SKU-B</td></tr></tbody>
+            </table>
+          </div>
+          <template id="ledger-second-page">
+            <table><thead><tr><th>交易日</th><th>SKC</th><th>SKU</th></tr></thead></table>
+            <table><thead><tr><th>交易日</th><th>SKC</th><th>SKU</th></tr></thead></table>
+            <table><tbody><tr><td rowspan="2">示例日期丙</td><td>SKC-C</td><td>SKU-C</td></tr>
+              <tr><td>SKC-D</td><td>SKU-D</td></tr></tbody></table>
+          </template>
+          <div class="soui-pagination">共 4 条 <button class="soui-button-primary">1</button>
+            <button id="ledger-next">2</button> 2 条/页</div>
+        </main>
+        <script>
+          document.querySelector('#ledger-next').addEventListener('click', event => {
+            document.querySelector('.soui-button-primary').classList.remove('soui-button-primary');
+            event.target.classList.add('soui-button-primary');
+            setTimeout(() => document.querySelector('#ledger').replaceChildren(
+              document.querySelector('#ledger-second-page').content.cloneNode(true),
+            ), 250);
+          });
+        </script>`);
+
+      const result = await archiveSheinLedgerDetails(page, async () => {},
+        () => page.evaluate(captureSheinArchiveView, { expectedPath: route }));
+      assert.equal(result.status, 'complete', result.reason);
+      assert.equal(result.sourceTotal, 4);
+      assert.equal(result.rowsRead, 4);
+      assert.deepEqual(result.pages.map(({ number, rowsRead }) => [number, rowsRead]), [[1, 2], [2, 2]]);
+
+      const secondPage = result.pages[1].view;
+      assert.equal(secondPage.tables.filter(table => table.headerRows.length).length, 2);
+      const [body] = secondPage.tables.filter(table => table.bodyRows.length);
+      assert.equal(secondPage.tables.filter(table => table.bodyRows.length).length, 1);
+      assert.deepEqual(body.bodyRows.map(row => row.cells.map(cell => cell.text)),
+        [['示例日期丙', 'SKC-C', 'SKU-C'], ['SKC-D', 'SKU-D']]);
+      assert.equal(body.bodyRows[0].cells[0].rowSpan, 2);
+    });
 
     await page.setContent(`
       <div>商家中心外部摘要</div>

@@ -5,6 +5,7 @@ const listKinds = {
   products: { title: '商品列表', keyName: '商品 SKC' },
   violations: { title: '违规列表', keyName: '违规单号', idHeading: '违规单号' },
   'product-feedback': { title: '商品评价', keyName: '评价ID', idHeading: '评价ID' },
+  'product-diagnosis': { title: '商品诊断', keyName: '商品 SPU', idHeading: '商品信息', keyPattern: 'SPU\\s*[:：]\\s*([\\w-]+)', splitTable: true },
   'product-quality': { title: '商品质量', keyName: '商品 SKC', idHeading: '商品信息', keyPattern: skcPattern, allowCrossPageOverlap: true },
   'spot-inventory': { title: '现货库存管理', keyName: '库存 SKC', idHeading: '基础信息', splitTable: true, keyPattern: skcPattern },
 };
@@ -82,7 +83,7 @@ function readArchivedKeys(view, { idHeading, keyPattern, splitTable }) {
   }).filter(Boolean);
 }
 
-export async function archiveSheinList(page, pace, captureView, kind, { maxPages = Infinity } = {}) {
+export async function archiveSheinList(page, pace, captureView, kind, { maxPages = Infinity, onPage } = {}) {
   if (!Object.hasOwn(listKinds, kind)) throw new Error('未配置列表归档方式：' + kind);
   const list = listKinds[kind];
   const { title, keyName, idHeading, keyPattern, splitTable, allowCrossPageOverlap } = list;
@@ -206,11 +207,13 @@ export async function archiveSheinList(page, pace, captureView, kind, { maxPages
         throw new Error('归档记录编号与当前页不一致');
       }
 
-      pages.push({ number: index, rowsRead: keys.length, view: unverifiedView });
+      const capturedPage = { number: index, rowsRead: keys.length, view: unverifiedView };
+      pages.push(capturedPage);
       unverifiedView = undefined;
       rowsRead += keys.length;
       for (const key of keys) seen.add(key);
       if (allowCrossPageOverlap) seenPages.add(JSON.stringify([...keys].sort()));
+      await onPage?.(capturedPage);
       if (index === expectedPages || index === maxPages) break;
 
       await pace();

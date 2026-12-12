@@ -229,7 +229,7 @@ export function captureSheinArchiveView({ expectedPath, includeSectionText = fal
 
   const tabs = elements(content, '[role="tab"], .soui-tabs-tab, .ant-tabs-tab').flatMap(tab => {
     const label = businessText(textOf(tab));
-    return label ? [{ label, selected: tab.matches('[aria-selected="true"], [data-state="active"], .soui-tabs-tab-active, .ant-tabs-tab-active') }] : [];
+    return label ? [{ label, selected: tab.matches('[aria-selected="true"], [data-state="active"], [data-soui-state="active"], .soui-tabs-tab-active, .ant-tabs-tab-active') }] : [];
   });
   const detailLinks = elements(content, 'a, button, [role="button"]').flatMap(link => {
     const label = businessText(textOf(link) || link.getAttribute('aria-label') || '');

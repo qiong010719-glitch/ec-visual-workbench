@@ -1,4 +1,5 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
@@ -9,8 +10,12 @@ import { captureSheinArchiveView } from './shein-archive-dom.mjs';
 import { archiveSheinList } from './shein-archive-lists.mjs';
 import { archiveSheinLoom } from './shein-archive-loom.mjs';
 import { archiveSheinCompliance } from './shein-archive-compliance.mjs';
+import { createSheinDrilldownCollector } from './shein-archive-drilldowns.mjs';
+import { readSheinDetail } from './shein-archive-detail-dom.mjs';
+import { archiveSheinLedgerDetails } from './shein-archive-ledger-detail.mjs';
+import { archiveSheinTable } from './shein-archive-table.mjs';
 import { selectSheinOrderScope, sheinOrderCategories, sheinOrderStatuses } from './shein-archive-order-scopes.mjs';
-import { sheinSupplementalViews } from './shein-archive-catalog.mjs';
+import { sheinRelatedTabs, sheinSupplementalViews } from './shein-archive-catalog.mjs';
 
 const origin = 'https://sso.geiwohuo.com';
 const home = { file: 'home', name: '首页', route: '/home' };
@@ -100,6 +105,59 @@ async function captureLedgerTabs(page, source, pace, save) {
   }
 }
 
+async function captureLedgerDetails(page, source, pace, save) {
+  async function openTab(name) {
+    await openView(page, source, pace);
+    const label = page.locator('main .soui-tabs-tab:visible').getByText(name, { exact: true });
+    const active = page.locator('main .soui-tabs-tab[data-soui-state="active"]:visible').getByText(name, { exact: true });
+    await label.waitFor({ timeout: 15000 });
+    if (!await active.count()) {
+      await pace();
+      await label.click({ timeout: 8000 });
+    }
+    await active.waitFor({ timeout: 8000 });
+    const marker = name === '日报' ? /^\d{4}[-/]\d{2}[-/]\d{2}$/ : /^\d{4}[-/]\d{2}$/;
+    const rows = page.locator('main tbody tr:visible').filter({ has: page.getByText('查看明细', { exact: true }) });
+    await rows.getByText(marker).first().waitFor({ timeout: 18000 });
+    return rows;
+  }
+  for (const [tab, mode, detailTab, stamp] of [['日报', '0', '日报明细', 'day'], ['月报', '1', '月报明细', 'month']]) {
+    let periods = [];
+    try {
+      const listed = await openTab(tab);
+      periods = await listed.evaluateAll((rows, monthly) => rows.flatMap(row => {
+        const period = row.cells[0]?.innerText.trim();
+        const pattern = monthly ? /^\d{4}[-/]\d{2}$/ : /^\d{4}[-/]\d{2}[-/]\d{2}$/;
+        return pattern.test(period || '') ? [period] : [];
+      }), mode === '1');
+      if (!periods.length || new Set(periods).size !== periods.length) throw new Error('无法确认台账列表的查询日期');
+    } catch (error) {
+      save('ledger-' + stamp + '-records', sourceOf(source, { tab }), { status: 'unverified', reason: String(error.message).split(/\r?\n/)[0] });
+      continue;
+    }
+    for (const [index, period] of periods.entries()) {
+      const evidence = sourceOf(source, { tab, period, action: '查看明细' });
+      const file = 'ledger-' + stamp + '-detail-' + period.replaceAll('/', '-');
+      try {
+        const rows = index ? await openTab(tab) : page.locator('main tbody tr:visible');
+        const row = rows.filter({ has: page.getByText(period, { exact: true }) });
+        const trigger = row.getByText('查看明细', { exact: true }).filter({ visible: true });
+        await pace();
+        await trigger.click({ timeout: 8000 });
+        const route = source.route + '/detail/' + mode;
+        await page.waitForURL(url => url.origin === origin && url.hash.split('?')[0] === '#' + route, { timeout: 12000 });
+        await page.locator('main .soui-tabs-tab[data-soui-state="active"]:visible')
+          .getByText(detailTab, { exact: true }).waitFor({ timeout: 12000 });
+        const result = await archiveSheinLedgerDetails(page, pace, () => page.locator('main').last().evaluate(readSheinDetail));
+        save(file, { ...evidence, landingUrl: origin + '/#' + route }, result);
+        if (result.status === 'blocked') break;
+      } catch (error) {
+        save(file, evidence, { status: 'unverified', reason: String(error.message).split(/\r?\n/)[0] });
+      }
+    }
+  }
+}
+
 async function archiveOrders(page, pace, previousIds) {
   const frames = [];
   const expected = await readSheinOrders(page, pace, { previousIds, onViewport: async number => {
@@ -129,11 +187,66 @@ async function archiveOrders(page, pace, previousIds) {
   };
 }
 
-async function captureSupplemental(context, selected, pace, save) {
+async function captureRelatedTabs(page, source, pace, save) {
+  for (const [suffix, label, idHeading] of sheinRelatedTabs[source.file]) {
+    const file = source.file + '-' + suffix;
+    const evidence = sourceOf(source, { tab: label, criteria: '平台默认查询' });
+    try {
+      await openView(page, source.landing ? { ...source, route: source.landing } : source, pace);
+      const tabs = page.locator('main :is(.soui-tabs-tab, .ant-tabs-tab, [role="tab"]):visible');
+      const tab = tabs.getByText(label, { exact: true }).or(tabs.and(page.getByText(label, { exact: true })));
+      try {
+        await tab.waitFor({ timeout: 10000 });
+      } catch (error) {
+        if (error.name !== 'TimeoutError') throw error;
+        if ((await captureView(page, source)).state.verificationRequired) throw error;
+        await pace();
+        await page.reload({ waitUntil: 'domcontentloaded', timeout: 20000 });
+        await tab.waitFor({ timeout: 8000 });
+      }
+      const before = new URL(page.url()).hash.split('?')[0];
+      await pace();
+      await tab.click({ timeout: 8000 });
+      await page.waitForFunction(({ label, before }) => {
+        const visible = element => Boolean(element?.getClientRects().length);
+        const main = [...document.querySelectorAll('main')].findLast(visible);
+        if (!main || [...main.querySelectorAll('[aria-busy="true"],.soui-spin-spinning,.ant-spin-spinning')].some(visible)) return false;
+        const active = [...main.querySelectorAll('[aria-selected="true"], [data-state="active"], [data-soui-state="active"], .soui-tabs-tab-active, .ant-tabs-tab-active')]
+          .some(node => visible(node) && node.innerText.trim() === label);
+        return active || location.hash.split('?')[0] !== before;
+      }, { label, before }, { timeout: 12000 });
+      const address = new URL(page.url());
+      if (address.origin !== origin) throw new Error('页签离开指定的 SHEIN 商家中心');
+      const route = address.hash.slice(1).split('?')[0];
+      if (!route.startsWith('/')) throw new Error('未核对到页签所在的业务页面');
+      await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(error => {
+        if (error.name !== 'TimeoutError') throw error;
+      });
+      const capture = () => captureView(page, { route }, true);
+      const result = idHeading ? await archiveSheinTable(page, pace, capture, idHeading) : summarizeView(await capture());
+      save(file, { ...evidence, landingUrl: origin + '/#' + route }, result);
+      if (result.status === 'blocked') return;
+    } catch (error) {
+      const capture = await captureView(page, source, true).catch(() => null);
+      const blocked = capture?.state.verificationRequired;
+      save(file, evidence, { status: blocked ? 'blocked' : 'unverified',
+        reason: blocked ? '页面要求人工验证' : String(error.message).split(/\r?\n/)[0], view: capture });
+      if (blocked) return;
+    }
+  }
+}
+
+async function captureSupplemental(context, selected, pace, save, { drilldowns, resume, relatedTabs }) {
   for (const source of selected) {
     const detail = await context.newPage();
+    const drilldown = drilldowns && source.file !== 'ledger-reports'
+      ? createSheinDrilldownCollector(detail, pace, source.file, resume?.entries) : null;
     let result;
     try {
+      if (relatedTabs) {
+        await captureRelatedTabs(detail, source, pace, save);
+        continue;
+      }
       await openView(detail, source, pace);
       await detail.waitForFunction(() => {
         const main = [...document.querySelectorAll('main,[role="main"]')].findLast(element => element.getClientRects().length);
@@ -150,6 +263,7 @@ async function captureSupplemental(context, selected, pace, save) {
       });
       if (source.file === 'ledger-reports') {
         await captureLedgerTabs(detail, source, pace, save);
+        if (drilldowns) await captureLedgerDetails(detail, source, pace, save);
         continue;
       }
       const capture = () => captureView(detail, source, true);
@@ -159,9 +273,9 @@ async function captureSupplemental(context, selected, pace, save) {
       } else if (source.file === 'product-compliance' && view.state.pathMatches) {
         result = await archiveSheinCompliance(detail, pace, capture);
       } else if (source.loomKey && view.state.pathMatches) {
-        result = await archiveSheinLoom(detail, pace, capture, source.loomKey);
+        result = await archiveSheinLoom(detail, pace, capture, source.loomKey, { onViewport: drilldown?.visit });
       } else if (source.paginated && view.state.pathMatches) {
-        result = await archiveSheinList(detail, pace, capture, source.file);
+        result = await archiveSheinList(detail, pace, capture, source.file, { onPage: drilldown?.visit });
       } else {
         result = summarizeView(view);
         if (result.status === 'snapshot' && !view.headings.length && !view.tables.length &&
@@ -175,6 +289,23 @@ async function captureSupplemental(context, selected, pace, save) {
       await detail.close();
     }
     save(source.file, sourceOf(source), result);
+    if (drilldown) {
+      const parentRows = result.pages?.flatMap(subpage => subpage.view.tables.flatMap(table => table.bodyRows)) || [];
+      const action = source.file === 'return-requests' ? '查看商品明细' : '查看客退详情';
+      const parentsWithDetails = parentRows.filter(row => row.cells.some(cell => cell.text?.includes(action)));
+      const expected = parentsWithDetails.length;
+      const allPages = result.expectedPages > 0 && result.pagesRead === result.expectedPages;
+      const currentKeys = resume && allPages ? new Set(parentsWithDetails.map(row => row.cells[2]?.text?.split('\n')
+        .map(line => line.trim()).find(line => /^[A-Za-z\d_-]{15,24}$/.test(line) && /\d/.test(line)))) : null;
+      const entries = currentKeys ? drilldown.entries.filter(entry => currentKeys.has(entry.key)) : drilldown.entries;
+      const confirmed = entries.filter(entry => ['snapshot', 'empty'].includes(entry.status));
+      save(source.file + '-details', { ...sourceOf(source), action }, {
+        status: allPages && expected === confirmed.length ? 'complete' : 'partial',
+        sourceTotal: allPages ? expected : undefined,
+        rowsRead: confirmed.length,
+        entries,
+      });
+    }
   }
 }
 
@@ -217,28 +348,34 @@ async function captureOrderStatuses(context, pace, save, orderCategory) {
   }
 }
 
-async function captureStore(browser, binding, only, supplemental, orderStatuses, orderCategory) {
+async function captureStore(browser, binding, only, supplemental, orderStatuses, orderCategory, supplementalOptions, checkpoint) {
   const context = browser.contexts()[0];
   const page = await context.newPage();
   const pace = createPace();
-  const entries = [];
   let identity;
-  const save = (file, source, result) => entries.push({
-    file: file + '.json', source, capturedAt: new Date().toISOString(), ...result,
-  });
+  const save = (file, source, result) => {
+    const entry = { file: file + '.json', source, capturedAt: new Date().toISOString(), ...result };
+    checkpoint(identity, entry);
+  };
   async function capture(file, source, action) {
+    let result;
     try {
-      save(file, source, await action());
+      result = await action();
     } catch (error) {
       const view = await captureView(page, { route: new URL(source.url).hash.slice(1) }).catch(() => null);
       const blocked = view?.state?.verificationRequired;
-      save(file, source, {
+      result = {
         status: blocked ? 'blocked' : 'unverified',
         reason: blocked ? '页面要求人工验证' : String(error.message).split(/\r?\n/)[0],
         view,
-      });
-      if (blocked) throw error;
+      };
+      if (blocked) {
+        save(file, source, result);
+        throw error;
+      }
     }
+    save(file, source, result);
+    return result;
   }
   function captureList(source) {
     return capture(source.file, sourceOf(source), async () => {
@@ -248,40 +385,57 @@ async function captureStore(browser, binding, only, supplemental, orderStatuses,
       return result;
     });
   }
-  async function confirmIdentity() {
-    await openView(page, home, pace);
-    const checked = await readSheinIdentity(page);
+  async function confirmIdentity(identityPage = page) {
+    await openView(identityPage, home, pace);
+    const checked = await readSheinIdentity(identityPage);
     if (checked.externalId !== binding.externalId || checked.idKind !== binding.idKind) throw new Error('店铺身份与配置不符');
     return { platform: checked.platform, externalId: checked.externalId, idKind: checked.idKind, profile: binding.profile };
   }
+  async function confirmFinalIdentity() {
+    try {
+      await confirmIdentity();
+    } catch (error) {
+      if (error.name !== 'TimeoutError') throw error;
+      const retryPage = await context.newPage();
+      try {
+        await confirmIdentity(retryPage);
+      } finally {
+        await retryPage.close();
+      }
+    }
+  }
   try {
     identity = await confirmIdentity();
+    const { resume } = supplementalOptions;
+    if (resume && (resume.store?.platform !== 'shein' || resume.store.externalId !== identity.externalId ||
+        resume.source?.page !== '退货申请' || !Array.isArray(resume.entries))) {
+      throw new Error('续采档案与当前退货申请页面或店铺不一致');
+    }
     if (orderStatuses) {
       await captureOrderStatuses(context, pace, save, orderCategory);
-      await confirmIdentity();
-      return { identity, entries };
+      await confirmFinalIdentity();
+      return identity;
     }
     if (supplemental.length) {
-      await captureSupplemental(context, supplemental, pace, save);
-      await confirmIdentity();
-      return { identity, entries };
+      await captureSupplemental(context, supplemental, pace, save, supplementalOptions);
+      await confirmFinalIdentity();
+      return identity;
     }
     if (only) {
       await captureList(only);
-      await confirmIdentity();
-      return { identity, entries };
+      await confirmFinalIdentity();
+      return identity;
     }
     await capture(home.file, sourceOf(home), async () => {
       await page.locator('main .s-dashboard-item:visible').first().waitFor({ timeout: 25000 });
       return summarizeView(await captureView(page, home));
     });
 
-    await capture('orders-default', sourceOf(orders), async () => {
+    const currentOrders = await capture('orders-default', sourceOf(orders), async () => {
       await openView(page, orders, pace);
       await dismissSheinOrdersGuide(page, { waitForAppearance: true });
       return archiveOrders(page, pace);
     });
-    const currentOrders = entries.at(-1);
     const deliveredSource = sourceOf(orders, { tab: '已送货', criteria: '其余条件保留页面默认值' });
     if (currentOrders.status === 'complete' || currentOrders.status === 'empty') {
       await capture('orders-delivered', deliveredSource, async () => {
@@ -299,8 +453,8 @@ async function captureStore(browser, binding, only, supplemental, orderStatuses,
         return summarizeView(await captureView(page, source));
       });
     }
-    await confirmIdentity();
-    return { identity, entries };
+    await confirmFinalIdentity();
+    return identity;
   } finally {
     await page.close();
   }
@@ -317,6 +471,9 @@ async function main() {
     supplemental: { type: 'boolean' },
     category: { type: 'string', multiple: true },
     page: { type: 'string', multiple: true },
+    drilldowns: { type: 'boolean' },
+    'related-tabs': { type: 'boolean' },
+    'resume-return-details': { type: 'string' },
   } });
   const orderStatuses = values['order-statuses'] || Boolean(values['order-category']);
   if (values['order-category'] && !sheinOrderCategories.includes(values['order-category'])) {
@@ -335,14 +492,42 @@ async function main() {
   if (values.page?.some(file => !supplemental.some(source => source.file === file))) {
     throw new Error('存在未识别的 SHEIN 归档页面');
   }
+  if (values.drilldowns && (!supplemental.length ||
+      supplemental.some(source => !['return-requests', 'product-quality', 'ledger-reports'].includes(source.file)))) {
+    throw new Error('详情模式需要指定退货申请、商品质量或台账报表页面');
+  }
+  const relatedTabs = values['related-tabs'];
+  if (relatedTabs && (values.drilldowns || !supplemental.length || supplemental.some(source => !sheinRelatedTabs[source.file]))) {
+    throw new Error('页签模式需要指定有已知只读页签的 SHEIN 页面');
+  }
+  const resumePath = values['resume-return-details'];
+  if (resumePath && (!values.drilldowns || supplemental.length !== 1 || supplemental[0].file !== 'return-requests')) {
+    throw new Error('续采档案只能和退货申请详情模式一起使用');
+  }
+  const resume = resumePath ? JSON.parse(await readFile(path.resolve(resumePath), 'utf8')) : null;
   const configPath = path.resolve(values.config ?? '../desktop-preview-data/rongyue/sync-config.json');
   const dataDir = path.dirname(configPath);
   const config = JSON.parse((await readFile(configPath, 'utf8')).replace(/^\uFEFF/, ''));
   const stores = config.stores.filter(store => store.platform === 'shein');
   if (stores.length !== 1) throw new Error('归档配置必须明确指定一家 SHEIN 店铺');
   const lock = new DatabaseSync(path.join(dataDir, 'worker-lock.sqlite'));
-  let browser, window, archive;
+  let browser, window, identity;
   const startedAt = new Date().toISOString();
+  const output = path.resolve(values.output ?? path.join(dataDir, '..', 'exports', 'rongyue-shein-archive', startedAt.replaceAll(':', '-')));
+  const views = [];
+  function checkpoint(identity, entry) {
+    if (!views.length) {
+      mkdirSync(path.dirname(output), { recursive: true });
+      mkdirSync(output);
+    }
+    const { file, source, capturedAt, status, reason, sourceTotal, pagesRead, rowsRead, skuRowsRead } = entry;
+    writeFileSync(path.join(output, file), JSON.stringify({ schemaVersion: 1, store: identity, ...entry }, null, 2) + '\n', { flag: 'wx' });
+    views.push({ file, source, capturedAt, status, reason, sourceTotal, pagesRead, rowsRead, skuRowsRead });
+    const staging = path.join(output, 'pending-index.tmp');
+    writeFileSync(staging, JSON.stringify({ schemaVersion: 1, startedAt, store: identity, identityStatus: 'start-verified', views }, null, 2) + '\n');
+    renameSync(staging, path.join(output, 'pending-index.json'));
+    console.log(JSON.stringify({ event: 'saved', output, file, status, rowsRead }));
+  }
   try {
     try { lock.exec('BEGIN IMMEDIATE'); }
     catch (error) {
@@ -350,8 +535,9 @@ async function main() {
       throw new Error('整点任务正在使用比特窗口，请待本轮结束后再采集');
     }
     browser = await connectOpenBitProfile(stores[0].profile, undefined, { openIfClosed: true, onWindow: handle => { window = handle; } });
-    archive = await withReadLimits(browser, ['shein.com', 'geiwohuo.com'],
-      () => captureStore(browser, stores[0], only, supplemental, orderStatuses, values['order-category']));
+    identity = await withReadLimits(browser, ['shein.com', 'geiwohuo.com'],
+      () => captureStore(browser, stores[0], only, supplemental, orderStatuses, values['order-category'],
+        { drilldowns: values.drilldowns, resume, relatedTabs }, checkpoint));
   } finally {
     try { await browser?.close(); }
     finally {
@@ -359,17 +545,14 @@ async function main() {
       finally { lock.close(); }
     }
   }
-  const output = path.resolve(values.output ?? path.join(dataDir, '..', 'exports', 'rongyue-shein-archive', startedAt.replaceAll(':', '-')));
-  await mkdir(path.dirname(output), { recursive: true });
-  await mkdir(output);
-  const write = (name, value) => writeFile(path.join(output, name), JSON.stringify(value, null, 2) + '\n', { flag: 'wx' });
-  const views = [];
-  for (const entry of archive.entries) {
-    const { file, source, capturedAt, status, reason, sourceTotal, pagesRead, rowsRead, skuRowsRead } = entry;
-    await write(file, { schemaVersion: 1, store: archive.identity, ...entry });
-    views.push({ file, source, capturedAt, status, reason, sourceTotal, pagesRead, rowsRead, skuRowsRead });
+  if (!views.length) {
+    await mkdir(path.dirname(output), { recursive: true });
+    await mkdir(output);
   }
-  await write('index.json', { schemaVersion: 1, startedAt, finishedAt: new Date().toISOString(), store: archive.identity, views });
+  await writeFile(path.join(output, 'index.json'),
+    JSON.stringify({ schemaVersion: 1, startedAt, finishedAt: new Date().toISOString(), store: identity, views }, null, 2) + '\n',
+    { flag: 'wx' });
+  if (views.length) await unlink(path.join(output, 'pending-index.json'));
   console.log(JSON.stringify({ output, views: views.map(({ file, status, rowsRead, reason }) => ({ file, status, rowsRead, reason })) }));
 }
 

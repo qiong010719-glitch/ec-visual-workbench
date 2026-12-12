@@ -73,7 +73,7 @@ async function waitForLoom(main, keyLabel, condition) {
   throw new Error('未能确认虚拟列表或分页已加载');
 }
 
-export async function archiveSheinLoom(page, pace, captureView, keyLabel, { maxPages = Infinity } = {}) {
+export async function archiveSheinLoom(page, pace, captureView, keyLabel, { maxPages = Infinity, onViewport } = {}) {
   const main = page.locator('main').last();
   const pager = page.locator('main .soui-pagination:visible').last();
   const pages = [];
@@ -92,17 +92,17 @@ export async function archiveSheinLoom(page, pace, captureView, keyLabel, { maxP
 
   try {
     await pager.waitFor({ timeout });
-    if (keyLabel === '运单号') {
+    const route = new URL(page.url()).hash.split('?')[0];
+    if (['#/clms/business/way-bill', '#/idms/clearance'].includes(route)) {
       const viewport = await main.evaluate(element => {
-        if (location.hash.split('?')[0] !== '#/clms/business/way-bill') return null;
         const tables = [...element.querySelectorAll('.loom-table')].filter(table => table.getClientRects().length);
-        if (tables.length !== 1) throw new Error('无法确认运单报表的横向滚动容器');
+        if (tables.length !== 1) throw new Error('无法确认列表的横向滚动容器');
         const [table] = tables;
         const overflow = table.scrollWidth - table.clientWidth;
         if (overflow <= 0) return null;
         return { width: window.innerWidth + overflow + 100, height: window.innerHeight };
       }, undefined, { timeout });
-      // 运单会省略可视区外的列。扩展本页视口后，仍逐行核对表头数和正文列数。
+      // 这些虚拟列表会省略可视区外的列。扩展本页视口后，仍逐行核对表头数和正文列数。
       if (viewport) await page.setViewportSize(viewport);
     }
     const initial = await waitForLoom(main, keyLabel, state => state.empty || (state.total > 0 && state.rows.length > 0));
@@ -135,6 +135,7 @@ export async function archiveSheinLoom(page, pace, captureView, keyLabel, { maxP
         if (current.headings?.join('\n') !== first.headings.join('\n')) throw new Error('虚拟列表表头在读取期间变化');
         if (current.rows.some(row => seen.has(row.key))) throw new Error(keyLabel + '跨页重复');
         for (const row of current.rows) currentRows.set(row.key, row);
+        await onViewport?.({ number: index, rows: current.rows });
         if (currentRows.size >= expectedRows) break;
         const moved = await page.evaluate(() => {
           const before = window.scrollY;
@@ -146,6 +147,15 @@ export async function archiveSheinLoom(page, pace, captureView, keyLabel, { maxP
         current = await main.evaluate(readLoom, keyLabel, { timeout });
       }
       if (currentRows.size !== expectedRows) throw new Error('本页逐屏采集的' + keyLabel + '数量与后台不一致');
+      if (onViewport) {
+        // 表格的最后几行可能仍位于虚拟滚动缓冲区，需要滚到底后再读取详情入口。
+        await page.evaluate(() => window.scrollTo({ top: document.scrollingElement.scrollHeight, behavior: 'instant' }));
+        await pause(200);
+        const finalViewport = await main.evaluate(readLoom, keyLabel, { timeout });
+        if (finalViewport.page === index && finalViewport.rows.every(row => currentRows.has(row.key))) {
+          await onViewport({ number: index, rows: finalViewport.rows });
+        }
+      }
 
       unverifiedView = await captureView();
       if (unverifiedView.state?.verificationRequired) return finish('blocked', '虚拟列表要求人工验证');

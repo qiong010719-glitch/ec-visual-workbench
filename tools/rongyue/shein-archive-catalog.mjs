@@ -13,8 +13,8 @@ export const sheinSupplementalViews = [
   { file: 'spot-inventory', name: '现货库存管理', route: '/idms/spot-goods-advice', paginated: true, category: '库存' },
 
   { file: 'stockup-info', name: '备货信息', route: '/idms/stockup', category: '商品' },
-  { file: 'clearance-alerts', name: '退供预警', route: '/idms/clearance', category: '商品' },
-  { file: 'product-diagnosis', name: '商品诊断', route: '/spmp/commoditiesDiagnosis/list', landing: '/spmc/commodities-diagnosis/list', category: '商品' },
+  { file: 'clearance-alerts', name: '退供预警', route: '/idms/clearance', loomKey: 'SKU', category: '商品' },
+  { file: 'product-diagnosis', name: '商品诊断', route: '/spmc/commodities-diagnosis/list', paginated: true, category: '商品' },
   { file: 'product-feedback', name: '商品评价', route: '/mgs/store-management/product-feedback', paginated: true, category: '商品' },
   { file: 'product-quality', name: '商品质量', route: '/pqmp/commoditiesQuality/list', paginated: true, category: '商品' },
   { file: 'samples', name: '样品管理', route: '/spmp/sampleClothing/list', landing: '/spmc/sample-clothing/list', category: '商品' },
@@ -42,8 +42,20 @@ export const sheinSupplementalViews = [
   { file: 'customs-attribute-tasks', name: '商品清关属性任务', route: '/grcp/product-attribute-fill', category: '合规' },
 
   { file: 'appeals-reporting', name: '申诉与报备中心', route: '/pgc/appeals-reporting-center/appeal/violation', category: '店铺' },
+  { file: 'receiving-delivery', name: '收发货管理', route: '/clms/receiving-delivery', ready: 'main [class*="index__moduleContent"]:visible', category: '店铺' },
   { file: 'brand-management', name: '品牌/IP管理', route: '/mip-eur/individual-center/brand', category: '店铺' },
 
   { file: 'material-request-records', name: '物料申领（记录）', route: '/pmas/apply-material/apply-records', category: '服务' },
   { file: 'notices', name: '公告', route: '/ssls/notice', category: '首页' },
 ];
+
+// 以下页签已在商家中心归档中出现，操作仅切换数据视图。
+export const sheinRelatedTabs = {
+  'receipt-return-exceptions': [['return-reconsider', '退货复议']],
+  'product-quality': [['return-inspection', '质检管理（退货）']],
+  'fund-overview': [['withdrawals', '提现明细', '提现明细单号'], ['changes', '资金变动'], ['deposits', '保证金明细']],
+  'merchant-bills': [['transactions', '收支明细', '报账单号'], ['income', '收入查询']],
+  'supplementary-deductions': [['all', '全部补扣款', '补扣款单号']],
+  'product-compliance': [['certificates', '证书库'], ['materials', '面辅料证书'], ['instructions', '说明书']],
+  'brand-management': [['ip-authorization', 'IP授权管理']],
+};
