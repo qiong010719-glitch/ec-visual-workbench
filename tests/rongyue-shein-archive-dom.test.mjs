@@ -76,10 +76,31 @@ test('SHEIN 归档保留页面表头、原值、订单和 SKU 的结构', async 
     assert.equal(emptyViolations.status, 'empty');
     assert.equal(emptyViolations.rowsRead, 0);
 
+    await page.setContent(`
+      <div>商家中心外部摘要</div>
+      <main>
+        <header><div>财务报表</div></header>
+        <nav>顶部导航</nav>
+        <div><span>待结算</span><br><span>123.40</span><button>关闭</button></div>
+        <div hidden>尚未展开的数据</div>
+        <table><tbody><tr><td>交易明细</td></tr></tbody></table>
+        <form><span>表单操作</span><input value="模拟输入内容"></form>
+        <div>API 密钥<br>模拟敏感值</div>
+        <div>-----BEGIN PRIVATE KEY-----<br>模拟证书内容<br>-----END PRIVATE KEY-----</div>
+        <div>币种 <span>CNY</span></div>
+      </main>`);
+    assert.equal((await capture()).sectionText, undefined);
+    const section = await page.evaluate(captureSheinArchiveView, { includeSectionText: true });
+    assert.deepEqual(section.sectionText.split('\n').filter(Boolean), ['财务报表', '待结算', '123.40', '币种 CNY']);
+    assert.equal(section.tables[0].bodyRows[0].cells[0].text, '交易明细');
+    const otherRoute = await page.evaluate(captureSheinArchiveView, { includeSectionText: true, expectedPath: '/other' });
+    assert.equal(otherRoute.sectionText, '');
+
     await page.setContent('<main><h1>人工验证</h1><input type="password"></main>');
-    const blocked = await page.evaluate(captureSheinArchiveView);
+    const blocked = await page.evaluate(captureSheinArchiveView, { includeSectionText: true });
     assert.equal(blocked.state.verificationRequired, true);
     assert.deepEqual(blocked.headings, []);
+    assert.equal(blocked.sectionText, '');
   } finally {
     try { await context?.close(); }
     finally { await rm(directory, { recursive: true, force: true, maxRetries: 4 }); }

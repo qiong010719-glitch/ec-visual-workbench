@@ -1,16 +1,19 @@
 /** 在商家中心页面中读取可见的表格、卡片和页面状态。 */
-export function captureSheinArchiveView({ expectedPath } = {}) {
+export function captureSheinArchiveView({ expectedPath, includeSectionText = false } = {}) {
   const visible = element => Boolean(element?.getClientRects().length &&
     getComputedStyle(element).visibility === 'visible' && getComputedStyle(element).opacity !== '0');
   const elements = (container, selector) => [...(container?.querySelectorAll(selector) || [])].filter(visible);
   const textOf = element => element?.innerText?.trim() || '';
   const credentialLabel = /^(?:密码|登录密码|账号密码|登录账号|登录账户|店铺ID|商家ID|授权令牌|访问令牌|验证码|短信验证码|手机验证码|邮箱验证码|安全验证码|access[ _-]?token|refresh[ _-]?token|session[ _-]?token|api[ _-]?key)(?:\s*[:：]?[\s]*$|\s*[:：])/i;
-  function businessText(text) {
+  function businessText(text, extraPrivateLabel) {
     const lines = [];
     let skipValue = false;
     for (const line of text.split('\n')) {
-      if (credentialLabel.test(line.trim())) {
-        skipValue = !/[:：]\s*\S/.test(line);
+      const trimmed = line.trim();
+      const privateLabel = extraPrivateLabel && trimmed.match(extraPrivateLabel);
+      if (privateLabel || credentialLabel.test(trimmed)) {
+        const value = privateLabel ? trimmed.slice(privateLabel[0].length).replace(/^\s*[:：]\s*/, '').trim() : '';
+        skipValue = !value && !/[:：]\s*\S/.test(line);
       } else if (skipValue) {
         if (line.trim()) skipValue = false;
       } else {
@@ -51,6 +54,32 @@ export function captureSheinArchiveView({ expectedPath } = {}) {
   }
 
   const tableSelector = 'table, [role="table"], [role="grid"]';
+  function readSectionText(root) {
+    if (!root) return '';
+    const excluded = [tableSelector, 'form, label, input, textarea, select, button, nav, aside',
+      '[role="button"], [role="navigation"], [role="menu"], [role="menubar"], [role="tablist"], [role="dialog"], [role="alertdialog"]',
+      '.soui-pagination, .ant-pagination, .soui-menu, .ant-menu, iframe, script, style'].join(', ');
+    const privateLabel = /^(?:(?:证书)?私钥|证书密钥|(?:API\s*|访问|签名|应用|登录)?(?:密钥|口令|密码)|Access\s*Key\s*Secret|Secret\s*Key|API\s*Key|App\s*Secret|Private\s*Key)(?=\s|[:：]|$)/i;
+    const parts = [];
+    function collect(element) {
+      if (element.matches(excluded)) return;
+      const style = getComputedStyle(element);
+      if (!visible(element) && style.display !== 'contents') return;
+      if (!element.querySelector(excluded)) {
+        const value = textOf(element);
+        if (value) parts.push(value);
+        return;
+      }
+      for (const child of element.childNodes) {
+        if (child.nodeType === Node.ELEMENT_NODE) collect(child);
+        else if (child.nodeType === Node.TEXT_NODE && child.textContent.trim()) parts.push(child.textContent.trim());
+      }
+    }
+    collect(root);
+    const text = parts.join('\n').replace(/-----BEGIN (?:[A-Z ]*PRIVATE KEY|CERTIFICATE(?: REQUEST)?)-----[\s\S]*?(?:-----END [A-Z ]+-----|$)/gi, '');
+    return businessText(text, privateLabel);
+  }
+
   const orderWrapperSelector = '.pfm-table-wrapper';
   const tableElements = elements(content, tableSelector).filter(table =>
     table.matches('table') || !table.querySelector('table'));
@@ -226,5 +255,6 @@ export function captureSheinArchiveView({ expectedPath } = {}) {
     currentPage !== null && total !== null && pageSize ? currentPage * pageSize < total : null;
   const pagination = { text: paginationText, currentPage, total, pageSize, nextAvailable };
   return { title: businessText(document.title), route, headings, tables: tables.filter(table => !mergedHeaders.has(table)), cards, orders, tabs, textBlocks, detailLinks, pagination,
+    ...(includeSectionText ? { sectionText: readSectionText(content) } : {}),
     state: { empty, loading, verificationRequired, pathMatches, mainVisible: Boolean(main) } };
 }

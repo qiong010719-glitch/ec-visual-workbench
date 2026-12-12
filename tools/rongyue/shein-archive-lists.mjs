@@ -1,6 +1,11 @@
 const timeout = 18000;
 const productGuide = '.shein-components_userguidepro_tooltip[class*="spmp_style__userGuide"][role="alertdialog"]:visible';
-const violationHeading = '违规单号';
+const listKinds = {
+  products: { title: '商品列表', keyName: '商品 SKC' },
+  violations: { title: '违规列表', keyName: '违规单号', idHeading: '违规单号' },
+  'product-feedback': { title: '商品评价', keyName: '评价ID', idHeading: '评价ID' },
+  'spot-inventory': { title: '现货库存管理', keyName: '库存 SKC', idHeading: '基础信息', splitTable: true, keyPattern: 'SKC\\s*[:：]\\s*([\\w-]+)' },
+};
 
 async function finishProductGuide(page) {
   const dialog = page.locator(productGuide);
@@ -43,30 +48,42 @@ function readPager(main) {
   return { total, pageSize, currentPage };
 }
 
-function readArchivedKeys(view, kind) {
-  if (kind === 'products') {
+function readArchivedKeys(view, { idHeading, keyPattern, splitTable }) {
+  if (!idHeading) {
     return view.tables.flatMap(table => table.bodyRows.map(row =>
       row.cells.map(cell => cell.text?.match(/SKC\s*[:：]\s*([\w-]+)/)?.[1]).find(Boolean),
     )).filter(Boolean);
   }
-  const table = view.tables.find(item => item.headerRows.some(row => row.cells.some(cell => cell.text === violationHeading)));
+  const table = view.tables.find(item => item.headerRows.some(row => row.cells.some(cell => cell.text === idHeading)));
   if (!table) return [];
-  const headers = table.headerRows.find(row => row.cells.some(cell => cell.text === violationHeading)).cells;
-  const column = headers.slice(0, headers.findIndex(cell => cell.text === violationHeading))
-    .reduce((sum, cell) => sum + cell.colSpan, 0);
-  return table.bodyRows.map(row => {
+  const headers = table.headerRows.find(row => row.cells.some(cell => cell.text === idHeading)).cells;
+  const widthOf = cells => cells.reduce((sum, cell) => sum + cell.colSpan, 0);
+  const column = widthOf(headers.slice(0, headers.findIndex(cell => cell.text === idHeading)));
+  let rows = table.bodyRows;
+  if (splitTable && !rows.length) {
+    // 库存表的双层表头与固定表身可能被归档为两个表。
+    const width = widthOf(headers);
+    const matching = view.tables.filter(item => !item.headerRows.length && item.bodyRows.length &&
+      item.bodyRows.every(row => widthOf(row.cells) === width));
+    if (matching.length !== 1) return [];
+    rows = matching[0].bodyRows;
+  }
+  const skc = keyPattern && new RegExp(keyPattern);
+  return rows.map(row => {
     let index = 0;
     const cell = row.cells.find(cell => {
       index += cell.colSpan;
       return index > column;
     });
-    const id = cell?.text?.split('\n')[0].trim();
+    const id = skc ? cell?.text?.match(skc)?.[1] : cell?.text?.split('\n')[0].trim();
     return /^[A-Za-z\d-]+$/.test(id || '') ? id : null;
   }).filter(Boolean);
 }
 
 export async function archiveSheinList(page, pace, captureView, kind, { maxPages = Infinity } = {}) {
-  const title = kind === 'products' ? '商品列表' : '违规列表';
+  if (!Object.hasOwn(listKinds, kind)) throw new Error('未配置列表归档方式：' + kind);
+  const list = listKinds[kind];
+  const { title, keyName, idHeading, keyPattern, splitTable } = list;
   const pager = page.locator('main .soui-pagination:visible').last();
   const main = page.locator('main').last();
   const pages = [];
@@ -85,7 +102,7 @@ export async function archiveSheinList(page, pace, captureView, kind, { maxPages
 
   try {
     await pager.waitFor({ timeout });
-    if (kind === 'violations') {
+    if (idHeading) {
       // 首屏可能先渲染「共0条」，等真实列表或明确空提示出现后再读取。
       await page.waitForFunction(() => {
         const main = [...document.querySelectorAll('main')].at(-1);
@@ -106,11 +123,11 @@ export async function archiveSheinList(page, pace, captureView, kind, { maxPages
     if (!sourceTotal) {
       unverifiedView = await captureView();
       if (unverifiedView.state?.verificationRequired) return finish('blocked', title + '要求人工验证');
-      const hasEmptyViolationTable = kind === 'violations' && unverifiedView.tables.some(table =>
-        !table.bodyRows.length && table.headerRows.some(row => row.cells.some(cell => cell.text === violationHeading)),
+      const hasEmptyTable = idHeading && unverifiedView.tables.some(table =>
+        !table.bodyRows.length && table.headerRows.some(row => row.cells.some(cell => cell.text === idHeading)),
       );
       if (unverifiedView.state.loading || !unverifiedView.state.pathMatches ||
-          (!unverifiedView.state.empty && !hasEmptyViolationTable)) {
+          (!unverifiedView.state.empty && !hasEmptyTable)) {
         return finish('unverified', '后台总数为 0，页面空态尚未确认');
       }
       return finish('empty', '已核对后台总数和页面空态');
@@ -120,34 +137,50 @@ export async function archiveSheinList(page, pace, captureView, kind, { maxPages
 
     for (let index = 1; index <= expectedPages && index <= maxPages; index += 1) {
       const expectedRows = Math.min(pageSize, sourceTotal - seen.size);
-      const handle = await page.waitForFunction(({ index, expectedRows, previous, kind, violationHeading }) => {
+      const handle = await page.waitForFunction(({ index, expectedRows, previous, idHeading, keyPattern, splitTable }) => {
         const main = [...document.querySelectorAll('main')].at(-1);
         const pager = [...(main?.querySelectorAll('.soui-pagination') || [])].findLast(element => element.offsetWidth);
         if (Number(pager?.querySelector('.soui-button-primary')?.innerText.trim()) !== index) return false;
         const visible = element => Boolean(element.getClientRects().length);
+        if (splitTable && [...main.querySelectorAll('[aria-busy="true"], .soui-spin-spinning, .ant-spin-spinning')].some(visible)) {
+          return false;
+        }
         let keys;
-        if (kind === 'products') {
+        if (!idHeading) {
           const skuNodes = [...main.querySelectorAll('tbody tr .main-spec-column')].filter(visible);
           keys = skuNodes.map(element => element.innerText.match(/SKC\s*[:：]\s*([\w-]+)/)?.[1]);
         } else {
-          const header = [...main.querySelectorAll('thead th')].filter(visible).find(cell => cell.innerText.trim() === violationHeading);
+          const header = [...main.querySelectorAll('thead th')].filter(visible).find(cell => cell.innerText.trim() === idHeading);
           if (!header) return false;
           const siblings = [...header.parentElement.cells];
-          const column = siblings.slice(0, siblings.indexOf(header)).reduce((sum, cell) => sum + cell.colSpan, 0);
-          const table = header.closest('.so-table, .soui-table-container, .ant-table-container, .arco-table-content-inner') || header.closest('table');
-          keys = [...table.querySelectorAll('tbody tr')].filter(visible).map(row => {
+          const widthOf = cells => [...cells].reduce((sum, cell) => sum + cell.colSpan, 0);
+          const column = widthOf(siblings.slice(0, siblings.indexOf(header)));
+          const component = header.closest('.so-table, .soui-table-container, .ant-table-container, .arco-table-content-inner') || header.closest('table');
+          const rows = [...component.querySelectorAll('tbody tr')].filter(visible);
+          if (splitTable && !rows.length) {
+            const width = widthOf(siblings);
+            const matches = [...main.querySelectorAll('table')].filter(visible).filter(table => {
+              const bodyRows = [...table.querySelectorAll('tbody tr')].filter(visible);
+              return !table.querySelector('thead th') && bodyRows.length === expectedRows &&
+                bodyRows.every(row => widthOf(row.cells) === width);
+            });
+            if (matches.length !== 1) return false;
+            rows.push(...[...matches[0].querySelectorAll('tbody tr')].filter(visible));
+          }
+          const skc = keyPattern && new RegExp(keyPattern);
+          keys = rows.map(row => {
             let index = 0;
             const cell = [...row.cells].find(cell => {
               index += cell.colSpan;
               return index > column;
             });
-            const id = cell?.innerText.split('\n')[0].trim();
+            const id = skc ? cell?.innerText.match(skc)?.[1] : cell?.innerText.split('\n')[0].trim();
             return /^[A-Za-z\d-]+$/.test(id || '') ? id : null;
           });
         }
         return keys.length === expectedRows && new Set(keys).size === expectedRows &&
           keys.every(key => key && !previous.includes(key)) ? keys : false;
-      }, { index, expectedRows, previous: [...seen], kind, violationHeading }, { timeout });
+      }, { index, expectedRows, previous: [...seen], idHeading, keyPattern, splitTable }, { timeout });
       const keys = await handle.jsonValue();
       await handle.dispose();
       unverifiedView = await captureView();
@@ -156,7 +189,7 @@ export async function archiveSheinList(page, pace, captureView, kind, { maxPages
       if (current?.total !== sourceTotal || current?.pageSize !== pageSize || current?.currentPage !== index) {
         throw new Error('归档期间总数、每页条数或当前页发生变化');
       }
-      const archivedKeys = new Set(readArchivedKeys(unverifiedView, kind));
+      const archivedKeys = new Set(readArchivedKeys(unverifiedView, list));
       if (archivedKeys.size !== expectedRows || keys.some(key => !archivedKeys.has(key))) {
         throw new Error('归档记录编号与当前页不一致');
       }
@@ -178,7 +211,6 @@ export async function archiveSheinList(page, pace, captureView, kind, { maxPages
     }
 
     if (seen.size === sourceTotal) {
-      const keyName = kind === 'products' ? '商品 SKC' : '违规单号';
       return finish('complete', '逐页去重的' + keyName + '数量与后台总数一致');
     }
     return finish('partial', '本次达到分页范围上限');
