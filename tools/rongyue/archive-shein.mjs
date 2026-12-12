@@ -14,6 +14,7 @@ import { createSheinDrilldownCollector } from './shein-archive-drilldowns.mjs';
 import { readSheinDetail } from './shein-archive-detail-dom.mjs';
 import { archiveSheinLedgerDetails } from './shein-archive-ledger-detail.mjs';
 import { archiveSheinTable } from './shein-archive-table.mjs';
+import { archiveSheinReturnInspection } from './shein-archive-return-inspection.mjs';
 import { selectSheinOrderScope, sheinOrderCategories, sheinOrderStatuses } from './shein-archive-order-scopes.mjs';
 import { sheinRelatedTabs, sheinSupplementalViews } from './shein-archive-catalog.mjs';
 
@@ -187,8 +188,9 @@ async function archiveOrders(page, pace, previousIds) {
   };
 }
 
-async function captureRelatedTabs(page, source, pace, save) {
-  for (const [suffix, label, idHeading] of sheinRelatedTabs[source.file]) {
+async function captureRelatedTabs(page, source, pace, save, relatedTab) {
+  for (const [suffix, label, idHeading, expectedRoute] of sheinRelatedTabs[source.file]) {
+    if (relatedTab && relatedTab !== label) continue;
     const file = source.file + '-' + suffix;
     const evidence = sourceOf(source, { tab: label, criteria: '平台默认查询' });
     try {
@@ -205,8 +207,15 @@ async function captureRelatedTabs(page, source, pace, save) {
         await tab.waitFor({ timeout: 8000 });
       }
       const before = new URL(page.url()).hash.split('?')[0];
+      const manualList = expectedRoute === '/grcp/compliance-center/product-manual' ? page.waitForResponse(response => {
+        const address = new URL(response.url());
+        return address.origin === origin && address.pathname === '/grcp-api-prefix/pces/instruction/manual/list' && response.ok();
+      }, { timeout: 18000 }).then(response => response.json()).catch(() => null) : null;
       await pace();
       await tab.click({ timeout: 8000 });
+      if (expectedRoute) {
+        await page.waitForURL(url => url.origin === origin && url.hash.split('?')[0] === '#' + expectedRoute, { timeout: 12000 });
+      }
       await page.waitForFunction(({ label, before }) => {
         const visible = element => Boolean(element?.getClientRects().length);
         const main = [...document.querySelectorAll('main')].findLast(visible);
@@ -219,11 +228,31 @@ async function captureRelatedTabs(page, source, pace, save) {
       if (address.origin !== origin) throw new Error('页签离开指定的 SHEIN 商家中心');
       const route = address.hash.slice(1).split('?')[0];
       if (!route.startsWith('/')) throw new Error('未核对到页签所在的业务页面');
+      if (expectedRoute) await page.locator('main .soui-pagination:visible').last().waitFor({ timeout: 12000 });
       await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(error => {
         if (error.name !== 'TimeoutError') throw error;
       });
       const capture = () => captureView(page, { route }, true);
-      const result = idHeading ? await archiveSheinTable(page, pace, capture, idHeading) : summarizeView(await capture());
+      let result;
+      if (idHeading) result = await archiveSheinTable(page, pace, capture, idHeading);
+      else if (source.file === 'product-quality' && suffix === 'return-inspection') {
+        result = await archiveSheinReturnInspection(page, pace, capture);
+      } else if (manualList) {
+        const records = (await manualList)?.info?.data;
+        const view = await capture();
+        const { total, currentPage, nextAvailable } = view.pagination;
+        const pagerArrows = page.locator('main .soui-pagination:visible').last().locator('button.soui-pagination-section:visible');
+        const lastPage = nextAvailable === false || await pagerArrows.count() === 2 && await pagerArrows.last().isDisabled();
+        const keys = Array.isArray(records) ? records.map(record => String(record?.pool_sn ?? '').trim()) : [];
+        if (view.state.pathMatches && !view.state.loading && !view.state.verificationRequired && total > 0 &&
+            currentPage === 1 && lastPage && keys.length === total && keys.every(Boolean) && new Set(keys).size === total) {
+          // 保留卖家中心加载列表时返回的嵌套字段，同时去掉文件链接中的临时查询参数。
+          const sanitized = JSON.parse(JSON.stringify(records, (key, value) => typeof value === 'string' ?
+            value.replace(/(https?:\/\/[^\s?#]+)[?#][^\s]*/gi, '$1') : value));
+          result = { status: 'complete', reason: '说明书编号和响应行数与后台总数一致', sourceTotal: total,
+            rowsRead: sanitized.length, pagesRead: 1, records: sanitized, view };
+        } else result = summarizeView(view);
+      } else result = summarizeView(await capture());
       save(file, { ...evidence, landingUrl: origin + '/#' + route }, result);
       if (result.status === 'blocked') return;
     } catch (error) {
@@ -236,15 +265,16 @@ async function captureRelatedTabs(page, source, pace, save) {
   }
 }
 
-async function captureSupplemental(context, selected, pace, save, { drilldowns, resume, relatedTabs }) {
+async function captureSupplemental(context, selected, pace, save, { drilldowns, resume, relatedTabs, relatedTab }) {
   for (const source of selected) {
     const detail = await context.newPage();
     const drilldown = drilldowns && source.file !== 'ledger-reports'
       ? createSheinDrilldownCollector(detail, pace, source.file, resume?.entries) : null;
     let result;
+    let sourceFilter;
     try {
       if (relatedTabs) {
-        await captureRelatedTabs(detail, source, pace, save);
+        await captureRelatedTabs(detail, source, pace, save, relatedTab);
         continue;
       }
       await openView(detail, source, pace);
@@ -270,6 +300,29 @@ async function captureSupplemental(context, selected, pace, save, { drilldowns, 
       const view = await capture();
       if (view.state.verificationRequired) {
         result = { status: 'blocked', reason: '页面要求人工验证', view };
+      } else if (source.tableHeading) {
+        if (source.pageSize) {
+          const pager = detail.locator('main .soui-pagination:visible').last();
+          const current = pager.getByText(/^\d+\s*条\/页$/).filter({ visible: true });
+          await current.waitFor({ timeout: 8000 });
+          const target = new RegExp('^' + source.pageSize + '\\s*条\\s*\\/\\s*页$');
+          if (!target.test((await current.innerText()).trim())) {
+            await pace();
+            await current.click({ timeout: 8000 });
+            const option = detail.getByText(target).filter({ visible: true });
+            await option.click({ timeout: 8000 });
+            await pager.getByText(target).waitFor({ timeout: 8000 });
+          }
+          sourceFilter = { tab: null, criteria: '平台默认查询', pageSize: source.pageSize };
+        }
+        const captureTable = async () => {
+          const summary = await capture();
+          if (summary.tables.length || !summary.state.pathMatches || summary.state.verificationRequired) return summary;
+          const scoped = await detail.locator('main:visible').last().evaluate(readSheinDetail);
+          if (scoped.route !== summary.route || scoped.state.verificationRequired) return summary;
+          return { ...summary, tables: scoped.tables, state: { ...summary.state, loading: scoped.state.loading } };
+        };
+        result = await archiveSheinTable(detail, pace, captureTable, source.tableHeading);
       } else if (source.file === 'product-compliance' && view.state.pathMatches) {
         result = await archiveSheinCompliance(detail, pace, capture);
       } else if (source.loomKey && view.state.pathMatches) {
@@ -288,7 +341,7 @@ async function captureSupplemental(context, selected, pace, save, { drilldowns, 
     } finally {
       await detail.close();
     }
-    save(source.file, sourceOf(source), result);
+    save(source.file, sourceOf(source, sourceFilter), result);
     if (drilldown) {
       const parentRows = result.pages?.flatMap(subpage => subpage.view.tables.flatMap(table => table.bodyRows)) || [];
       const action = source.file === 'return-requests' ? '查看商品明细' : '查看客退详情';
@@ -473,6 +526,7 @@ async function main() {
     page: { type: 'string', multiple: true },
     drilldowns: { type: 'boolean' },
     'related-tabs': { type: 'boolean' },
+    'related-tab': { type: 'string' },
     'resume-return-details': { type: 'string' },
   } });
   const orderStatuses = values['order-statuses'] || Boolean(values['order-category']);
@@ -497,8 +551,13 @@ async function main() {
     throw new Error('详情模式需要指定退货申请、商品质量或台账报表页面');
   }
   const relatedTabs = values['related-tabs'];
+  const relatedTab = values['related-tab'];
   if (relatedTabs && (values.drilldowns || !supplemental.length || supplemental.some(source => !sheinRelatedTabs[source.file]))) {
     throw new Error('页签模式需要指定有已知只读页签的 SHEIN 页面');
+  }
+  if (relatedTab && (!relatedTabs || supplemental.length !== 1 ||
+      !sheinRelatedTabs[supplemental[0].file]?.some(([, label]) => label === relatedTab))) {
+    throw new Error('请在单个归档页面下指定已知的只读页签');
   }
   const resumePath = values['resume-return-details'];
   if (resumePath && (!values.drilldowns || supplemental.length !== 1 || supplemental[0].file !== 'return-requests')) {
@@ -537,7 +596,7 @@ async function main() {
     browser = await connectOpenBitProfile(stores[0].profile, undefined, { openIfClosed: true, onWindow: handle => { window = handle; } });
     identity = await withReadLimits(browser, ['shein.com', 'geiwohuo.com'],
       () => captureStore(browser, stores[0], only, supplemental, orderStatuses, values['order-category'],
-        { drilldowns: values.drilldowns, resume, relatedTabs }, checkpoint));
+        { drilldowns: values.drilldowns, resume, relatedTabs, relatedTab }, checkpoint));
   } finally {
     try { await browser?.close(); }
     finally {

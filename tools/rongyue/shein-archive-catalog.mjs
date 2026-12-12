@@ -1,7 +1,7 @@
 export const sheinSupplementalViews = [
   { file: 'delivery-order-list', name: '发货单列表', route: '/pfmp/order-management/delivery/order/list', loomKey: '发货单信息', category: '订单' },
   { file: 'delivery-desk', name: '发货台', route: '/pfmp/order-management/delivery/desk-list', category: '订单' },
-  { file: 'stock-record', name: '备货记录', route: '/idms/stock-record', category: '订单' },
+  { file: 'stock-record', name: '备货记录', route: '/idms/stock-record', tableHeading: 'SKU', pageSize: 10, category: '订单' },
   { file: 'waybill-report', name: '运单报表', route: '/clms/business/way-bill', loomKey: '运单号', category: '订单' },
   { file: 'return-requests', name: '退货申请', route: '/pfmp/return-management/return-plan-list', loomKey: '退货与报废申请单及状态', category: '订单' },
   { file: 'return-orders', name: '退货列表', route: '/pfmp/return-management/return-order-list', loomKey: '退货单号', category: '订单' },
@@ -42,7 +42,7 @@ export const sheinSupplementalViews = [
   { file: 'customs-attribute-tasks', name: '商品清关属性任务', route: '/grcp/product-attribute-fill', category: '合规' },
 
   { file: 'appeals-reporting', name: '申诉与报备中心', route: '/pgc/appeals-reporting-center/appeal/violation', category: '店铺' },
-  { file: 'receiving-delivery', name: '收发货管理', route: '/clms/receiving-delivery', ready: 'main [class*="index__moduleContent"]:visible', category: '店铺' },
+  { file: 'receiving-delivery', name: '收发货管理', route: '/clms/receiving-delivery', tableHeading: '地址简称', category: '店铺' },
   { file: 'brand-management', name: '品牌/IP管理', route: '/mip-eur/individual-center/brand', category: '店铺' },
 
   { file: 'material-request-records', name: '物料申领（记录）', route: '/pmas/apply-material/apply-records', category: '服务' },
@@ -56,6 +56,6 @@ export const sheinRelatedTabs = {
   'fund-overview': [['withdrawals', '提现明细', '提现明细单号'], ['changes', '资金变动'], ['deposits', '保证金明细']],
   'merchant-bills': [['transactions', '收支明细', '报账单号'], ['income', '收入查询']],
   'supplementary-deductions': [['all', '全部补扣款', '补扣款单号']],
-  'product-compliance': [['certificates', '证书库'], ['materials', '面辅料证书'], ['instructions', '说明书']],
+  'product-compliance': [['certificates', '证书库', '证书文件编号', '/grcp/compliance-center/certificate-library'], ['materials', '面辅料证书'], ['instructions', '说明书', null, '/grcp/compliance-center/product-manual']],
   'brand-management': [['ip-authorization', 'IP授权管理']],
 };
