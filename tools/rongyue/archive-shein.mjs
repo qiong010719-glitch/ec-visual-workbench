@@ -10,7 +10,7 @@ import { dismissSheinOrdersGuide, readSheinIdentity, readSheinOrders, selectShei
 import { captureSheinArchiveView } from './shein-archive-dom.mjs';
 import { archiveSheinList } from './shein-archive-lists.mjs';
 import { archiveSheinLoom } from './shein-archive-loom.mjs';
-import { archiveSheinCompliance } from './shein-archive-compliance.mjs';
+import { collectSheinProductCompliance } from './shein-archive-compliance.mjs';
 import { createSheinDrilldownCollector } from './shein-archive-drilldowns.mjs';
 import { readSheinDetail } from './shein-archive-detail-dom.mjs';
 import { archiveSheinLedgerDetails } from './shein-archive-ledger-detail.mjs';
@@ -19,6 +19,9 @@ import { archiveSheinReturnInspection } from './shein-archive-return-inspection.
 import { createReturnReader } from './shein-archive-return-orders.mjs';
 import { collectSheinExceptions } from './shein-exceptions.mjs';
 import { collectSheinValueAddedServices } from './shein-value-added.mjs';
+import { collectSheinInspectionReports, collectSheinProductQuality } from './shein-inspection-quality.mjs';
+import { collectSheinStockup, collectSheinNotices } from './shein-stock-notices.mjs';
+import { collectSheinEcoFees } from './shein-epr-fees.mjs';
 import { selectSheinOrderScope, sheinOrderCategories, sheinOrderStatuses } from './shein-archive-order-scopes.mjs';
 import { sheinRelatedTabs, sheinSupplementalViews } from './shein-archive-catalog.mjs';
 
@@ -269,6 +272,15 @@ async function captureRelatedTabs(page, source, pace, save, relatedTab) {
   }
 }
 
+const supplementalCollectors = {
+  'inspection-reports': collectSheinInspectionReports,
+  'product-quality': collectSheinProductQuality,
+  'product-compliance': (page, pace) => collectSheinProductCompliance(page, pace, { maxPages: Infinity }),
+  'stockup-info': collectSheinStockup,
+  'epr-eco-fees': collectSheinEcoFees,
+  notices: collectSheinNotices,
+};
+
 async function captureSupplemental(context, selected, pace, save, { drilldowns, resume, relatedTabs, relatedTab, returns }) {
   for (const source of selected) {
     const detail = await context.newPage();
@@ -301,6 +313,17 @@ async function captureSupplemental(context, selected, pace, save, { drilldowns, 
       }
       if (relatedTabs) {
         await captureRelatedTabs(detail, source, pace, save, relatedTab);
+        continue;
+      }
+      if (!drilldown && Object.hasOwn(supplementalCollectors, source.file)) {
+        const collected = await supplementalCollectors[source.file](detail, pace);
+        const { route, landing, ...rest } = source;
+        const recordSource = { ...rest, route: collected.path ?? route };
+        save(source.file, sourceOf(recordSource), {
+          status: collected.status, reason: collected.note, sourceTotal: collected.total,
+          pagesRead: collected.pagesRead, rowsRead: collected.records.length,
+          coverage: collected.coverage, records: collected.records,
+        });
         continue;
       }
       await openView(detail, source, pace);
@@ -349,8 +372,6 @@ async function captureSupplemental(context, selected, pace, save, { drilldowns, 
           return { ...summary, tables: scoped.tables, state: { ...summary.state, loading: scoped.state.loading } };
         };
         result = await archiveSheinTable(detail, pace, captureTable, source.tableHeading);
-      } else if (source.file === 'product-compliance' && view.state.pathMatches) {
-        result = await archiveSheinCompliance(detail, pace, capture);
       } else if (returnReader && view.state.pathMatches) {
         ({ list: result, details: returnDetails } = await returnReader.collect(source, capture));
       } else if (source.loomKey && view.state.pathMatches) {

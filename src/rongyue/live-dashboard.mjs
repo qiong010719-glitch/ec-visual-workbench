@@ -41,9 +41,25 @@ const fieldLabels = {
   compensationQuantity:'补款数量',
   serviceNo:'增值服务单号', purchaseOrderNo:'采购订单号', newPurchaseOrderNo:'新采购订单号',
   servicePoint:'服务点', orderQuantity:'订单数量', estimatedAmountText:'预估增值金额',
-  totalActualAmountText:'总实际合计金额', warehouseResult:'增值送仓结果', settlementDocumentNo:'扣款单号',
+  totalActualAmountText:'总实际合计金额', settlementDocumentNo:'扣款单号',
   serviceName:'增值服务项', unitPriceText:'单价', estimatedQuantity:'预估增值数量',
   actualQuantity:'实际增值数量', settlementQuantity:'结算数量', actualAmountText:'实际合计金额',
+  reportNo:'质检单号', inspectionType:'质检类型', qualityControlResult:'质检结果',
+  warehouseResult:'送仓或入库结果', defectiveQuantity:'次品数量', orderDefectiveQuantity:'订单次品总数',
+  inspectionFinishedAt:'质检完成时间', reportAvailable:'是否有报告',
+  qualityLevel:'质量等级', returnQuantity:'退货量', qualityReturnQuantity:'质量退货量',
+  qualityReturnRate:'质量退货率原值', badReviewRate:'差评率原值', evaluationCount:'评价数',
+  badEvaluationCount:'差评数', sourceGroups:'观测分组数', requirement:'合规法案',
+  site:'影响站点', salesImpact:'售卖影响', feeId:'费用记录编号', billingPeriod:'费用周期',
+  frequencyCode:'申报周期代码', expectedSettlementAt:'预计结算时间', actualSettlementAt:'实际结算时间',
+  receivableAmount:'应收金额原值', currency:'币种', checkBillNo:'对账单号', feeState:'费用状态代码',
+  noticeId:'公告编号', startTime:'开始时间', effectiveTime:'生效时间', detailStatus:'详情核验状态',
+  tag:'公告标签', type:'公告类型',
+  itemId:'合规项编号', reviewState:'审核状态代码', aggregationStatus:'合规状态代码',
+  groupCode:'合规分组代码', certificateTypeCode:'证书类型代码', supplierSku:'供方 SKU',
+  predictDaySales:'预测日销', stayDeliver:'待发货', stayShelf:'待上架', transit:'在途', stock:'库存',
+  preemptionNum:'预占数', supplierStock:'商家仓库存', saleableStock:'可售库存',
+  adviceStockCountMin:'备货建议下限', adviceStockCountMax:'备货建议上限', adviceOrderCount:'建议下单数',
 };
 
 // 快照身份含筛选范围和站点。失败或采样不完整不会覆盖曾完成的同口径快照。
@@ -124,10 +140,7 @@ function snapshotItem(snapshot) {
 function presentSnapshot(snapshot, chosen) {
   const context = contextFor(snapshot);
   const source = context.path || snapshot.source_path;
-  const sheinOrderSource = snapshot.platform === 'shein' && snapshot.module_code === 'SH02' &&
-    (/^\/pfmp\/order-management\/reconsider-list\/(?:order|return)-reconsider$/.test(source) ||
-      source === '/vssv/order-management');
-  const link = snapshot.platform === 'shein' && (sheinOrderSource ? source : sheinPaths[snapshot.module_code]);
+  const link = snapshot.platform === 'shein' && (context.path?.startsWith('/') ? context.path : sheinPaths[snapshot.module_code]);
   return {
     groupId:snapshot.module_code, item:snapshotItem(snapshot), status:snapshot.status, observedAt:snapshot.observed_at,
     pagesRead:snapshot.pages_read, rowsRead:snapshot.rows_read, sourceTotal:snapshot.source_total,
@@ -142,18 +155,20 @@ function presentSnapshot(snapshot, chosen) {
 function presentRecord(row, snapshot, shown) {
   const fields = decodeJson(row.fields_json, {});
   const data = fields.values && typeof fields.values === 'object' ? fields.values : fields;
-  const title = data.name ?? data.productName ?? data.goodsName ?? data['商品名称'] ?? data.label ?? data.metric ??
+  const title = data.name ?? data.title ?? data.reportNo ?? data.productName ?? data.goodsName ?? data['商品名称'] ?? data.label ?? data.metric ??
     data['考核指标'] ?? data['异常类型'] ?? data['月份'] ?? data['付款单号'] ?? data.orderId ?? data.orderNo ??
     data.returnOrderNo ?? data.skc ?? shown.item;
   const nativeId = data.productId ?? data.productSkuId ?? data.productSkcId ?? data.goodsId ?? data.orderId ??
     data.violationId ?? data.activityId ?? data.taskId ?? data.campaignId ?? data.spu ?? data.skc ??
-    data['付款单号'] ?? data['账单编号'] ?? data.id ?? null;
+    data['付款单号'] ?? data['账单编号'] ?? data.noticeId ?? data.reportNo ?? data.feeId ?? data.id ?? null;
   const rawStatus = data.status ?? data.listingStatus ?? data.penaltyStatus ?? data['状态'] ?? data['账单状态'];
   const groupPath = data.kind === 'product_skc' || data.kind === 'sku' ? '/goods/list' :
     data.taskId && snapshot.module_code === 'TM03' ? '/material/image-task' : null;
+  const skcRecord = ['shein_product_quality', 'shein_product_compliance', 'shein_stockup'].includes(data.kind);
   const source = groupPath || shown.source;
   const lineLabel = data.kind === 'shein_exception' ? 'SKU 明细' :
-    data.kind === 'shein_value_added_service' ? '服务项' : null;
+    data.kind === 'shein_value_added_service' ? '服务项' :
+      data.kind === 'shein_product_compliance' ? '合规明细' : data.kind === 'shein_stockup' ? 'SKU 明细' : null;
   const displayFields = lineLabel
     ? Object.entries(data).filter(([key]) => !['kind', 'caseKind', 'caseKey', 'lines'].includes(key))
       .concat((data.lines ?? []).map((line, index) => [
@@ -163,7 +178,9 @@ function presentRecord(row, snapshot, shown) {
       ]))
     : Object.entries(data);
   return {
-    id:`${snapshot.id}-${row.row_key}`, nativeId:data.returnOrderNo ?? data.orderNo ?? nativeId, groupId:snapshot.module_code, item:shown.item,
+    id:`${snapshot.id}-${row.row_key}`, nativeId:(skcRecord ? data.skc : null) ??
+      data.noticeId ?? data.reportNo ?? data.feeId ?? data.returnOrderNo ?? data.orderNo ?? nativeId,
+    groupId:snapshot.module_code, item:shown.item,
     title:String(title), status:rawStatus == null || rawStatus === '' ? snapshotStatuses[snapshot.status] : String(rawStatus),
     observedAt:snapshot.observed_at, scope:shown.scope, source,
     sourceUrl:groupPath ? sourceUrl(snapshot.platform,groupPath) : shown.sourceUrl,
