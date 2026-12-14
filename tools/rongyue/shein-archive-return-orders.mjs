@@ -137,7 +137,7 @@ async function openDetail(page, pace, order, id, kind) {
 
 
 // 只监听页面自身的查询。列表行和弹窗分别核对显示单号及请求中的内部编号。
-export function createReturnReader(page, pace, { keys = [], sample = false, kind = 'both' } = {}) {
+export function createReturnReader(page, pace, { keys = [], sample = false, kind = 'both', needsDetail } = {}) {
   const data = new Map();
   const pending = new Set();
   const orders = new Map();
@@ -167,6 +167,7 @@ export function createReturnReader(page, pace, { keys = [], sample = false, kind
         continue;
       }
       orders.set(row.key, order);
+      if (needsDetail?.(order)) requested.add(order.key);
       const group = order.boxCount > 1 ? 'multi-box' : order.skcCount > 1 ? 'multi-skc-' + order.packageEntry :
         order.packageEntry !== 'available' ? order.packageEntry : order.expected !== order.executed ? 'difference' : 'single';
       if (sample && !selected.has(group)) selected.set(group, order.key);

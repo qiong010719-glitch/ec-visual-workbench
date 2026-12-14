@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { persistBusinessRecords } from './live-business.mjs';
+import { writeReturnRows, writeDetailRows } from './shein-return-store.mjs';
 
 const platformCodes = new Set(['shein', 'temu', 'shopee', 'tiktok']);
 const snapshotStatuses = ['complete', 'partial', 'empty', 'blocked', 'unverified', 'failed'];
@@ -162,9 +163,13 @@ function saveSnapshots(db, base, modules, observedAt) {
     if (records.length && status === 'empty') status = 'partial';
     const snapshotId = addSnapshot.run(base.id, base.store_id, base.platform, module.code, key,
       module.path || module.source || key, scope, site?.id ?? null, JSON.stringify(context),
-      JSON.stringify(module.fields ?? []), observedAt, status, count(module.pagesRead ?? module.coverage?.pagesRead),
+      JSON.stringify(module.fields ?? []), module.observedAt || observedAt, status, count(module.pagesRead ?? module.coverage?.pagesRead),
       records.length, count(module.total ?? module.coverage?.expectedOrders), diagnostic(module.note) || null).lastInsertRowid;
-    records.forEach((record, index) => addRecord.run(snapshotId, String(index + 1), record.kind || module.code, JSON.stringify(record)));
+    const sheinOrders = base.platform === 'shein' && module.code === 'SH02';
+    if (sheinOrders && key === '退货列表') writeReturnRows(db, snapshotId, records);
+    else if (sheinOrders && key === '退货列表明细') writeDetailRows(db, snapshotId, records);
+    else records.forEach((record, index) => addRecord.run(snapshotId,
+      sheinOrders && record.requestNo ? record.requestNo : String(index + 1), record.kind || module.code, JSON.stringify(record)));
     persistBusinessRecords(db, base.store_id, snapshotId, module, records, site ? module.shopId : null);
     details[status]++;
     details.records += records.length;

@@ -1,5 +1,7 @@
 import { clickWhenStable } from '../lib/stable-read-click.mjs';
 import { createPace } from './pace.mjs';
+import { dailySource, collectDaily } from './shein-daily.mjs';
+import { routineSources, collectRoutine } from './shein-routine.mjs';
 import { collectSheinHome } from './shein-home-fields.mjs';
 import { collectSheinAnalysis, sheinAnalysisSources } from './shein-analysis-fields.mjs';
 import { collectSheinAccountScope, sheinAccountSources } from './shein-account-fields.mjs';
@@ -172,7 +174,7 @@ async function collectOrderScopes(page, pace, source, orderReferences) {
   function verified({ records, ...coverage }) {
     const sampled = coverage.uniqueOrders < coverage.expectedOrders;
     const status = sampled ? 'partial' : records.length ? 'complete' : 'empty';
-    const note = sampled ? '已核验首个数据页的订单和 SKU 明细' :
+    const note = sampled ? '已核验部分数据页的订单和 SKU 明细' :
       records.length ? '本筛选已按页面总数核对订单和 SKU 明细' : '本筛选的订单总数为 0';
     return { ...result('SH02', source, status, note, records), coverage, pagesRead: coverage.pagesRead };
   }
@@ -182,7 +184,12 @@ async function collectOrderScopes(page, pace, source, orderReferences) {
   async function readScope(metadata, filter, maxPages) {
     const { scope } = metadata;
     try {
-      const evidence = await selectSheinOrderScope(page, pace, filter);
+      const evidence = await selectSheinOrderScope(page, pace, filter).catch(async error=>{
+        if (!error.message.includes('未发出点击') || await gated(page)) throw error;
+        await dismissSheinOrdersGuide(page);
+        await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
+        return selectSheinOrderScope(page, pace, filter);
+      });
       const data = evidence.empty ? { records: [], pagesRead: 0, expectedOrders: 0, uniqueOrders: 0, scope } :
         await readSheinOrders(page, pace, { scope, maxPages, orderReferences });
       return { ...verified(data), ...metadata };
@@ -195,7 +202,12 @@ async function collectOrderScopes(page, pace, source, orderReferences) {
   const delivered = await readScope(deliveredScope, { status: '已送货' });
   // 急采用于核实非空样本，优先核验当前范围首个数据页。
   const urgent = await readScope(urgentScope, { category: urgentScope.scope, status: '全部' }, 1);
-  return [verified(initial), delivered, urgent];
+  const additional = [];
+  for (const status of ['待发货','已收货','已退货','已完成','已上架','已作废']) {
+    additional.push(await readScope({label:'发货订单（备货' + status + '）',scope:'备货' + status,scopeKey:'stock-' + status},
+      {category:'备货订单',status},2));
+  }
+  return [verified(initial), delivered, urgent, ...additional];
 }
 
 const homeSources = [
@@ -208,7 +220,8 @@ function missedSource(source, status, note) {
     path: source.route, scopeKey: source.scopeKey };
 }
 
-export async function collectShein(browser, { checkIdentity } = {}) {
+export async function collectShein(browser, { checkIdentity, history, detailPages = 3 } = {}) {
+  if (!Number.isSafeInteger(detailPages) || detailPages < 1 || detailPages > 100) throw new Error('明细页数范围为 1 至 100');
   const pace = createPace();
   const context = browser.contexts()[0];
   const page = await context.newPage();
@@ -271,7 +284,7 @@ export async function collectShein(browser, { checkIdentity } = {}) {
         if (code !== 'SH02') await detail.locator(selector).filter({ visible: true }).first().waitFor({ timeout: 18000 });
         if (!verifyAtHome && (await readIdentity(detail)).externalId !== identity.externalId) throw new Error('店铺身份变化');
         const orderModules = code === 'SH02' ? await collectOrderScopes(detail, pace, source, orderReferences) : null;
-        const marketingModules = code === 'SH04' ? await collectSheinMarketing(detail, pace, source, activityInfo, () => Boolean(stopReason)) : null;
+        const marketingModules = code === 'SH04' ? await collectSheinMarketing(detail, pace, source, activityInfo, () => Boolean(stopReason), detailPages) : null;
         const specialized = orderModules ?? marketingModules;
         const records = specialized ? null : await detail.locator('main').last().evaluate(readRecords, code);
         if (verifyAtHome) {
@@ -292,8 +305,12 @@ export async function collectShein(browser, { checkIdentity } = {}) {
       }
     }
     const supplemental = [
-      { sources: sheinAnalysisSources, collect: (detail, pace) => collectSheinAnalysis(detail, pace, { shouldStop: () => Boolean(stopReason) }) },
-      ...sheinAccountSources.map(source => ({ sources: [source], collect: async (detail, pace) => [await collectSheinAccountScope(detail, pace, source)] })),
+      { sources:[dailySource], collect:async (detail,pace)=>[await collectDaily(detail,pace)] },
+      ...routineSources.map(source=>({ sources:[source],collect:(detail,pace)=>collectRoutine(detail,pace,source,identity,history) })),
+      { sources: sheinAnalysisSources, collect: (detail, pace) => collectSheinAnalysis(detail, pace, {
+        shouldStop: () => Boolean(stopReason), maxProductDetailPages:detailPages }) },
+      ...sheinAccountSources.map(source => ({ sources: [source], collect: async (detail, pace) =>
+        [await collectSheinAccountScope(detail, pace, source, source.scopeKey==='funds-changes' ? {maxPages:detailPages} : {})] })),
       { sources: [sheinAppealDueSource], collect: async (detail, pace) => [await collectSheinAppealDue(detail, pace)] },
       { sources: [sheinClearanceSource], collect: async (detail, pace) => [await collectSheinClearance(detail, pace)] },
       { sources: exceptionTabs, collect: collectSheinExceptions },
@@ -308,10 +325,11 @@ export async function collectShein(browser, { checkIdentity } = {}) {
       detail.on('response', checkResponse);
       try {
         const records = await collect(detail, pace);
+        const observedAt = new Date().toISOString();
         await pace();
         await detail.goto(origin + '/#/home', { waitUntil: 'domcontentloaded', timeout: 30000 });
         await verifyIdentity(detail);
-        modules.push(...records);
+        modules.push(...records.map(record=>({...record,observedAt:record.observedAt ?? observedAt})));
       } catch {
         if (await gated(detail)) stopReason = '平台要求登录或验证，结束本店本轮读取';
         modules.push(...sources.map(source => missed(source, '页面加载或店铺身份未通过核对')));

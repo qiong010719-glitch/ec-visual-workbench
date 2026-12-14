@@ -46,6 +46,7 @@ export function sheinActivities(info, cards) {
   return { records, expected, complete };
 }
 
+import { nextSheinTablePage } from './shein-archive-table.mjs';
 export function sheinRegistrations(info) {
   if (!Array.isArray(info?.data)) return { records: [], expected: null, complete: false };
   const records = info.data.flatMap(item => {
@@ -85,13 +86,13 @@ export function waitForSheinActivities(page) {
 function marketingModule(source, { records, expected, complete }) {
   const status = complete ? records.length ? 'complete' : 'empty' : records.length ? 'partial' : 'unverified';
   const note = complete ? '已按平台总数核对' : records.length ?
-    '读取当前查询的首个数据页，保留平台总数' : '未核实当前查询的列表数据';
+    '读取当前查询的部分数据页，保留平台总数' : '未核实当前查询的列表数据';
   return { code: 'SH04', ...source, status, note, records, total: expected,
     pagesRead: complete || records.length ? 1 : 0,
     fields: [...new Set(records.flatMap(Object.keys))], coverage: { expected, rowsRead: records.length } };
 }
 
-export async function collectSheinMarketing(page, pace, source, initialInfo, stopped = () => false) {
+export async function collectSheinMarketing(page, pace, source, initialInfo, stopped = () => false, maxPages = 3) {
   const cards = await page.locator('main').last().evaluate(readSheinActivityCards);
   const activities = marketingModule({ source }, sheinActivities(await initialInfo, cards));
   if (stopped()) return [activities];
@@ -100,8 +101,27 @@ export async function collectSheinMarketing(page, pace, source, initialInfo, sto
   const registrationInfo = waitForMarketingInfo(page, registrationPath);
   const navigated = await page.goto(sheinOrigin + '/#' + registrationRoute, { waitUntil: 'domcontentloaded', timeout: 30000 })
     .then(() => true, () => false);
-  const registrations = marketingModule({ source: registrationRoute, label: '营销报名商品', scopeKey: 'registrations' },
-    sheinRegistrations(navigated ? await registrationInfo : null));
+  const first = navigated ? await registrationInfo : null;
+  const data = sheinRegistrations(first);
+  let pagesRead = data.records.length || data.complete ? 1 : 0;
+  const ids = new Set(data.records.map(row=>row.registrationId));
+  const size = first?.data?.length;
+  while (size && !stopped() && ids.size===data.records.length && data.records.length===pagesRead*size &&
+      ids.size < data.expected && pagesRead < maxPages) {
+    await pace();
+    const pending = waitForMarketingInfo(page, registrationPath);
+    try { await nextSheinTablePage(page,pagesRead+1); } catch { break; }
+    const next = sheinRegistrations(await pending);
+    if (next.expected!==data.expected || next.records.length!==Math.min(size,data.expected-ids.size) ||
+        new Set(next.records.map(row=>row.registrationId)).size!==next.records.length ||
+        next.records.some(row=>ids.has(row.registrationId))) break;
+    next.records.forEach(row=>ids.add(row.registrationId));
+    data.records.push(...next.records);
+    pagesRead++;
+    data.complete = ids.size===data.expected;
+  }
+  const registrations = marketingModule({ source: registrationRoute, label: '营销报名商品', scopeKey: 'registrations' },data);
+  registrations.pagesRead = pagesRead;
   return [activities, registrations];
 }
 

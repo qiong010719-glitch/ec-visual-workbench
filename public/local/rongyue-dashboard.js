@@ -210,7 +210,7 @@
     const shipStates = (shipping?.statuses || []).map(state => state.status + ' ' + formatCount(state.orders, '单'));
     if (shipping?.unknownStatusOrders) shipStates.push('状态待核实 ' + formatCount(shipping.unknownStatusOrders, '单'));
     const requestText = returnRequests?.requests == null ? '' :
-      '申请归档 ' + time(returnRequests.observedAt) + ' · ' + formatCount(returnRequests.requests, '单') +
+      (returnRequests.live ? '退货申请 ' : '申请归档 ') + time(returnRequests.observedAt) + ' · ' + formatCount(returnRequests.requests, '单') +
       ' · 发起量 ' + formatCount(returnRequests.requestedUnits, '件');
     const returnText = returns?.returnOrders == null ? '' :
       formatCount(returns.returnOrders, '单') + ' · 预计 ' + formatCount(returns.expectedUnits, '件') +
@@ -238,6 +238,11 @@
         [shipScopes, '按已核验的发货筛选范围去重。全店消费者订单数缺少完整来源。'], shipping?.observedAt],
       ['发货订单状态', shipStates.join(' · ') || '—',
         ['按同批单据的最新已知状态统计，空状态和冲突状态单列。'], shipping?.observedAt],
+      ...(metrics.logistics?.sources || []).map(source=>[source.name,formatCount(source.count,'条'),
+        [source.count == null ? '待核对' : '平台默认查询范围',
+          source.name==='运单报表' && metrics.logistics.matched!=null &&
+          '同批发货单有相同揽收批次的运单 ' + formatCount(metrics.logistics.matched,'条')],source.observedAt]),
+      ...(metrics.archivedCounts || []).map(item=>[item.name,formatCount(item.count,'条'),['历史归档'],item.observedAt]),
       ['退货数量', returnText || '—',
         [returns?.sourcePurpose === 'audit' && '历史退货列表', requestText,
           returns?.signedOrders != null && '有签收时间 ' + formatCount(returns.signedOrders, '单') + '，实际签收件数待核实。'], returns?.observedAt],
@@ -247,6 +252,13 @@
       ['即将到期的违规记录', formatMetric(expiringViolations),
         [windowLabel(expiringViolations?.window), dueSoon, evidenceText(expiringViolations), expiringViolations?.detail], expiringViolations?.sourceObservedAt],
       ['商品数量', formatMetric(products), [productText, fullCatalogText, evidenceText(products), products?.detail], products?.sourceObservedAt],
+      ...(metrics.dailySales || []).slice().reverse().map(day => [
+        '经营日报 ' + day.reportDate, day.state === 'complete' ?
+          '支付订单 ' + formatCount(day.paidOrders,'笔') + ' · 销量 ' + formatCount(day.salesUnits,'件') :
+          day.state === 'pending' ? '待出数' : '待核验',
+        ['全部站点 · 自然日', day.percent != null ? '销量日环比 ' + (day.percent > 0 ? '+' : '') + day.percent.toFixed(2) + '%' :
+          day.change != null ? '前日销量为零' : '暂无可比数据'], day.observedAt]),
+      ...(metrics.dailyStatus && !metrics.dailySales.length ? [['经营日报','读取未通过核验',[],null]] : []),
       ['销量变化趋势', trendText || '—', [trendSourceLabels[salesTrend?.dataState],
         salesTrend?.sourceUpdatedAt && '平台更新 ' + time(salesTrend.sourceUpdatedAt)], salesTrend?.observedAt],
       ['人民币折算', conversion ? formatConversion(conversion) : '—',

@@ -1,9 +1,10 @@
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { loadSheinFxQuotes, readSheinMoney } from './shein-money.mjs';
-import { loadSheinReturnRequestEvidence, readSheinOrderMetrics } from './shein-order-metrics.mjs';
+import { loadSheinReturnRequestEvidence, readSheinOrderMetrics, summarizeRequests } from './shein-order-metrics.mjs';
 import { calculateSheinProductMetrics, loadSheinCatalogEvidence } from './shein-product-metrics.mjs';
-import { readSheinTrendMetrics } from './shein-trend-metrics.mjs';
+import { dailySales, readSheinTrendMetrics } from './shein-trend-metrics.mjs';
+import { logisticsCoverage, readArchivedCounts } from './shein-evidence.mjs';
 
 const timeZone = 'Asia/Shanghai';
 const origins = {
@@ -362,9 +363,18 @@ function buildDashboard(db, currentStore, nextAt, dataDirectory) {
     let sheinMetrics;
     if (store.platform === 'shein') {
       const readRows = snapshotId => rowsForSnapshot.all(snapshotId).map(row => decodeJson(row.fields_json, {}));
+      const current = name => latest.find(s=>s.store_id===store.id && s.page_key===name && s.scope_key==='default');
+      const requests = current('退货申请');
+      const report = current('自助分析日报');
       sheinMetrics = {
+        archivedCounts: readArchivedCounts(dataDirectory,store),
+        logistics: logisticsCoverage(latest.filter(s=>s.store_id===store.id), readRows),
+        dailySales: report && ['complete','partial'].includes(report.status) ? dailySales(readRows(report.id),report.observed_at) : [],
+        dailyStatus: report?.status,
         ...readSheinOrderMetrics(db, store.id),
-        returnRequests: loadSheinReturnRequestEvidence(dataDirectory,
+        returnRequests: requests ? (['complete','empty'].includes(requests.status) && requests.source_total===requests.rows_read ?
+          {...summarizeRequests(readRows(requests.id),requests.observed_at,requests.source_total), live:true} :
+          {status:requests.status,live:true}) : loadSheinReturnRequestEvidence(dataDirectory,
           { platform: store.platform, externalId: store.external_id, idKind: store.id_kind }),
         ...calculateSheinProductMetrics({
           snapshots: snapshots.filter(snapshot => snapshot.store_id === store.id), readRecords: readRows,

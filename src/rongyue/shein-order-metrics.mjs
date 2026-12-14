@@ -31,7 +31,8 @@ function shippingOrders(db, storeId) {
        WHERE store_id=? AND platform='shein' AND module_code='SH02' AND purpose='reporting' AND site_id IS NULL
          AND ((page_key='发货订单' AND scope_key='default')
            OR (page_key='发货订单（已送货）' AND scope_key='delivered')
-           OR (page_key='发货订单（急采）' AND scope_key='urgent'))
+           OR (page_key='发货订单（急采）' AND scope_key='urgent')
+           OR (page_key LIKE '发货订单（备货%）' AND scope_key LIKE 'stock-%'))
      )
      SELECT * FROM shipping_snapshots
      WHERE run_id=(SELECT run_id FROM shipping_snapshots ORDER BY observed_at DESC, id DESC LIMIT 1)
@@ -44,7 +45,8 @@ function shippingOrders(db, storeId) {
      FROM observed_record WHERE snapshot_id=? AND record_type='SH02'`
   );
   const orders = new Map();
-  const scopes = shippingScopes.map(([key, page, name]) => {
+  const extra = snapshots.filter(s=>s.scope_key.startsWith('stock-')).map(s=>[s.scope_key,s.page_key,'备货'+s.scope_key.slice(6)]);
+  const scopes = [...shippingScopes,...extra].map(([key, page, name]) => {
     const snapshot = snapshotsByScope.get(key);
     const sourceTotal = snapshot?.source_total ?? null;
     const lines = snapshot && ['complete', 'partial'].includes(snapshot.status) ? readLines.all(snapshot.id) : [];
@@ -152,7 +154,7 @@ function parseUnits(value) {
   return count(result) ? result : null;
 }
 
-export function summarizeSheinReturnRequests(archive, expectedIdentity) {
+export function summarizeSheinReturnRequests(archive, expectedIdentity, onVerified) {
   const observedAt = archive?.capturedAt ?? null;
   const sourceTotal = archive?.sourceTotal ?? null;
   const unavailable = {
@@ -193,11 +195,16 @@ export function summarizeSheinReturnRequests(archive, expectedIdentity) {
     }
   }
   if (requests.size !== sourceTotal) return unavailable;
+  onVerified?.([...requests].map(([requestNo, row]) => ({kind:'shein_return_request', requestNo, ...row})));
+  return summarizeRequests([...requests.values()], observedAt, sourceTotal);
+}
+
+export function summarizeRequests(records, observedAt, sourceTotal) {
   const byStatus = new Map();
   let requestedUnits = 0;
   let platformExecutedReturnUnits = 0;
   let platformExecutionRows = 0;
-  for (const { status, units, executed } of requests.values()) {
+  for (const { status, units, executed } of records) {
     const group = byStatus.get(status) ?? { status, orders: 0, requestedUnits: 0 };
     group.orders += 1;
     group.requestedUnits += units;
@@ -209,7 +216,7 @@ export function summarizeSheinReturnRequests(archive, expectedIdentity) {
     }
   }
   return {
-    observedAt, sourceTotal, status: 'complete', requests: requests.size, requestedUnits, platformExecutionRows,
+    observedAt, sourceTotal, status: records.length ? 'complete' : 'empty', requests: records.length, requestedUnits, platformExecutionRows,
     platformExecutedReturnUnits: platformExecutionRows ? platformExecutedReturnUnits : null, statuses: sortCounts(byStatus),
   };
 }

@@ -86,7 +86,7 @@ function detailLine(line, kind) {
   };
 }
 
-function detailEntry(entry, orders, fallbackTime, startedAt, finishedAt) {
+export function detailEntry(entry, orders, fallbackTime, startedAt, finishedAt) {
   const order = orders.get(entry.key);
   assertArchive(order && detailKinds.includes(entry.kind) && detailStatuses.includes(entry.status),
     '明细所属单据、类型或状态有误');
@@ -200,18 +200,30 @@ function writeArchive(db, { storeId, evidenceKey, startedAt, finishedAt, list, d
       source.observedAt, file.status, file.pagesRead ?? null, file.rowsRead, file.sourceTotal ?? null, text(file.reason)).lastInsertRowid;
   }
   const listId = snapshot('退货列表', listSource, list, [...new Set([...orderColumns, ...orderFields, ...orderListFields])]);
+  writeReturnRows(db, listId, orders.values());
+  if (detailSource) {
+    const detailId = snapshot('退货列表明细', detailSource, details, ['key', 'kind', 'status', 'observedAt', 'quantity', 'reason', 'lines'],
+      { scope: text(details.scope), kind: text(details.kind) });
+    writeDetailRows(db, detailId, entries);
+  }
+  return { imported: true, runId, ...counts };
+}
+
+export function writeReturnRows(db, listId, records) {
   const saveObservation = db.prepare('INSERT INTO observed_record(snapshot_id, row_key, record_type, fields_json) VALUES (?, ?, ?, ?)');
   const saveOrder = db.prepare('INSERT INTO shein_return_orders(snapshot_id, row_key, return_order_no, plan_no, status, return_type, reason, ' +
     'skc_count, expected_quantity, executed_quantity, estimated_amount_text, warehouse, method, created_at, updated_at, picked_up_at, ' +
     'signed_at, box_count, goods_entry, package_entry) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-  for (const order of orders.values()) {
+  for (const record of records) {
+    const order = returnOrder(record);
     saveObservation.run(listId, order.key, 'shein_return_order', JSON.stringify(order));
     saveOrder.run(listId, ...orderColumns.map(key => key === 'goodsEntry' ? Number(order[key]) : order[key]));
   }
 
-  if (detailSource) {
-    const detailId = snapshot('退货列表明细', detailSource, details, ['key', 'kind', 'status', 'observedAt', 'quantity', 'reason', 'lines'],
-      { scope: text(details.scope), kind: text(details.kind) });
+}
+
+export function writeDetailRows(db, detailId, entries) {
+    const saveObservation = db.prepare('INSERT INTO observed_record(snapshot_id, row_key, record_type, fields_json) VALUES (?, ?, ?, ?)');
     const saveDetail = db.prepare('INSERT INTO shein_return_details(snapshot_id, row_key, return_order_no, detail_kind, status, ' +
       'observed_at, quantity, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     const saveLine = db.prepare('INSERT INTO shein_return_detail_lines(snapshot_id, row_key, line_no, skc, sku, seller_sku, variant, ' +
@@ -223,6 +235,4 @@ function writeArchive(db, { storeId, evidenceKey, startedAt, finishedAt, list, d
       saveDetail.run(detailId, rowKey, entry.key, entry.kind, entry.status, entry.observedAt, entry.quantity, entry.reason);
       entry.lines.forEach((line, index) => saveLine.run(detailId, rowKey, index + 1, ...lineColumns.map(key => line[key])));
     }
-  }
-  return { imported: true, runId, ...counts };
 }

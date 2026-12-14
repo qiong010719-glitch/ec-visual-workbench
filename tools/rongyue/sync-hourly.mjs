@@ -3,6 +3,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 import { collectRongyue, platforms } from './collect.mjs';
+import { returnHistory } from './shein-routine.mjs';
 import { closeBitProfileWindow } from '../lib/open-bit-profile.mjs';
 import { openRongyueStore, ensureStore, beginRun, finishRun, recoverInterruptedRuns } from '../../src/rongyue/live-store.mjs';
 
@@ -23,6 +24,7 @@ async function main() {
   const { values } = parseArgs({ options: {
     config: { type: 'string' },
     initialize: { type: 'boolean' },
+    'shein-detail-pages': { type:'string' },
   } });
   if (!values.config) throw new Error('请用 --config 指定店铺配置文件');
   const configPath = path.resolve(values.config);
@@ -57,6 +59,8 @@ async function main() {
       try {
         try {
           audit = await collectRongyue(binding.platform, {
+            history: binding.platform === 'shein' ? returnHistory(database, run.storeId) : undefined,
+            detailPages: Number(values['shein-detail-pages'] ?? 3),
             profile: binding.profile, expectedId: binding.externalId, onWindow: handle => { window = handle; },
           });
         } catch (error) { failure = error; }

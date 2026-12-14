@@ -117,6 +117,19 @@ function dailyComparison(days) {
   return { previous, latest, changeUnits, changePercent: previous.units === 0 ? null : 100 * changeUnits / previous.units };
 }
 
+export function dailySales(records, observedAt) {
+  const rows = records.filter(row => row.kind === 'shein_daily' && row.site === 'shein-all')
+    .sort((a,b) => a.reportDate.localeCompare(b.reportDate));
+  return rows.map((row,index) => {
+    const previous = rows[index-1];
+    const comparable = previous?.state === 'complete' && row.state === 'complete' && row.brand &&
+      previous.brand === row.brand && Date.parse(row.reportDate) - Date.parse(previous.reportDate) === dayMs &&
+      isUnits(row.salesUnits) && isUnits(previous.salesUnits);
+    const change = comparable ? row.salesUnits - previous.salesUnits : null;
+    return { ...row, observedAt, change, percent: comparable && previous.salesUnits > 0 ? 100 * change / previous.salesUnits : null };
+  });
+}
+
 function compareStores(stores, expectedStores) {
   const cohorts = new Map();
   const exclusions = { missing: 0, retained: 0, stale: 0, scopeUnverified: 0, differentScope: 0 };
