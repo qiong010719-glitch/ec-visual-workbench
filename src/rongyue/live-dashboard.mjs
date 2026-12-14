@@ -32,6 +32,13 @@ const fieldLabels = {
   exposeNum:'曝光次数', clickNum:'点击次数', goodsDetailVisitorNum:'商品详情访客数', goodsDetailVisitNum:'商品详情浏览量',
   addToCartUserNum:'加购人数', collectUserNum:'收藏人数', payGoodsNum:'支付件数', payOrderNum:'支付订单数',
   buyerNum:'买家数', clickPayConversionRate:'点击支付转化原值',
+  orderNo:'订单号', deliveryNo:'发货单号', returnOrderNo:'退货单号', completedAt:'完成时间',
+  sellerSku:'商家 SKU', sku:'平台 SKU', attributes:'属性集', reviewTarget:'复核对象',
+  relatedDocument:'复议关联单据', supplementalReturnNo:'补退或报废单号', compensationNo:'补款单号',
+  deliveredQuantity:'送货数量', acceptedQuantity:'正品数量', plannedReturnQuantity:'退货计划数',
+  differenceQuantity:'差异数量', appealQuantity:'复议数量', reviewQuantity:'复核数量',
+  lostQuantity:'丢货数量', acceptedLiabilityQuantity:'平台认责数', supplementalReturnQuantity:'补退或报废数量',
+  compensationQuantity:'补款数量',
 };
 
 // 快照身份含筛选范围和站点。失败或采样不完整不会覆盖曾完成的同口径快照。
@@ -112,7 +119,9 @@ function snapshotItem(snapshot) {
 function presentSnapshot(snapshot, chosen) {
   const context = contextFor(snapshot);
   const source = context.path || snapshot.source_path;
-  const link = snapshot.platform === 'shein' && sheinPaths[snapshot.module_code];
+  const sheinException = snapshot.platform === 'shein' && snapshot.module_code === 'SH02' &&
+    /^\/pfmp\/order-management\/reconsider-list\/(?:order|return)-reconsider$/.test(source);
+  const link = snapshot.platform === 'shein' && (sheinException ? source : sheinPaths[snapshot.module_code]);
   return {
     groupId:snapshot.module_code, item:snapshotItem(snapshot), status:snapshot.status, observedAt:snapshot.observed_at,
     pagesRead:snapshot.pages_read, rowsRead:snapshot.rows_read, sourceTotal:snapshot.source_total,
@@ -128,7 +137,8 @@ function presentRecord(row, snapshot, shown) {
   const fields = decodeJson(row.fields_json, {});
   const data = fields.values && typeof fields.values === 'object' ? fields.values : fields;
   const title = data.name ?? data.productName ?? data.goodsName ?? data['商品名称'] ?? data.label ?? data.metric ??
-    data['考核指标'] ?? data['异常类型'] ?? data['月份'] ?? data['付款单号'] ?? data.orderId ?? data.skc ?? shown.item;
+    data['考核指标'] ?? data['异常类型'] ?? data['月份'] ?? data['付款单号'] ?? data.orderId ?? data.orderNo ??
+    data.returnOrderNo ?? data.skc ?? shown.item;
   const nativeId = data.productId ?? data.productSkuId ?? data.productSkcId ?? data.goodsId ?? data.orderId ??
     data.violationId ?? data.activityId ?? data.taskId ?? data.campaignId ?? data.spu ?? data.skc ??
     data['付款单号'] ?? data['账单编号'] ?? data.id ?? null;
@@ -136,14 +146,22 @@ function presentRecord(row, snapshot, shown) {
   const groupPath = data.kind === 'product_skc' || data.kind === 'sku' ? '/goods/list' :
     data.taskId && snapshot.module_code === 'TM03' ? '/material/image-task' : null;
   const source = groupPath || shown.source;
+  const displayFields = data.kind === 'shein_exception'
+    ? Object.entries(data).filter(([key]) => !['kind', 'caseKind', 'caseKey', 'lines'].includes(key))
+      .concat((data.lines ?? []).map((line, index) => [
+        'SKU 明细 ' + (index + 1),
+        Object.entries(line).filter(([, value]) => value != null && value !== '')
+          .map(([name, value]) => (fieldLabels[name] || name) + ' ' + value).join('　'),
+      ]))
+    : Object.entries(data);
   return {
-    id:`${snapshot.id}-${row.row_key}`, nativeId, groupId:snapshot.module_code, item:shown.item,
+    id:`${snapshot.id}-${row.row_key}`, nativeId:data.returnOrderNo ?? data.orderNo ?? nativeId, groupId:snapshot.module_code, item:shown.item,
     title:String(title), status:rawStatus == null || rawStatus === '' ? snapshotStatuses[snapshot.status] : String(rawStatus),
     observedAt:snapshot.observed_at, scope:shown.scope, source,
     sourceUrl:groupPath ? sourceUrl(snapshot.platform,groupPath) : shown.sourceUrl,
     occurredAt:businessTime(data.orderedAt ?? data.createdAt ?? data.issuedAt ?? data['付款成功时间']),
     ...amountOf(data),
-    fields:Object.fromEntries(Object.entries(data).filter(([name,value]) => name !== 'page' && value != null && value !== '')
+    fields:Object.fromEntries(displayFields.filter(([name,value]) => name !== 'page' && value != null && value !== '')
       .map(([name,value])=>[fieldLabels[name] || name,value])),
   };
 }

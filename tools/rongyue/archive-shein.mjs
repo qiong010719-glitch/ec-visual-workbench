@@ -17,6 +17,7 @@ import { archiveSheinLedgerDetails } from './shein-archive-ledger-detail.mjs';
 import { archiveSheinTable } from './shein-archive-table.mjs';
 import { archiveSheinReturnInspection } from './shein-archive-return-inspection.mjs';
 import { createReturnReader } from './shein-archive-return-orders.mjs';
+import { collectSheinExceptions } from './shein-exceptions.mjs';
 import { selectSheinOrderScope, sheinOrderCategories, sheinOrderStatuses } from './shein-archive-order-scopes.mjs';
 import { sheinRelatedTabs, sheinSupplementalViews } from './shein-archive-catalog.mjs';
 
@@ -277,6 +278,18 @@ async function captureSupplemental(context, selected, pace, save, { drilldowns, 
     let result;
     let sourceFilter;
     try {
+      if (source.file === 'receipt-return-exceptions') {
+        const exceptions = await collectSheinExceptions(detail, pace, { only: relatedTabs ? 'return' : undefined });
+        for (const entry of exceptions) {
+          const file = entry.title === '订单复议' ? source.file : source.file + '-return-reconsider';
+          const { status, note, total, pagesRead, records } = entry;
+          save(file, sourceOf({ ...source, route: entry.path }, { tab: entry.title, criteria: '平台默认查询' }), {
+            status, reason: note, sourceTotal: total, pagesRead, rowsRead: records.length,
+            skuRowsRead: records.reduce((count, item) => count + item.lines.length, 0), records,
+          });
+        }
+        continue;
+      }
       if (relatedTabs) {
         await captureRelatedTabs(detail, source, pace, save, relatedTab);
         continue;
