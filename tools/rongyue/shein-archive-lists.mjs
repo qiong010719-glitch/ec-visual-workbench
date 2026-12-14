@@ -1,3 +1,5 @@
+import { clickWhenStable } from '../lib/stable-read-click.mjs';
+
 const timeout = 18000;
 const productGuide = '.shein-components_userguidepro_tooltip[class*="spmp_style__userGuide"][role="alertdialog"]:visible';
 const skcPattern = 'SKC\\s*[:：]\\s*([\\w-]+)';
@@ -219,11 +221,11 @@ export async function archiveSheinList(page, pace, captureView, kind, { maxPages
       await pace();
       const nextPage = pager.getByRole('button', { name: String(index + 1), exact: true });
       if (await nextPage.count() === 1) {
-        await nextPage.click({ timeout });
+        await clickWhenStable(nextPage, { timeout });
       } else {
         const arrows = pager.locator('button.soui-pagination-section:visible');
         if (await arrows.count() !== 2) throw new Error('无法确认分页区的下一页按钮');
-        await arrows.last().click({ timeout });
+        await clickWhenStable(arrows.last(), { timeout });
       }
     }
 

@@ -1,4 +1,5 @@
 import { createPace } from '../rongyue/pace.mjs';
+import { clickWhenStable } from './stable-read-click.mjs';
 
 // 分页器会先切换页码，再替换商品行。页码、行数和商品编号要取自同一次页面读取。
 function readRenderedPage({ pageNumber, previousFirstId }) {
@@ -70,6 +71,6 @@ export async function readShopeeProducts(page, { allPages = false, onProgress, p
     }
     previousFirstId = rows[0].productId;
     await pace();
-    await page.locator('.ssc-pagination:visible .pager-next').click({ timeout: 10000 });
+    await clickWhenStable(page.locator('.ssc-pagination:visible .pager-next'), { timeout: 10000 });
   }
 }

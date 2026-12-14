@@ -1,3 +1,4 @@
+import { clickWhenStable } from '../lib/stable-read-click.mjs';
 import { createPace } from './pace.mjs';
 import { openSheinHome, sheinOrigin as origin } from './shein-session.mjs';
 
@@ -200,7 +201,7 @@ export async function readSheinOrders(page, pace, { scope = '发货订单默认�
     if (i < pageCount) {
       await pace();
       await dismissSheinOrdersGuide(page);
-      await pager.getByRole('button', { name: String(i + 1), exact: true }).click();
+      await clickWhenStable(pager.getByRole('button', { name: String(i + 1), exact: true }), { timeout: 18000 });
     }
   }
   if (totalOf(await pager.innerText()) !== total || ids.size !== total) throw new Error('发货订单总数发生变化');
@@ -211,7 +212,7 @@ export async function selectSheinDelivered(page, pace) {
   await pace();
   await dismissSheinOrdersGuide(page);
   const filter = page.locator('main').getByText('已送货', { exact: true }).filter({ visible: true });
-  await filter.click({ timeout: 8000 });
+  await clickWhenStable(filter, { timeout: 8000 });
 }
 
 async function collectOrderScopes(page, pace, source) {

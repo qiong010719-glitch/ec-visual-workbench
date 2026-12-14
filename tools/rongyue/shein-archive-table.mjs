@@ -1,3 +1,4 @@
+import { clickWhenStable } from '../lib/stable-read-click.mjs';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -62,7 +63,7 @@ async function nextPage(pager, number) {
     control = arrows.last();
   }
   if (!await control.isEnabled()) throw new Error('列表下一页按钮不可用');
-  await control.click({ timeout });
+  await clickWhenStable(control, { timeout });
 }
 
 export async function archiveSheinTable(page, pace, captureView, idHeading) {

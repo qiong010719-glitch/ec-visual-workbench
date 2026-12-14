@@ -1,3 +1,4 @@
+import { clickWhenStable } from '../lib/stable-read-click.mjs';
 import { setTimeout as pause } from 'node:timers/promises';
 
 const timeout = 18000;
@@ -246,11 +247,11 @@ export async function archiveSheinLoom(page, pace, captureView, keyLabel, { maxP
       }
       const next = pager.getByRole('button', { name: String(index + 1), exact: true });
       if (await next.count() === 1) {
-        await next.click({ timeout });
+        await clickWhenStable(next, { timeout });
       } else {
         const arrows = pager.locator('button.soui-pagination-section:visible');
         if (await arrows.count() !== 2) throw new Error('无法确认虚拟列表的下一页按钮');
-        await arrows.last().click({ timeout });
+        await clickWhenStable(arrows.last(), { timeout });
       }
     }
 

@@ -1,3 +1,4 @@
+import { clickWhenStable } from '../lib/stable-read-click.mjs';
 import { dismissSheinOrdersGuide } from './shein.mjs';
 
 export const sheinOrderCategories = ['急采订单', '备货订单'];
@@ -74,7 +75,7 @@ async function clickOrderTab(page, pace, label, labels, expectedCategory) {
   if (expectedCategory && before.activeCategory !== expectedCategory) throw new Error('未能核对当前订单类别');
   if (!before.filterConfirmed || before.pageNumber > 1) {
     const tab = target.locator('xpath=ancestor-or-self::*[contains(concat(" ", normalize-space(@class), " "), " soui-tabs-tab ")][1]');
-    await tab.click({ timeout: 8000 });
+    await clickWhenStable(tab, { timeout: 8000 });
   }
   return { before, input };
 }

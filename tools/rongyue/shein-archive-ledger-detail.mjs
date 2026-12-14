@@ -1,3 +1,5 @@
+import { clickWhenStable } from '../lib/stable-read-click.mjs';
+
 const timeout = 18000;
 const supportedRoute = /^\/mils\/ledger\/list\/detail\/[01]$/;
 
@@ -139,11 +141,11 @@ export async function archiveSheinLedgerDetails(page, pace, captureView) {
       await pace();
       const next = pager.getByRole('button', { name: String(number), exact: true });
       if (await next.count() === 1) {
-        await next.click({ timeout });
+        await clickWhenStable(next, { timeout });
       } else {
         const arrows = pager.locator('button.soui-pagination-section:visible');
         if (await arrows.count() !== 2) throw new Error('无法确认台账分页区的下一页按钮');
-        await arrows.last().click({ timeout });
+        await clickWhenStable(arrows.last(), { timeout });
       }
     } while (number <= expectedPages);
     return rowsRead === sourceTotal ? finish('complete', '台账详情的分页行数与后台总数一致') :

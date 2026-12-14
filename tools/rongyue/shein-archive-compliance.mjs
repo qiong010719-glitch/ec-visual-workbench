@@ -1,3 +1,4 @@
+import { clickWhenStable } from '../lib/stable-read-click.mjs';
 import { setTimeout as pause } from 'node:timers/promises';
 
 const timeout = 18000;
@@ -226,11 +227,11 @@ async function clickCompliancePage(pager, number, direction, preferArrow = false
   const button = pager.getByRole('button', { name: String(number), exact: true });
   const arrows = pager.locator('button.soui-pagination-section:visible');
   if (!preferArrow && await button.count() === 1) {
-    await button.click({ timeout });
+    await clickWhenStable(button, { timeout });
     return;
   }
   if (await arrows.count() !== 2) throw new Error('无法确认商品合规的分页按钮');
-  await arrows.nth(direction === 'forward' ? 1 : 0).click({ timeout });
+  await clickWhenStable(arrows.nth(direction === 'forward' ? 1 : 0), { timeout });
 }
 
 export async function archiveSheinCompliance(page, pace, captureView, { maxPages = Infinity } = {}) {

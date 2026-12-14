@@ -1,4 +1,5 @@
 import { createPace } from './pace.mjs';
+import { clickWhenStable } from '../lib/stable-read-click.mjs';
 import { enterTemuMerchantCenter, isTemuRegionSelection, TemuEntryError } from './temu-entry.mjs';
 
 const origin = 'https://agentseller.temu.com';
@@ -80,7 +81,7 @@ async function list(page, identity, definition, maxPages, pace) {
   for (let number = 1; number <= maxPages; number++) {
     if (number > 1) await pace();
     const move = () => number === 1 ? open(page, path)
-      : page.getByTestId('beast-core-pagination-next').filter({ visible: true }).last().click({ timeout: 8000 });
+      : clickWhenStable(page.getByTestId('beast-core-pagination-next').filter({ visible: true }).last(), { timeout: 8000 });
     const [response] = await Promise.all([listen(page, api), move()]);
     const data = await businessResponse(response, identity);
     const rows = data[items];

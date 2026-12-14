@@ -1,3 +1,4 @@
+import { clickWhenStable } from '../lib/stable-read-click.mjs';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -77,7 +78,7 @@ async function captureLedgerTabs(page, source, pace, save) {
           table => table.getClientRects().length,
         ).map(table => table.innerText).join('\n'));
         await pace();
-        await title.click({ timeout: 8000 });
+        await clickWhenStable(title, { timeout: 8000 });
       }
       await selected.waitFor({ timeout: 8000 });
       await page.waitForFunction(before => {
@@ -114,7 +115,7 @@ async function captureLedgerDetails(page, source, pace, save) {
     await label.waitFor({ timeout: 15000 });
     if (!await active.count()) {
       await pace();
-      await label.click({ timeout: 8000 });
+      await clickWhenStable(label, { timeout: 8000 });
     }
     await active.waitFor({ timeout: 8000 });
     const marker = name === '日报' ? /^\d{4}[-/]\d{2}[-/]\d{2}$/ : /^\d{4}[-/]\d{2}$/;
@@ -144,7 +145,7 @@ async function captureLedgerDetails(page, source, pace, save) {
         const row = rows.filter({ has: page.getByText(period, { exact: true }) });
         const trigger = row.getByText('查看明细', { exact: true }).filter({ visible: true });
         await pace();
-        await trigger.click({ timeout: 8000 });
+        await clickWhenStable(trigger, { timeout: 8000 });
         const route = source.route + '/detail/' + mode;
         await page.waitForURL(url => url.origin === origin && url.hash.split('?')[0] === '#' + route, { timeout: 12000 });
         await page.locator('main .soui-tabs-tab[data-soui-state="active"]:visible')
@@ -212,7 +213,7 @@ async function captureRelatedTabs(page, source, pace, save, relatedTab) {
         return address.origin === origin && address.pathname === '/grcp-api-prefix/pces/instruction/manual/list' && response.ok();
       }, { timeout: 18000 }).then(response => response.json()).catch(() => null) : null;
       await pace();
-      await tab.click({ timeout: 8000 });
+      await clickWhenStable(tab, { timeout: 8000 });
       if (expectedRoute) {
         await page.waitForURL(url => url.origin === origin && url.hash.split('?')[0] === '#' + expectedRoute, { timeout: 12000 });
       }
@@ -308,9 +309,9 @@ async function captureSupplemental(context, selected, pace, save, { drilldowns, 
           const target = new RegExp('^' + source.pageSize + '\\s*条\\s*\\/\\s*页$');
           if (!target.test((await current.innerText()).trim())) {
             await pace();
-            await current.click({ timeout: 8000 });
+            await clickWhenStable(current, { timeout: 8000 });
             const option = detail.getByText(target).filter({ visible: true });
-            await option.click({ timeout: 8000 });
+            await clickWhenStable(option, { timeout: 8000 });
             await pager.getByText(target).waitFor({ timeout: 8000 });
           }
           sourceFilter = { tab: null, criteria: '平台默认查询', pageSize: source.pageSize };
@@ -343,21 +344,8 @@ async function captureSupplemental(context, selected, pace, save, { drilldowns, 
     }
     save(source.file, sourceOf(source, sourceFilter), result);
     if (drilldown) {
-      const parentRows = result.pages?.flatMap(subpage => subpage.view.tables.flatMap(table => table.bodyRows)) || [];
       const action = source.file === 'return-requests' ? '查看商品明细' : '查看客退详情';
-      const parentsWithDetails = parentRows.filter(row => row.cells.some(cell => cell.text?.includes(action)));
-      const expected = parentsWithDetails.length;
-      const allPages = result.expectedPages > 0 && result.pagesRead === result.expectedPages;
-      const currentKeys = resume && allPages ? new Set(parentsWithDetails.map(row => row.cells[2]?.text?.split('\n')
-        .map(line => line.trim()).find(line => /^[A-Za-z\d_-]{15,24}$/.test(line) && /\d/.test(line)))) : null;
-      const entries = currentKeys ? drilldown.entries.filter(entry => currentKeys.has(entry.key)) : drilldown.entries;
-      const confirmed = entries.filter(entry => ['snapshot', 'empty'].includes(entry.status));
-      save(source.file + '-details', { ...sourceOf(source), action }, {
-        status: allPages && expected === confirmed.length ? 'complete' : 'partial',
-        sourceTotal: allPages ? expected : undefined,
-        rowsRead: confirmed.length,
-        entries,
-      });
+      save(source.file + '-details', { ...sourceOf(source), action }, drilldown.summarize(result));
     }
   }
 }

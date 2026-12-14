@@ -74,6 +74,31 @@ test('全量采集等待商品换页，并保留末页三条和后台顺序', as
   assert.equal(result.products[22].priceText, '9.9 CNY');
 });
 
+test('翻页器滚入视口后短暂禁止点击，恢复后每页只点击一次', async t => {
+  const page = await productList(t, ids);
+  await page.evaluate(() => {
+    const pager = document.querySelector('.ssc-pagination');
+    pager.style.marginTop = '150vh';
+    window.turns = [];
+    let ready = false;
+    window.addEventListener('scroll', () => {
+      pager.style.pointerEvents = 'none';
+      setTimeout(() => {
+        pager.style.pointerEvents = '';
+        ready = true;
+      }, 250);
+    }, { once: true });
+    pager.querySelector('.pager-next').addEventListener('click', () => {
+      window.turns.push({ page: pager.querySelector('.active').textContent, ready });
+    }, { capture: true });
+  });
+  const result = await readShopeeProducts(page, { allPages: true, pace: async () => {} });
+  assert.deepEqual(await page.evaluate(() => window.turns), [
+    { page: '1', ready: true }, { page: '2', ready: true },
+  ]);
+  assert.deepEqual(result.products.map(p => p.productId), ids);
+});
+
 test('默认读取前十条并保留第一页', async t => {
   const page = await productList(t, ids);
   const result = await readShopeeProducts(page);
