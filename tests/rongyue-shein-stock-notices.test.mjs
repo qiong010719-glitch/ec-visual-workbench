@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseNoticeItems, parseStockupResponse } from '../tools/rongyue/shein-stock-notices.mjs';
+import { collectSheinNotices, parseNoticeItems, parseStockupResponse } from '../tools/rongyue/shein-stock-notices.mjs';
 
 test('备货响应按 SKC 分组对账，并只保留看板字段', () => {
   const row = {
@@ -69,4 +69,97 @@ test('公告列表只保留白名单字段，列表和详情状态区分开', ()
     detailStatus: 'unverified',
   }]);
   assert.throws(() => parseNoticeItems({ info: { data: [source, source] } }), /编号重复/);
+});
+
+function noticePage() {
+  const origin = 'https://sso.geiwohuo.com';
+  const route = '/ssls/message';
+  const rows = [
+    { announcementId: 1, title: '平台规则更新' },
+    { announcementId: 2, title: '商家运营指引' },
+    { announcementId: 3, title: '结算政策说明' },
+  ];
+  const clicked = [];
+  const pending = [];
+  let active;
+
+  async function emit(endpoint, payload) {
+    const response = { url: () => origin + '/ssls/announcement/' + endpoint, ok: () => true, json: async () => payload };
+    for (const waiter of [...pending]) {
+      if (!await waiter.match(response)) continue;
+      pending.splice(pending.indexOf(waiter), 1);
+      waiter.resolve(response);
+    }
+  }
+
+  function locator(title) {
+    return {
+      count: async () => 1,
+      first: () => locator(title),
+      waitFor: async () => {},
+      evaluate: async () => ({ bounds: [0, 0, 100, 20] }),
+      click: async () => {
+        clicked.push(title);
+        if (title === '公告') {
+          await emit('getAnnoPageInfo', { info: { data: rows, meta: { count: rows.length } } });
+          active = rows[0];
+          await emit('getAnnoDetailInfo', { info: {
+            ...active, contentType: 2, content: 'https://example.invalid/notice.pdf?signature=PRIVATE',
+          } });
+        } else {
+          active = rows.find(row => row.title === title);
+          if (active.announcementId === 2) return;
+          await emit('getAnnoDetailInfo', { info: { ...rows[0], content: '上一条公告的内容' } });
+          await emit('getAnnoDetailInfo', { info: { ...active, content: '结算周期调整为每周三。' } });
+        }
+      },
+    };
+  }
+
+  return {
+    clicked,
+    page: {
+      url: () => origin + '/#' + route,
+      goto: async () => {},
+      getByText: title => Object.assign(locator(title), { selectorTitle: title, filter: () => locator(title) }),
+      locator: () => ({ filter: ({ has }) => locator(has.selectorTitle) }),
+      waitForResponse: match => new Promise(resolve => { pending.push({ match, resolve }); }),
+      waitForFunction: async (predicate, expected) => {
+        const fileBacked = active?.announcementId !== 3;
+        if (expected.title && (active?.title !== expected.title || (expected.fileOnly && !fileBacked))) {
+          throw new Error('当前详情未显示');
+        }
+        return { jsonValue: async () => ({ fileBacked }), dispose: async () => {} };
+      },
+      evaluate: async (extract, { content, plain, route: expectedRoute }) => {
+        const previous = globalThis.location;
+        globalThis.location = { hash: '#' + expectedRoute };
+        try {
+          assert.ok(plain);
+          return extract({ content, plain, route: expectedRoute });
+        } finally {
+          globalThis.location = previous;
+        }
+      },
+    },
+  };
+}
+
+test('默认采集只核对平台自动打开的附件型公告', async () => {
+  const { page, clicked } = noticePage();
+  const result = await collectSheinNotices(page, async () => {});
+  assert.deepEqual(clicked, ['公告']);
+  assert.equal(result.status, 'complete');
+  assert.deepEqual(result.records.map(record => record.detailStatus), ['file-backed', 'unverified', 'unverified']);
+  assert.ok(!JSON.stringify(result).includes('signature'));
+});
+
+test('逐条读取核对当前公告编号，使用缓存附件状态并保存真实正文', async () => {
+  const { page, clicked } = noticePage();
+  const result = await collectSheinNotices(page, async () => {}, { readDetails: true });
+  assert.deepEqual(clicked, ['公告', '商家运营指引', '结算政策说明']);
+  assert.deepEqual(result.records.map(record => record.detailStatus), ['file-backed', 'file-backed', 'verified']);
+  assert.equal(result.records[2].body, '结算周期调整为每周三。');
+  assert.ok(result.fields.includes('body'));
+  assert.ok(!JSON.stringify(result).includes('上一条公告的内容'));
 });

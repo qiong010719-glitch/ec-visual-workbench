@@ -233,6 +233,45 @@
         </tr>`).join('')}</tbody></table></div></section>`;
   }
 
+  function normalizeNotice(record) {
+    if (record.item !== '公告' && !record.notice) return record;
+    const stored = record.fields || {};
+    const notice = record.notice || {};
+    const body = notice.body || stored['公告正文'] || stored.noticeBody || stored.body || null;
+    const date = record.occurredAt || notice.startTime || stored['开始时间'] || stored.startTime;
+    const detailStatus = notice.detailStatus || stored['详情核验状态'] || stored.detailStatus;
+    // 兼容已在运行的服务进程，它会把公告内容留在原始业务字段中。
+    return {
+      ...record,
+      title: stored['公告标题'] || stored.title || notice.title ||
+        (record.title !== record.item && record.title) || '公告标题待采集',
+      status: body ? '正文已采集' : detailStatus === 'file-backed' ? '文件公告' : '正文待采集',
+      occurredAt: typeof date === 'string' && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?$/.test(date)
+        ? date.replace(' ', 'T') + '+08:00' : date,
+      sourceUrl: record.notice && record.sourceUrl ? record.sourceUrl : 'https://sso.geiwohuo.com/#/ssls/message',
+      notice: {
+        ...notice, body, detailStatus,
+        type: notice.type || stored['公告类型'] || stored.type,
+        tag: notice.tag || stored['公告标签'] || stored.tag,
+        preview: notice.preview || stored['公告摘要'] || stored.noticePreview || stored.preview ||
+          (body ? body.replace(/\s+/g, ' ').slice(0, 160) : null),
+      },
+    };
+  }
+
+  function recordRow(record) {
+    const notice = record.notice;
+    const caption = notice ? [...new Set([notice.type, notice.tag].filter(Boolean))].join(' · ') :
+      [record.nativeId, record.item].filter(Boolean).join(' · ');
+    const amount = record.amount == null ? '—' : [record.amount, record.currency].filter(value => value != null).join(' ');
+    return `<tr${notice ? ' class="notice-record"' : ''}>
+      <td><button class="btn btn-link record-link" type="button" data-record="${escape(record.id)}">${escape(record.title)}</button>
+      ${caption ? `<small>${escape(caption)}</small>` : ''}
+      ${notice?.preview ? `<small class="notice-preview">${escape(notice.preview)}</small>` : ''}</td>
+      <td>${escape(record.status || '—')}</td><td>${escape(amount)}</td>
+      <td>${time(record.occurredAt)}${record.observedAt ? `<small>采集 ${time(record.observedAt)}</small>` : ''}</td></tr>`;
+  }
+
   function storeView(platform, store, params) {
     const group = platform.groups.find(item => item.id === params.get('group'));
     const query = params.get('q')?.trim().slice(0, 100) || '';
@@ -271,11 +310,7 @@
             <button class="btn btn-primary" type="submit">筛选</button></form>` : ''}
           ${records.length ? `<div class="table-scroll table-responsive" tabindex="0" aria-label="业务明细"><table class="table table-vcenter card-table">
             <thead><tr><th scope="col">记录</th><th scope="col">状态</th><th scope="col">原币金额</th><th scope="col">业务时间</th></tr></thead>
-            <tbody>${records.slice((page - 1) * pageSize, page * pageSize).map(record => `<tr>
-              <td><button class="btn btn-link record-link" type="button" data-record="${escape(record.id)}">${escape(record.title)}</button>
-              <small>${escape([record.nativeId, record.item].filter(Boolean).join(' · '))}</small></td><td>${escape(record.status || '—')}</td>
-              <td>${record.amount == null ? '—' : escape([record.amount, record.currency].filter(value => value != null).join(' '))}</td>
-              <td>${time(record.occurredAt)}${record.observedAt ? `<small>采集 ${time(record.observedAt)}</small>` : ''}</td></tr>`).join('')}</tbody></table></div>` :
+            <tbody>${records.slice((page - 1) * pageSize, page * pageSize).map(recordRow).join('')}</tbody></table></div>` :
               `<p class="card-body empty">${listReady ? noRows : detailError === String(store.id) ? '暂时无法读取店铺明细。' : '正在读取店铺明细…'}</p>`}
           ${records.length ? `<div class="card-footer pagination"><span>${records.length} 条已读取记录</span>
             ${page > 1 ? `<a class="page-link" href="${pageLink(page - 1)}">上一页</a>` : ''}
@@ -286,19 +321,29 @@
   }
 
   function detail(record, store) {
+    const notice = record.notice;
     const amount = decimal(record.amount);
     const quote = data.quotes[record.currency];
     const rate = decimal(quote?.rate);
     const converted = amount !== null && rate !== null ? currency.format(cny(amount * rate)) : '—';
     const displayed = value => value && typeof value === 'object' ? JSON.stringify(value) : String(value ?? '—');
-    const fields = Object.entries(record.fields || {});
+    const noticePresentationFields = ['公告标题', 'title', '公告正文', 'noticeBody', 'body',
+      '公告摘要', 'noticePreview', 'preview', '详情核验状态', 'detailStatus'];
+    const fields = Object.entries(record.fields || {}).filter(([key]) => !notice || !noticePresentationFields.includes(key));
     const amountText = record.amount == null ? '—' : escape([record.amount, record.currency].filter(value => value != null).join(' '));
-    dialog.querySelector('article').innerHTML = `<header class="dialog-header"><div><h2>${escape(record.title)}</h2>
-      <p class="subtle">${escape(store.name)} · ${sourceLink(record.item, record.sourceUrl)}</p></div>
+    const sourceLabel = notice ? '打开希音消息中心' : record.item;
+    dialog.setAttribute('aria-labelledby', 'record-detail-title');
+    dialog.querySelector('article').innerHTML = `<header class="dialog-header"><div><h2 id="record-detail-title">${escape(record.title)}</h2>
+      <p class="subtle">${escape(store.name)} · ${sourceLink(sourceLabel, record.sourceUrl)}</p></div>
       <form method="dialog"><button class="btn btn-outline-secondary">关闭</button></form></header>
-      <dl class="detail-list"><dt>业务时间</dt><dd>${time(record.occurredAt)}</dd><dt>采集时间</dt><dd>${time(record.observedAt)}</dd>
-      <dt>原币金额</dt><dd>${amountText}</dd>
-      ${record.amount == null ? '' : `<dt>人民币金额</dt><dd>${converted}</dd><dt>折算依据</dt><dd>${rate === null ? '缺少可用报价' : escape(
+      ${notice ? `<section class="notice-content" aria-labelledby="notice-content-heading"><h3 id="notice-content-heading">公告正文</h3>
+        ${notice.body ? `<p class="notice-body">${escape(notice.body)}</p>` :
+          `<p class="subtle">${notice.detailStatus === 'file-backed' ?
+            '原文为文件，可在希音消息中心查看。' : '正文暂未采集，可在希音消息中心查看。'}</p>
+            ${notice.preview ? `<p class="notice-body">${escape(notice.preview)}</p>` : ''}`}</section>` : ''}
+      <dl class="detail-list"><dt>${notice ? '公告时间' : '业务时间'}</dt><dd>${time(record.occurredAt)}</dd><dt>采集时间</dt><dd>${time(record.observedAt)}</dd>
+      ${notice ? '' : `<dt>原币金额</dt><dd>${amountText}</dd>`}
+      ${notice || record.amount == null ? '' : `<dt>人民币金额</dt><dd>${converted}</dd><dt>折算依据</dt><dd>${rate === null ? '缺少可用报价' : escape(
         `1 ${record.currency} = ${quote.rate} CNY · ${quote.source || '来源报价'}`)}</dd>`}
       ${fields.map(([key, value]) => `<dt>${escape(fieldLabels[key] || key)}</dt><dd>${escape(displayed(value))}</dd>`).join('')}</dl>`;
     dialog.showModal();
@@ -358,6 +403,9 @@
       const next = await response.json();
       if (controller.signal.aborted) return;
       if (!Array.isArray(next.platforms) || !Array.isArray(next.stores)) throw new Error('经营数据格式有误');
+      for (const store of next.stores) {
+        if (store.platform === 'shein' && Array.isArray(store.records)) store.records = store.records.map(normalizeNotice);
+      }
       dateTime = new Intl.DateTimeFormat('zh-CN', {...dateOptions, timeZone: next.timeZone || 'Asia/Shanghai'});
       next.quotes ||= {};
       if (JSON.stringify(data) !== JSON.stringify(next) || displayedStore !== store) {

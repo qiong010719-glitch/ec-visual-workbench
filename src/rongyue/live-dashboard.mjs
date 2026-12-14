@@ -152,9 +152,24 @@ function presentSnapshot(snapshot, chosen) {
   };
 }
 
+function noticeDetails(data) {
+  const body = typeof data.body === 'string' && data.body.trim() ? data.body : null;
+  const excerpt = body?.replace(/\s+/g, ' ').trim();
+  return {
+    body,
+    preview: excerpt && (excerpt.length > 100 ? excerpt.slice(0, 100) + '…' : excerpt),
+    detailStatus: body ? 'verified' : data.detailStatus ?? 'unverified',
+    type: data.type ?? null,
+    tag: data.tag ?? null,
+    startTime: data.startTime ?? null,
+    effectiveTime: data.effectiveTime ?? null,
+  };
+}
+
 function presentRecord(row, snapshot, shown) {
   const fields = decodeJson(row.fields_json, {});
   const data = fields.values && typeof fields.values === 'object' ? fields.values : fields;
+  const notice = data.kind === 'shein_notice' ? noticeDetails(data) : null;
   const title = data.name ?? data.title ?? data.reportNo ?? data.productName ?? data.goodsName ?? data['商品名称'] ?? data.label ?? data.metric ??
     data['考核指标'] ?? data['异常类型'] ?? data['月份'] ?? data['付款单号'] ?? data.orderId ?? data.orderNo ??
     data.returnOrderNo ?? data.skc ?? shown.item;
@@ -176,7 +191,7 @@ function presentRecord(row, snapshot, shown) {
         Object.entries(line).filter(([, value]) => value != null && value !== '')
           .map(([name, value]) => (fieldLabels[name] || name) + ' ' + value).join('　'),
       ]))
-    : Object.entries(data);
+    : Object.entries(data).filter(([key]) => !notice || (key !== 'kind' && key !== 'body'));
   return {
     id:`${snapshot.id}-${row.row_key}`, nativeId:(skcRecord ? data.skc : null) ??
       data.noticeId ?? data.reportNo ?? data.feeId ?? data.returnOrderNo ?? data.orderNo ?? nativeId,
@@ -184,7 +199,8 @@ function presentRecord(row, snapshot, shown) {
     title:String(title), status:rawStatus == null || rawStatus === '' ? snapshotStatuses[snapshot.status] : String(rawStatus),
     observedAt:snapshot.observed_at, scope:shown.scope, source,
     sourceUrl:groupPath ? sourceUrl(snapshot.platform,groupPath) : shown.sourceUrl,
-    occurredAt:businessTime(data.orderedAt ?? data.createdAt ?? data.issuedAt ?? data['付款成功时间']),
+    occurredAt:businessTime(notice?.startTime ?? data.orderedAt ?? data.createdAt ?? data.issuedAt ?? data['付款成功时间']),
+    ...(notice ? { notice } : {}),
     ...amountOf(data),
     fields:Object.fromEntries(displayFields.filter(([name,value]) => name !== 'page' && value != null && value !== '')
       .map(([name,value])=>[fieldLabels[name] || name,value])),

@@ -69,3 +69,36 @@ test('真实经营看板按店加载明细并保留上次已核实的同范围�
   assert.equal(second.metrics.orders,null);
   assert.equal((await fetch(endpoint+'?store=../settings')).status,400);
 });
+
+test('公告按真实标题和来源展示，文件公告保留状态，有正文才提供摘要', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'rongyue-dashboard-news-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const local = path.join(directory, 'rongyue');
+  fs.mkdirSync(local);
+  const db = new DatabaseSync(path.join(local, 'dashboard.sqlite'));
+  try {
+    db.exec(schema);
+    const date = '2026-12-14T13:00:00.000Z';
+    db.exec("INSERT INTO store(id,platform,external_id,id_kind,name) VALUES(1,'shein','fixture-notices','shop_id','公告试点店')");
+    db.prepare('INSERT INTO collection_run(id,store_id,platform,planned_hour,attempt,started_at,finished_at,status) VALUES(1,1,\'shein\',?,1,?,?,\'partial\')')
+      .run(date, date, date);
+    db.prepare("INSERT INTO source_snapshot(id,run_id,store_id,platform,module_code,page_key,source_path,purpose,scope_key,filters_json,observed_at,status,rows_read) VALUES(1,1,1,'shein','SH01','公告','/ssls/message','reporting','announcements',?,?,'partial',2)")
+      .run(JSON.stringify({ path: '/ssls/message' }), date);
+    const save = db.prepare("INSERT INTO observed_record VALUES(1,?,'shein_notice',?)");
+    save.run('1', JSON.stringify({ kind: 'shein_notice', noticeId: 'A1', title: '规则调整说明',
+      startTime: date, detailStatus: 'file-backed' }));
+    save.run('2', JSON.stringify({ kind: 'shein_notice', noticeId: 'A2', title: '办公时间说明',
+      detailStatus: 'verified', body: '第一段\n\n第二段' }));
+  } finally { db.close(); }
+
+  const { loadRongyueDashboard } = await import('../src/rongyue/live-dashboard.mjs');
+  const result = await loadRongyueDashboard(directory, '1');
+  const [file, article] = result.stores[0].records;
+  assert.equal(file.title, '规则调整说明');
+  assert.equal(file.notice.detailStatus, 'file-backed');
+  assert.equal(file.notice.body, null);
+  assert.equal(file.occurredAt, '2026-12-14T13:00:00.000Z');
+  assert.equal(file.sourceUrl, 'https://sso.geiwohuo.com/#/ssls/message');
+  assert.equal(article.notice.body, '第一段\n\n第二段');
+  assert.equal(article.notice.preview, '第一段 第二段');
+});

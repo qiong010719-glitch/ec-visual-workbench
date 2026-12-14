@@ -224,7 +224,7 @@ async function readNoticePage(page, response) {
   const rendered = await page.waitForFunction(({ route, titles }) => {
     if (location.hash.split('?')[0] !== '#' + route) return false;
     const normalize = value => value.replace(/\s+/g, '').trim();
-    const visible = [...document.querySelectorAll('[class*="itemTitle"]')]
+    const visible = [...document.querySelectorAll('main [class*="itemTitle"]')]
       .filter(node => node.getClientRects().length).map(node => normalize(node.innerText));
     return titles.every(title => visible.some(value => value.includes(normalize(title))));
   }, { route: noticeSource.route, titles: items.map(item => item.title) }, { timeout });
@@ -232,7 +232,112 @@ async function readNoticePage(page, response) {
   return { items, total };
 }
 
-export async function collectSheinNotices(page, pace) {
+function waitForNoticeDetail(page, noticeId) {
+  const matches = announcementResponse('getAnnoDetailInfo');
+  let detail;
+  return page.waitForResponse(async response => {
+    if (!matches(response)) return false;
+    const info = await response.json().then(payload => payload?.info).catch(() => null);
+    if (!id(info?.announcementId) || (noticeId && id(info?.announcementId) !== noticeId)) return false;
+    detail = info;
+    return true;
+  }, { timeout: 7000 }).then(() => detail).catch(() => null);
+}
+
+function isNoticeAddress(content) {
+  return Boolean(content && /^(?:(?:https?:)?\/\/|\/[^/]|blob:|data:application\/pdf\b)/i.test(content) && !/\s/.test(content));
+}
+
+function fileBackedNotice(detail, content) {
+  return (isNoticeAddress(content) && (detail.contentType === 2 || /\.pdf(?:$|[?#])/i.test(content))) ||
+    [detail.attachmentList, detail.filePoList].some(files => Array.isArray(files) && files.length > 0);
+}
+
+// 在浏览器惰性模板中读正文。只返回纯文本与文件标记。
+function extractNoticeBody({ content, plain, route }) {
+  if (location.hash.split('?')[0] !== '#' + route) return null;
+  if (!content) return { body: null, fileBacked: false };
+  if (plain) return { body: content, fileBacked: false };
+  const template = document.createElement('template');
+  template.innerHTML = content;
+  const fileBacked = Boolean(template.content.querySelector('iframe, embed, object, canvas'));
+  for (const node of template.content.querySelectorAll(
+    'script,style,noscript,template,iframe,embed,object,canvas,svg,[hidden],[aria-hidden="true"]'
+  )) node.remove();
+  for (const node of template.content.querySelectorAll('br,p,div,li,tr,h1,h2,h3,h4,blockquote')) node.after('\n');
+  const body = template.content.textContent
+    .replace(/[ \t\f\v\u00a0]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return { body: body || null, fileBacked };
+}
+
+function normalizedNoticeTitle(value) {
+  return typeof value === 'string' ? value.replace(/\s+/g, '').trim() : '';
+}
+
+async function waitForRenderedNotice(page, record, { fileOnly = false } = {}) {
+  if (new URL(page.url()).origin !== sheinOrigin) return null;
+  const handle = await page.waitForFunction(({ route, title, fileOnly }) => {
+    if (location.hash.split('?')[0] !== '#' + route) return false;
+    const normalize = node => node?.innerText?.replace(/\s+/g, '').trim();
+    const showing = node => node.getClientRects().length;
+    const detail = [...document.querySelectorAll('main [class*="contentDetail--"]')].filter(showing);
+    if (detail.length !== 1 || normalize(detail[0].querySelector('[class*="detailTitle--"]')) !== title) return false;
+    const active = [...document.querySelectorAll('main [class*="activeMenuItem--"] [class*="itemTitle--"]')].filter(showing);
+    if (active.length !== 1 || normalize(active[0]) !== title) return false;
+    const fileBacked = Boolean([...detail[0].querySelectorAll(
+      'canvas, [class*="pdf-viewer"], iframe[src*=".pdf"], embed[type="application/pdf"], object[type="application/pdf"]'
+    )].find(showing));
+    return fileOnly && !fileBacked ? false : { fileBacked };
+  }, { route: noticeSource.route, title: normalizedNoticeTitle(record.title), fileOnly },
+  { timeout: fileOnly ? 3500 : 5500 }).catch(() => null);
+  if (!handle) return null;
+  try {
+    return await handle.jsonValue();
+  } finally {
+    await handle.dispose();
+  }
+}
+
+async function storeNoticeDetail(page, record, detail, rendered) {
+  if (!detail || id(detail.announcementId) !== record.noticeId ||
+      normalizedNoticeTitle(detail.title) !== normalizedNoticeTitle(record.title)) return;
+  const visible = rendered ?? await waitForRenderedNotice(page, record);
+  if (!visible) return;
+  const route = noticeSource.route;
+  const content = text(detail.content);
+  const extracted = await page.evaluate(extractNoticeBody, {
+    content: isNoticeAddress(content) ? null : content,
+    plain: content ? !/<(?:[a-z][\w:-]*\b|\/[a-z]|!--)/i.test(content) : true,
+    route,
+  });
+  if (!extracted) return;
+  if (extracted.body) record.body = extracted.body;
+  record.detailStatus = !extracted.body && (visible.fileBacked || extracted.fileBacked || fileBackedNotice(detail, content))
+    ? 'file-backed' : 'verified';
+}
+
+async function readListedNotice(page, pace, record) {
+  const title = page.getByText(record.title, { exact: true });
+  const row = page.locator('main [class*="contentMenuItem--"]:visible').filter({ has: title });
+  if (await row.count() !== 1) return;
+  await pace();
+  const location = new URL(page.url());
+  if (location.origin !== sheinOrigin || location.hash.split('?')[0] !== '#' + noticeSource.route) return;
+  const waiting = waitForNoticeDetail(page, record.noticeId);
+  await clickWhenStable(row, { timeout: 7000, center: true });
+  // 已有缓存时平台可能直接渲染附件。列表标题唯一且当前详情匹配时可确认文件类型。
+  const loaded = await Promise.race([
+    waiting.then(detail => ({ detail })),
+    waitForRenderedNotice(page, record, { fileOnly: true }).then(view => view ? { view } : waiting.then(detail => ({ detail }))),
+  ]);
+  if (loaded.detail) await storeNoticeDetail(page, record, loaded.detail);
+  else if (loaded.view?.fileBacked) record.detailStatus = 'file-backed';
+}
+
+export async function collectSheinNotices(page, pace, { readDetails = false } = {}) {
   let records = [];
   let pagesRead = 0;
   let total;
@@ -251,8 +356,7 @@ export async function collectSheinNotices(page, pace) {
     if (await announcementTab.count() !== 1) throw new Error('未唯一定位公告入口');
     await pace();
     const response = page.waitForResponse(announcementResponse('getAnnoPageInfo'), { timeout }).catch(() => null);
-    const detailResponse = page.waitForResponse(announcementResponse('getAnnoDetailInfo'), { timeout: 7000 })
-      .then(result => result.json()).catch(() => null);
+    const detailResponse = waitForNoticeDetail(page);
     await clickWhenStable(announcementTab, { timeout });
     const listing = await response;
     if (!listing) throw new Error('未确认公告列表响应');
@@ -265,13 +369,19 @@ export async function collectSheinNotices(page, pace) {
     }
     records = items;
     pagesRead = 1;
-    const normalize = value => value.replace(/\s+/g, '').trim();
-    const detail = (await detailResponse)?.info;
+    const detail = await detailResponse;
     const matched = records.find(record => record.noticeId === id(detail?.announcementId));
-    if (matched && detail.title === matched.title) {
-      const detailTitle = page.locator('[class*="detailTitle"]:visible');
-      if (await detailTitle.count() === 1 && normalize(await detailTitle.innerText()).includes(normalize(matched.title))) {
-        matched.detailStatus = 'verified';
+    if (matched) await storeNoticeDetail(page, matched, detail);
+    if (readDetails) {
+      for (const record of records) {
+        if (record.detailStatus !== 'unverified') continue;
+        try {
+          await readListedNotice(page, pace, record);
+        } catch (error) {
+          const view = await page.evaluate(captureSheinArchiveView, { expectedPath: noticeSource.route }).catch(() => null);
+          if (view?.state.verificationRequired) return finish('blocked', '公告页要求人工验证');
+          if (!view?.state.pathMatches || /限流/.test(error.message)) throw error;
+        }
       }
     }
     if (records.length === total) return finish('complete', '公告列表编号与后台总数一致，详情状态逐条保留');

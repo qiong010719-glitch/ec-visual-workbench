@@ -392,6 +392,22 @@ html[data-cockpit-theme="light"] .rongyue-dashboard-shell {
   white-space: normal;
 }
 
+.rongyue-dashboard-shell .notice-record .record-link {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.rongyue-dashboard-shell .notice-record .notice-preview {
+  display: -webkit-box;
+  max-width: 58ch;
+  overflow: hidden;
+  color: var(--cockpit-muted);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 .rongyue-dashboard-shell .store-link { font-weight: 600; }
 
 .rongyue-dashboard-shell .platform-compare {
@@ -474,6 +490,23 @@ html[data-cockpit-theme="light"] .rongyue-dashboard-shell {
 
 .rongyue-dashboard-shell .dialog-header h2 { margin: 0; }
 .rongyue-dashboard-shell .dialog-header p { margin: 4px 0 0; }
+
+.rongyue-dashboard-shell .dialog-header > div { min-width: 0; overflow-wrap: anywhere; }
+.rongyue-dashboard-shell .dialog-header > form { flex-shrink: 0; }
+
+.rongyue-dashboard-shell .notice-content {
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--cockpit-line);
+}
+
+.rongyue-dashboard-shell .notice-content h3 { margin: 0 0 6px; font-size: 14px; }
+.rongyue-dashboard-shell .notice-content p { margin: 0 0 5px; }
+.rongyue-dashboard-shell .notice-body {
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 
 .rongyue-dashboard-shell .detail-list {
   display: grid;

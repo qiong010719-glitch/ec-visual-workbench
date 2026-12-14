@@ -284,7 +284,7 @@ const supplementalCollectors = {
 async function captureSupplemental(context, selected, pace, save, { drilldowns, resume, relatedTabs, relatedTab, returns }) {
   for (const source of selected) {
     const detail = await context.newPage();
-    const drilldown = drilldowns && source.file !== 'ledger-reports'
+    const drilldown = drilldowns && !['ledger-reports', 'notices'].includes(source.file)
       ? createSheinDrilldownCollector(detail, pace, source.file, resume?.entries) : null;
     const returnReader = source.file === 'return-orders' ? createReturnReader(detail, pace, returns) : null;
     let returnDetails;
@@ -316,7 +316,9 @@ async function captureSupplemental(context, selected, pace, save, { drilldowns, 
         continue;
       }
       if (!drilldown && Object.hasOwn(supplementalCollectors, source.file)) {
-        const collected = await supplementalCollectors[source.file](detail, pace);
+        const collected = source.file === 'notices'
+          ? await collectSheinNotices(detail, pace, { readDetails: drilldowns })
+          : await supplementalCollectors[source.file](detail, pace);
         const { route, landing, ...rest } = source;
         const recordSource = { ...rest, route: collected.path ?? route };
         save(source.file, sourceOf(recordSource), {
@@ -588,8 +590,8 @@ async function main() {
     throw new Error('存在未识别的 SHEIN 归档页面');
   }
   if (values.drilldowns && (!supplemental.length ||
-      supplemental.some(source => !['return-requests', 'product-quality', 'ledger-reports'].includes(source.file)))) {
-    throw new Error('详情模式需要指定退货申请、商品质量或台账报表页面');
+      supplemental.some(source => !['return-requests', 'product-quality', 'ledger-reports', 'notices'].includes(source.file)))) {
+    throw new Error('详情模式需要指定退货申请、商品质量、台账报表或公告页面');
   }
   const relatedTabs = values['related-tabs'];
   const relatedTab = values['related-tab'];
