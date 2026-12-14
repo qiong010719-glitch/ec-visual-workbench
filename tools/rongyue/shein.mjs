@@ -1,6 +1,6 @@
 import { createPace } from './pace.mjs';
+import { openSheinHome, sheinOrigin as origin } from './shein-session.mjs';
 
-const origin = 'https://sso.geiwohuo.com';
 const sections = [
   ['SH01', '首页实时数据', '/home', 'main .s-dashboard-item'],
   ['SH02', '发货订单', '/pfmp/order-management/new-order'],
@@ -250,13 +250,11 @@ export async function collectShein(browser, {checkIdentity} = {}) {
   page.on('response', checkResponse);
   let identity = unverified();
   try {
-    await pace();
-    await page.goto(origin + '/#/home', { waitUntil: 'domcontentloaded', timeout: 35000 });
+    await openSheinHome(page, {pace});
     try {
       identity = await readIdentity(page);
     } catch {
-      const login = await page.locator('input[type=password]:visible').count();
-      const note = login ? '官方页面要求重新登录' : '未能核实官方右上角的店铺 ID';
+      const note = '未能核实官方右上角的店铺 ID';
       return { identity, modules: sections.map(([code, source]) => result(code, source, 'blocked', note)) };
     }
     checkIdentity?.(identity);
