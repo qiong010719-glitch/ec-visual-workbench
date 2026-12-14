@@ -16,6 +16,7 @@ import { readSheinDetail } from './shein-archive-detail-dom.mjs';
 import { archiveSheinLedgerDetails } from './shein-archive-ledger-detail.mjs';
 import { archiveSheinTable } from './shein-archive-table.mjs';
 import { archiveSheinReturnInspection } from './shein-archive-return-inspection.mjs';
+import { createReturnReader } from './shein-archive-return-orders.mjs';
 import { selectSheinOrderScope, sheinOrderCategories, sheinOrderStatuses } from './shein-archive-order-scopes.mjs';
 import { sheinRelatedTabs, sheinSupplementalViews } from './shein-archive-catalog.mjs';
 
@@ -266,11 +267,13 @@ async function captureRelatedTabs(page, source, pace, save, relatedTab) {
   }
 }
 
-async function captureSupplemental(context, selected, pace, save, { drilldowns, resume, relatedTabs, relatedTab }) {
+async function captureSupplemental(context, selected, pace, save, { drilldowns, resume, relatedTabs, relatedTab, returns }) {
   for (const source of selected) {
     const detail = await context.newPage();
     const drilldown = drilldowns && source.file !== 'ledger-reports'
       ? createSheinDrilldownCollector(detail, pace, source.file, resume?.entries) : null;
+    const returnReader = source.file === 'return-orders' ? createReturnReader(detail, pace, returns) : null;
+    let returnDetails;
     let result;
     let sourceFilter;
     try {
@@ -326,6 +329,8 @@ async function captureSupplemental(context, selected, pace, save, { drilldowns, 
         result = await archiveSheinTable(detail, pace, captureTable, source.tableHeading);
       } else if (source.file === 'product-compliance' && view.state.pathMatches) {
         result = await archiveSheinCompliance(detail, pace, capture);
+      } else if (returnReader && view.state.pathMatches) {
+        ({ list: result, details: returnDetails } = await returnReader.collect(source, capture));
       } else if (source.loomKey && view.state.pathMatches) {
         result = await archiveSheinLoom(detail, pace, capture, source.loomKey, { onViewport: drilldown?.visit });
       } else if (source.paginated && view.state.pathMatches) {
@@ -340,9 +345,11 @@ async function captureSupplemental(context, selected, pace, save, { drilldowns, 
     } catch (error) {
       result = { status: 'unverified', reason: String(error.message).split(/\r?\n/)[0] };
     } finally {
+      returnReader?.dispose();
       await detail.close();
     }
     save(source.file, sourceOf(source, sourceFilter), result);
+    if (returnDetails) save('return-orders-details', sourceOf(source), returnDetails);
     if (drilldown) {
       const action = source.file === 'return-requests' ? '查看商品明细' : '查看客退详情';
       save(source.file + '-details', { ...sourceOf(source), action }, drilldown.summarize(result));
@@ -516,6 +523,9 @@ async function main() {
     'related-tabs': { type: 'boolean' },
     'related-tab': { type: 'string' },
     'resume-return-details': { type: 'string' },
+    'return-order': { type: 'string', multiple: true },
+    'return-sample': { type: 'boolean' },
+    'return-detail': { type: 'string' },
   } });
   const orderStatuses = values['order-statuses'] || Boolean(values['order-category']);
   if (values['order-category'] && !sheinOrderCategories.includes(values['order-category'])) {
@@ -548,6 +558,14 @@ async function main() {
     throw new Error('请在单个归档页面下指定已知的只读页签');
   }
   const resumePath = values['resume-return-details'];
+  const returns = { keys: values['return-order'], sample: values['return-sample'], kind: values['return-detail'] };
+  if (returns.keys || returns.sample || returns.kind !== undefined) {
+    if (supplemental.length !== 1 || supplemental[0].file !== 'return-orders' ||
+        Boolean(returns.keys) === Boolean(returns.sample) || returns.keys?.some(key => !/^[\w-]+$/.test(key)) ||
+        !['goods', 'packages', 'both'].includes(returns.kind ?? 'both')) {
+      throw new Error('退货列表仅支持单页指定 --return-order 或 --return-sample，明细为 goods、packages 或 both');
+    }
+  }
   if (resumePath && (!values.drilldowns || supplemental.length !== 1 || supplemental[0].file !== 'return-requests')) {
     throw new Error('续采档案只能和退货申请详情模式一起使用');
   }
@@ -584,7 +602,7 @@ async function main() {
     browser = await connectOpenBitProfile(stores[0].profile, undefined, { openIfClosed: true, onWindow: handle => { window = handle; } });
     identity = await withReadLimits(browser, ['shein.com', 'geiwohuo.com'],
       () => captureStore(browser, stores[0], only, supplemental, orderStatuses, values['order-category'],
-        { drilldowns: values.drilldowns, resume, relatedTabs, relatedTab }, checkpoint));
+        { drilldowns: values.drilldowns, resume, relatedTabs, relatedTab, returns }, checkpoint));
   } finally {
     try { await browser?.close(); }
     finally {
