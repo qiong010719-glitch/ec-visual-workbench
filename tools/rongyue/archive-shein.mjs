@@ -18,6 +18,7 @@ import { archiveSheinTable } from './shein-archive-table.mjs';
 import { archiveSheinReturnInspection } from './shein-archive-return-inspection.mjs';
 import { createReturnReader } from './shein-archive-return-orders.mjs';
 import { collectSheinExceptions } from './shein-exceptions.mjs';
+import { collectSheinValueAddedServices } from './shein-value-added.mjs';
 import { selectSheinOrderScope, sheinOrderCategories, sheinOrderStatuses } from './shein-archive-order-scopes.mjs';
 import { sheinRelatedTabs, sheinSupplementalViews } from './shein-archive-catalog.mjs';
 
@@ -278,6 +279,14 @@ async function captureSupplemental(context, selected, pace, save, { drilldowns, 
     let result;
     let sourceFilter;
     try {
+      if (source.file === 'value-added-services') {
+        const { status, note, total, pagesRead, records } = await collectSheinValueAddedServices(detail, pace);
+        save(source.file, sourceOf(source), {
+          status, reason: note, sourceTotal: total, pagesRead, rowsRead: records.length,
+          serviceRowsRead: records.reduce((count, item) => count + item.lines.length, 0), records,
+        });
+        continue;
+      }
       if (source.file === 'receipt-return-exceptions') {
         const exceptions = await collectSheinExceptions(detail, pace, { only: relatedTabs ? 'return' : undefined });
         for (const entry of exceptions) {

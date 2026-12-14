@@ -39,6 +39,11 @@ const fieldLabels = {
   differenceQuantity:'差异数量', appealQuantity:'复议数量', reviewQuantity:'复核数量',
   lostQuantity:'丢货数量', acceptedLiabilityQuantity:'平台认责数', supplementalReturnQuantity:'补退或报废数量',
   compensationQuantity:'补款数量',
+  serviceNo:'增值服务单号', purchaseOrderNo:'采购订单号', newPurchaseOrderNo:'新采购订单号',
+  servicePoint:'服务点', orderQuantity:'订单数量', estimatedAmountText:'预估增值金额',
+  totalActualAmountText:'总实际合计金额', warehouseResult:'增值送仓结果', settlementDocumentNo:'扣款单号',
+  serviceName:'增值服务项', unitPriceText:'单价', estimatedQuantity:'预估增值数量',
+  actualQuantity:'实际增值数量', settlementQuantity:'结算数量', actualAmountText:'实际合计金额',
 };
 
 // 快照身份含筛选范围和站点。失败或采样不完整不会覆盖曾完成的同口径快照。
@@ -119,9 +124,10 @@ function snapshotItem(snapshot) {
 function presentSnapshot(snapshot, chosen) {
   const context = contextFor(snapshot);
   const source = context.path || snapshot.source_path;
-  const sheinException = snapshot.platform === 'shein' && snapshot.module_code === 'SH02' &&
-    /^\/pfmp\/order-management\/reconsider-list\/(?:order|return)-reconsider$/.test(source);
-  const link = snapshot.platform === 'shein' && (sheinException ? source : sheinPaths[snapshot.module_code]);
+  const sheinOrderSource = snapshot.platform === 'shein' && snapshot.module_code === 'SH02' &&
+    (/^\/pfmp\/order-management\/reconsider-list\/(?:order|return)-reconsider$/.test(source) ||
+      source === '/vssv/order-management');
+  const link = snapshot.platform === 'shein' && (sheinOrderSource ? source : sheinPaths[snapshot.module_code]);
   return {
     groupId:snapshot.module_code, item:snapshotItem(snapshot), status:snapshot.status, observedAt:snapshot.observed_at,
     pagesRead:snapshot.pages_read, rowsRead:snapshot.rows_read, sourceTotal:snapshot.source_total,
@@ -146,10 +152,12 @@ function presentRecord(row, snapshot, shown) {
   const groupPath = data.kind === 'product_skc' || data.kind === 'sku' ? '/goods/list' :
     data.taskId && snapshot.module_code === 'TM03' ? '/material/image-task' : null;
   const source = groupPath || shown.source;
-  const displayFields = data.kind === 'shein_exception'
+  const lineLabel = data.kind === 'shein_exception' ? 'SKU 明细' :
+    data.kind === 'shein_value_added_service' ? '服务项' : null;
+  const displayFields = lineLabel
     ? Object.entries(data).filter(([key]) => !['kind', 'caseKind', 'caseKey', 'lines'].includes(key))
       .concat((data.lines ?? []).map((line, index) => [
-        'SKU 明细 ' + (index + 1),
+        lineLabel + ' ' + (index + 1),
         Object.entries(line).filter(([, value]) => value != null && value !== '')
           .map(([name, value]) => (fieldLabels[name] || name) + ' ' + value).join('　'),
       ]))

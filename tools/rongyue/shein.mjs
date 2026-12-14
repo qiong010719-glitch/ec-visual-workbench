@@ -2,6 +2,7 @@ import { clickWhenStable } from '../lib/stable-read-click.mjs';
 import { createPace } from './pace.mjs';
 import { openSheinHome, sheinOrigin as origin } from './shein-session.mjs';
 import { collectSheinExceptions, exceptionTabs } from './shein-exceptions.mjs';
+import { collectSheinValueAddedServices, valueAddedSource } from './shein-value-added.mjs';
 
 const sections = [
   ['SH01', '首页实时数据', '/home', 'main .s-dashboard-item'],
@@ -301,20 +302,26 @@ export async function collectShein(browser, {checkIdentity} = {}) {
         if (detail !== page) await detail.close();
       }
     }
-    if (!stopReason) {
+    const supplemental = [
+      { sources: exceptionTabs, collect: collectSheinExceptions },
+      { sources: [valueAddedSource], collect: async (detail, pace) => [await collectSheinValueAddedServices(detail, pace)] },
+    ];
+    for (const { sources, collect } of supplemental) {
+      if (stopReason) break;
       const detail = await context.newPage();
       detail.on('response', checkResponse);
       try {
-        const exceptions = await collectSheinExceptions(detail, pace);
+        const records = await collect(detail, pace);
         await pace();
         await detail.goto(origin + '/#/home', { waitUntil: 'domcontentloaded', timeout: 30000 });
         const checked = await readIdentity(detail);
         if (checked.externalId !== identity.externalId || checked.idKind !== identity.idKind) throw new Error('店铺身份变化');
-        modules.push(...exceptions);
+        modules.push(...records);
       } catch {
-        modules.push(...exceptionTabs.map(tab => ({
+        if (await gated(detail)) stopReason = '平台要求登录或验证，结束本店本轮读取';
+        modules.push(...sources.map(tab => ({
           ...result('SH02', tab.route, stopReason ? 'blocked' : 'unverified',
-            stopReason || '异常页加载或店铺身份未通过核对'),
+            stopReason || '页面加载或店铺身份未通过核对'),
           title: tab.title,
         })));
       } finally {

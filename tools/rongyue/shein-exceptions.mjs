@@ -1,7 +1,6 @@
-import { setTimeout as pause } from 'node:timers/promises';
 import { clickWhenStable } from '../lib/stable-read-click.mjs';
 import { captureSheinArchiveView } from './shein-archive-dom.mjs';
-import { readSheinDetail } from './shein-archive-detail-dom.mjs';
+import { expandRows, readGroupedSheinPage } from './shein-grouped-table.mjs';
 import { sheinOrigin } from './shein-session.mjs';
 
 const root = '/pfmp/order-management/reconsider-list';
@@ -28,27 +27,6 @@ const quantities = {
     compensationQuantity: '补款数量',
   },
 };
-
-function expandRows(rows) {
-  const expanded = rows.map(() => []);
-  rows.forEach(({ cells }, row) => {
-    let column = 0;
-    for (const cell of cells) {
-      while (expanded[row][column]) column++;
-      const { rowSpan, colSpan } = cell;
-      if (!Number.isSafeInteger(rowSpan) || rowSpan < 1 || row + rowSpan > rows.length ||
-          !Number.isSafeInteger(colSpan) || colSpan < 1) throw new Error('合并单元格跨度异常');
-      for (let y = row; y < row + rowSpan; y++) {
-        for (let x = column; x < column + colSpan; x++) {
-          if (expanded[y][x]) throw new Error('合并单元格重叠');
-          expanded[y][x] = { row, text: cell.text?.trim() ?? '' };
-        }
-      }
-      column += colSpan;
-    }
-  });
-  return expanded;
-}
 
 function quantity(text) {
   if (!text || /^[—–-]+$/.test(text)) return null;
@@ -116,74 +94,18 @@ export function readExceptionGroups(tables, kind) {
 }
 
 async function readTab(page, pace, tab) {
-  const { route, key: kind } = tab;
-  const ready = page.locator('main:visible').last();
-  const pager = ready.locator('.soui-pagination:visible');
-  const records = new Map();
-  let total;
-  let size;
-  let pagesRead = 0;
-  let reason;
-  let active = false;
-  try {
-    await page.waitForURL(url => url.origin === sheinOrigin && url.hash.split('?')[0] === '#' + route, { timeout: 12000 });
-    active = true;
-    for (let current = 1; ; current++) {
-      let lastSignature;
-      let parsed;
-      const deadline = Date.now() + 12000;
-      while (Date.now() < deadline) {
-        const view = await page.evaluate(captureSheinArchiveView, { expectedPath: route });
-        if (view.state.verificationRequired) return result(tab, 'blocked', '平台要求登录或验证', records, total, pagesRead);
-        if (view.state.mainVisible && view.state.pathMatches && !view.state.loading) {
-          try {
-            const detail = await ready.evaluate(readSheinDetail, undefined, { timeout: 2000 });
-            const groups = readExceptionGroups(detail.tables, kind);
-            const p = view.pagination;
-            if (!groups.length && current === 1 && view.state.empty && (p.total === null || p.total === 0)) {
-              parsed = { groups, total: 0, size: p.pageSize };
-            } else if (p.currentPage === current && p.total > 0 && p.pageSize > 0 &&
-                (total === undefined || p.total === total && p.pageSize === size) &&
-                groups.length === Math.min(p.pageSize, p.total - (current - 1) * p.pageSize) &&
-                groups.every(group => !records.has(group.caseKey))) {
-              parsed = { groups, total: p.total, size: p.pageSize };
-            } else parsed = undefined;
-          } catch (error) {
-            reason = error.message;
-            parsed = undefined;
-          }
-        } else parsed = undefined;
-        const signature = parsed && JSON.stringify(parsed);
-        if (signature && signature === lastSignature) break;
-        lastSignature = signature;
-        parsed = undefined;
-        await pause(300);
-      }
-      if (!parsed) break;
-      ({ total, size } = parsed);
-      pagesRead++;
-      for (const group of parsed.groups) records.set(group.caseKey, group);
-      if (records.size === total) return result(tab, total ? 'complete' : 'empty',
-        total ? '主单数与后台核对一致，SKU 明细已按主单关联' : '当前默认查询明确显示暂无数据',
-        records, total, pagesRead);
-      await pace();
-      const exact = pager.getByRole('button', { name: String(current + 1), exact: true });
-      const arrows = pager.locator('button.soui-pagination-section:visible');
-      if (await exact.count() === 1) await clickWhenStable(exact);
-      else if (await arrows.count() === 2) await clickWhenStable(arrows.last());
-      else throw new Error('未确认异常的下一页入口');
-    }
-  } catch (error) {
-    reason = error.name === 'TimeoutError' ? '等待页签或分页超时' : error.message;
-  }
-  return result(tab, pagesRead ? 'partial' : 'unverified',
-    reason ?? (active ? '未确认表格、主单总数或明确空态' : '未确认对应页签'), records, total, pagesRead);
+  const outcome = await readGroupedSheinPage(page, pace, {
+    route: tab.route,
+    readGroups: tables => readExceptionGroups(tables, tab.key),
+    recordKey: record => record.caseKey,
+  });
+  return { ...result(tab, outcome.status, outcome.note), ...outcome };
 }
 
-function result(tab, status, note, records = new Map(), total, pagesRead = 0) {
+function result(tab, status, note) {
   return {
-    code: 'SH02', title: tab.title, path: tab.route, scopeKey: 'default', status, note, pagesRead, total,
-    fields: ['caseKey', 'orderNo', 'deliveryNo', 'returnOrderNo', 'skc', 'completedAt', 'lines'], records: [...records.values()],
+    code: 'SH02', title: tab.title, path: tab.route, scopeKey: 'default', status, note, pagesRead: 0,
+    fields: ['caseKey', 'orderNo', 'deliveryNo', 'returnOrderNo', 'skc', 'completedAt', 'lines'], records: [],
   };
 }
 

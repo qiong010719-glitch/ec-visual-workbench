@@ -18,7 +18,7 @@ function transaction(db, fn) {
   }
 }
 
-export const schemaVersion = 4;
+export const schemaVersion = 5;
 
 export function openRongyueStore(filename) {
   if (filename !== ':memory:') mkdirSync(dirname(resolve(filename)), { recursive: true });
@@ -40,6 +40,7 @@ export function openRongyueStore(filename) {
         }
       }
       if (version < 4) db.exec(readFileSync(new URL('./schema-v4.sql', import.meta.url), 'utf8'));
+      if (version < 5) db.exec(readFileSync(new URL('./schema-v5.sql', import.meta.url), 'utf8'));
     });
     return db;
   } catch (error) {
