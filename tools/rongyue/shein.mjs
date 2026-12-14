@@ -3,6 +3,8 @@ import { createPace } from './pace.mjs';
 import { collectSheinHome } from './shein-home-fields.mjs';
 import { collectSheinAnalysis, sheinAnalysisSources } from './shein-analysis-fields.mjs';
 import { collectSheinAccountScope, sheinAccountSources } from './shein-account-fields.mjs';
+import { collectSheinAppealDue, sheinAppealDueSource } from './shein-violation-metrics.mjs';
+import { collectSheinClearance, sheinClearanceSource } from './shein-clearance-metrics.mjs';
 import { openSheinHome, sheinOrigin as origin } from './shein-session.mjs';
 import { collectSheinExceptions, exceptionTabs } from './shein-exceptions.mjs';
 import { collectSheinValueAddedServices, valueAddedSource } from './shein-value-added.mjs';
@@ -292,6 +294,8 @@ export async function collectShein(browser, { checkIdentity } = {}) {
     const supplemental = [
       { sources: sheinAnalysisSources, collect: (detail, pace) => collectSheinAnalysis(detail, pace, { shouldStop: () => Boolean(stopReason) }) },
       ...sheinAccountSources.map(source => ({ sources: [source], collect: async (detail, pace) => [await collectSheinAccountScope(detail, pace, source)] })),
+      { sources: [sheinAppealDueSource], collect: async (detail, pace) => [await collectSheinAppealDue(detail, pace)] },
+      { sources: [sheinClearanceSource], collect: async (detail, pace) => [await collectSheinClearance(detail, pace)] },
       { sources: exceptionTabs, collect: collectSheinExceptions },
       { sources: [valueAddedSource], collect: async (detail, pace) => [await collectSheinValueAddedServices(detail, pace)] },
     ];

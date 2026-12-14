@@ -47,6 +47,11 @@
     return Number((absolute + divisor / 2n) / divisor) / 100 * (value < 0 ? -1 : 1);
   }
 
+  function formatConversion(conversion) {
+    const value = decimal(conversion?.cny);
+    return value === null ? '—' : currency.format(cny(value * scale));
+  }
+
   function sales(stores) {
     let amount = 0n;
     let covered = 0;
@@ -190,6 +195,109 @@
       ${highlightPanel(data.stores, true, 3)}`;
   }
 
+
+  const formatCount = (value, unit = '') => Number.isSafeInteger(value) ? integer.format(value) + (unit ? ' ' + unit : '') : '—';
+  const periodLabel = period => period ? time(period.startAt) + ' 至 ' + time(period.endAt) : '统计期未核实';
+  const windowLabel = window => window ? window.start + ' 起 ' + window.days + ' 天' : '';
+  const metricSourceLabels = { complete: '已对账', partial: '部分覆盖', historical: '历史快照', unavailable: '待核实' };
+  const trendSourceLabels = { fresh: '时效内', retained: '保留上次结果', stale: '历史数据', missing: '暂无可对账数据' };
+
+  function sheinMetricPanel(metrics) {
+    if (!metrics) return '';
+    const { shipping, returns, returnRequests, clearance, upcomingClearance, expiringViolations, products, salesTrend, money } = metrics;
+    const shipScopes = (shipping?.scopes || []).filter(scope => scope.orders != null)
+      .map(scope => scope.name + ' ' + formatCount(scope.orders, '单')).join(' · ');
+    const shipStates = (shipping?.statuses || []).map(state => state.status + ' ' + formatCount(state.orders, '单'));
+    if (shipping?.unknownStatusOrders) shipStates.push('状态待核实 ' + formatCount(shipping.unknownStatusOrders, '单'));
+    const requestText = returnRequests?.requests == null ? '' :
+      '申请归档 ' + time(returnRequests.observedAt) + ' · ' + formatCount(returnRequests.requests, '单') +
+      ' · 发起量 ' + formatCount(returnRequests.requestedUnits, '件');
+    const returnText = returns?.returnOrders == null ? '' :
+      formatCount(returns.returnOrders, '单') + ' · 预计 ' + formatCount(returns.expectedUnits, '件') +
+      ' · 平台执行字段 ' + formatCount(returns.platformExecutedUnits, '件');
+    const layers = products?.layers;
+    const productText = layers ? 'SPU ' + formatCount(layers.spu) + ' · SKC ' + formatCount(layers.skc) + ' · SKU ' + formatCount(layers.sku) : '';
+    const fullCatalog = products?.historicalCoverage;
+    const fullCatalogText = fullCatalog ? '最近完整目录 · ' + time(fullCatalog.observedAt) +
+      ' · SPU ' + formatCount(fullCatalog.spu) + ' · SKC ' + formatCount(fullCatalog.skc) : '';
+    const nearest = upcomingClearance?.nearest;
+    const nearestText = nearest ? '最近预计退供日 ' + nearest.date + ' · ' + formatCount(nearest.skcs, '个 SKC') : '';
+    const trendText = salesTrend?.units == null ? '' : formatCount(salesTrend.units, '件') + ' · ' + periodLabel(salesTrend.period);
+    const formatMetric = metric => formatCount(metric?.value, metric?.unit);
+    const evidenceText = metric => metric?.sourceObservedAt ? metricSourceLabels[metric.status] : '';
+    const clearanceCoverage = clearance?.counts ?
+      formatCount(clearance.counts.skcs, '个 SKC') + ' · ' + formatCount(clearance.counts.skus, '个 SKU') : '';
+    const overdue = expiringViolations?.platformDueSoon;
+    const dueSoon = overdue?.value != null ?
+      '平台「可申诉即将超时」' + formatCount(overdue.value, '条') + ' · ' + time(overdue.sourceObservedAt) : '';
+    const conversion = money?.homeAmount;
+    const coverage = money?.coverage?.filter(item => item.cnyRows || item.missingQuoteRows).map(item =>
+      item.label + ' · ' + formatCount(item.cnyRows, '条可折算') + ' · ' + formatCount(item.missingQuoteRows, '条缺报价'));
+    const rows = [
+      ['发货订单数', formatCount(shipping?.totalOrdersInObservedScopes, '单'),
+        [shipScopes, '按已核验的发货筛选范围去重。全店消费者订单数缺少完整来源。'], shipping?.observedAt],
+      ['发货订单状态', shipStates.join(' · ') || '—',
+        ['按同批单据的最新已知状态统计，空状态和冲突状态单列。'], shipping?.observedAt],
+      ['退货数量', returnText || '—',
+        [returns?.sourcePurpose === 'audit' && '历史退货列表', requestText,
+          returns?.signedOrders != null && '有签收时间 ' + formatCount(returns.signedOrders, '单') + '，实际签收件数待核实。'], returns?.observedAt],
+      ['退供预警数量', formatMetric(clearance), [clearanceCoverage, evidenceText(clearance), clearance?.detail], clearance?.sourceObservedAt],
+      ['即将退供商品', formatMetric(upcomingClearance),
+        [windowLabel(upcomingClearance?.window), nearestText, evidenceText(upcomingClearance), upcomingClearance?.detail], upcomingClearance?.sourceObservedAt],
+      ['即将到期的违规记录', formatMetric(expiringViolations),
+        [windowLabel(expiringViolations?.window), dueSoon, evidenceText(expiringViolations), expiringViolations?.detail], expiringViolations?.sourceObservedAt],
+      ['商品数量', formatMetric(products), [productText, fullCatalogText, evidenceText(products), products?.detail], products?.sourceObservedAt],
+      ['销量变化趋势', trendText || '—', [trendSourceLabels[salesTrend?.dataState],
+        salesTrend?.sourceUpdatedAt && '平台更新 ' + time(salesTrend.sourceUpdatedAt)], salesTrend?.observedAt],
+      ['人民币折算', conversion ? formatConversion(conversion) : '—',
+        [conversion && '首页成交金额 · ' + conversion.businessDate, ...(coverage || []),
+          '金额口径、原币与适用报价齐全时显示折算值。其余记录保留页面原值。'], money?.homeObservedAt],
+    ];
+    return `<section class="panel card"><header class="panel-heading card-header"><h2 class="card-title">本地计算指标</h2></header>
+      <div class="table-scroll table-responsive" tabindex="0" aria-label="本地计算指标"><table class="table table-vcenter card-table">
+      <thead><tr><th scope="col">指标</th><th scope="col">结果</th><th scope="col">口径与覆盖</th><th scope="col">采集时间</th></tr></thead>
+      <tbody>${rows.map(([name, value, notes, observedAt]) => `<tr><th scope="row">${escape(name)}</th><td>${escape(value)}</td>
+        <td>${notes.filter(Boolean).map(note => `<small>${escape(note)}</small>`).join('')}</td><td>${time(observedAt)}</td></tr>`).join('')}</tbody>
+      </table></div>${sheinTrendDetails(salesTrend)}</section>`;
+  }
+
+  function sheinTrendDetails(trend) {
+    if (!trend?.points?.length) return '';
+    const rows = trend.points.map(point => `<tr><th scope="row">${time(point.at)}</th><td>${formatCount(point.units, '件')}</td></tr>`).join('');
+    const change = trend.dayOverDay;
+    const percent = change?.changePercent == null ? '' :
+      new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 }).format(change.changePercent / 100);
+    const daily = change ? '完整自然日销量变化 ' + formatCount(change.changeUnits, '件') + (percent ? ' · ' + percent : ' · 前日销量为零') :
+      '累计两天连续且同口径的完整自然日报表后显示日销量变化。';
+    return `<details class="card-body"><summary>查看已核对的小时销量</summary><p class="subtle">${escape(daily)}</p>
+      <div class="table-scroll table-responsive" tabindex="0" aria-label="经营分析小时销量">
+        <table class="table table-vcenter card-table"><thead><tr><th scope="col">小时</th><th scope="col">销量</th></tr></thead><tbody>${rows}</tbody></table>
+      </div></details>`;
+  }
+
+  function sheinComparisonPanel(comparison, stores) {
+    if (!comparison?.coverage) return '';
+    const { coverage, period, ranking, aggregate } = comparison;
+    const exclusions = { missing: '缺少销量', retained: '上轮保留', stale: '超过时效', scopeUnverified: '比较范围待核实', differentScope: '统计范围不同' };
+    const excluded = Object.entries(coverage.exclusions || {}).filter(([, count]) => count > 0)
+      .map(([key, count]) => (exclusions[key] || key) + ' ' + formatCount(count, '家')).join(' · ');
+    const overview = '计划 ' + formatCount(coverage.expectedStores, '家') + ' · 已接入 ' + formatCount(coverage.registeredStores, '家') +
+      ' · 当前可比 ' + formatCount(coverage.comparableStores, '家');
+    const names = new Map(stores.map(store => [String(store.id), store]));
+    return `<section class="panel card"><header class="panel-heading card-header"><h2 class="card-title">店铺经营排行与汇总</h2></header>
+      <div class="card-body"><p class="subtle">${escape(overview)}</p>
+      ${excluded ? `<p class="subtle">${escape(excluded)}</p>` : ''}
+      <p><strong>多店铺销量汇总</strong> ${formatCount(aggregate?.units, comparison.unit)}${period ? ' · ' + periodLabel(period) : ''}</p>
+      ${aggregate?.reason ? `<p class="subtle">${escape(aggregate.reason)}</p>` : ''}</div>
+      ${ranking?.rows?.length ? `<div class="table-scroll table-responsive" tabindex="0" aria-label="店铺经营排行"><table class="table table-vcenter card-table">
+        <thead><tr><th scope="col">名次</th><th scope="col">店铺</th><th scope="col">销量</th><th scope="col">采集时间</th></tr></thead>
+        <tbody>${ranking.rows.map(({ rank, storeId, units, observedAt }) => {
+          const store = names.get(String(storeId));
+          return `<tr><th scope="row">${formatCount(rank)}</th><td>${store ? `<a href="${storeLink(store)}">${escape(store.name)}</a>` : '—'}</td>
+            <td>${formatCount(units, comparison.unit)}</td><td>${time(observedAt)}</td></tr>`;
+        }).join('')}</tbody></table></div>` : ''}</section>`;
+  }
+
   function platformView(platform, params) {
     const stores = data.stores.filter(store => store.platform === platform.id);
     const modes = [...new Set(stores.map(store => store.mode).filter(Boolean))];
@@ -201,6 +309,7 @@
           <select class="form-select" name="mode"><option value="">全部</option>${modes.map(mode =>
             `<option ${selected === mode ? 'selected' : ''}>${escape(mode)}</option>`).join('')}</select></label></form>` : ''}</header>
         ${storeTable(visible)}</section>
+      ${platform.id === 'shein' ? sheinComparisonPanel(data.sheinComparison, stores) : ''}
       ${highlightPanel(visible, true)}
       <section class="panel card"><header class="panel-heading card-header"><h2 class="card-title">平台业务范围</h2></header>
         <ul class="branch-list list-group list-group-flush">${platform.groups.map(group => `<li class="list-group-item"><strong>${escape(group.title)}</strong>
@@ -297,6 +406,7 @@
       <section class="panel card"><div class="card-body sync-note"><div><strong>最近尝试</strong><p class="subtle">${time(store.sync.lastAttemptAt)} · ${escape(store.sync.message)}</p></div>
         <div><strong>最近取得数据</strong><p class="subtle">${time(store.sync.lastSuccessAt)}</p></div>
         <div><strong>下次计划</strong><p class="subtle">${store.sync.nextAt ? time(store.sync.nextAt) : '暂无计划'}</p></div></div></section>
+      ${!group && platform.id === 'shein' ? sheinMetricPanel(store.sheinMetrics) : ''}
       ${group ? '' : highlightPanel([store], false)}
       <div class="dashboard-grid store-grid">
         <section class="panel card"><header class="panel-heading card-header"><h2 class="card-title">业务目录</h2></header>
@@ -323,9 +433,14 @@
   function detail(record, store) {
     const notice = record.notice;
     const amount = decimal(record.amount);
-    const quote = data.quotes[record.currency];
+    const shein = store.platform === 'shein';
+    const quote = shein ? record.cnyConversion : data.quotes?.[record.currency];
     const rate = decimal(quote?.rate);
-    const converted = amount !== null && rate !== null ? currency.format(cny(amount * rate)) : '—';
+    const converted = shein ? formatConversion(quote) :
+      amount !== null && rate !== null ? currency.format(cny(amount * rate)) : '—';
+    const basis = converted === '—' || rate === null ? '当前无法折算' :
+      ['1 ' + record.currency + ' = ' + quote.rate + ' CNY', quote.source || '来源报价', quote.quotedAt && time(quote.quotedAt)]
+        .filter(Boolean).join(' · ');
     const displayed = value => value && typeof value === 'object' ? JSON.stringify(value) : String(value ?? '—');
     const noticePresentationFields = ['公告标题', 'title', '公告正文', 'noticeBody', 'body',
       '公告摘要', 'noticePreview', 'preview', '详情核验状态', 'detailStatus'];
@@ -343,8 +458,7 @@
             ${notice.preview ? `<p class="notice-body">${escape(notice.preview)}</p>` : ''}`}</section>` : ''}
       <dl class="detail-list"><dt>${notice ? '公告时间' : '业务时间'}</dt><dd>${time(record.occurredAt)}</dd><dt>采集时间</dt><dd>${time(record.observedAt)}</dd>
       ${notice ? '' : `<dt>原币金额</dt><dd>${amountText}</dd>`}
-      ${notice || record.amount == null ? '' : `<dt>人民币金额</dt><dd>${converted}</dd><dt>折算依据</dt><dd>${rate === null ? '缺少可用报价' : escape(
-        `1 ${record.currency} = ${quote.rate} CNY · ${quote.source || '来源报价'}`)}</dd>`}
+      ${notice || record.amount == null ? '' : `<dt>人民币金额</dt><dd>${converted}</dd><dt>折算依据</dt><dd>${escape(basis)}</dd>`}
       ${fields.map(([key, value]) => `<dt>${escape(fieldLabels[key] || key)}</dt><dd>${escape(displayed(value))}</dd>`).join('')}</dl>`;
     dialog.showModal();
   }

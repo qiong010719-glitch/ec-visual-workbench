@@ -1,5 +1,9 @@
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { loadSheinFxQuotes, readSheinMoney } from './shein-money.mjs';
+import { loadSheinReturnRequestEvidence, readSheinOrderMetrics } from './shein-order-metrics.mjs';
+import { calculateSheinProductMetrics, loadSheinCatalogEvidence } from './shein-product-metrics.mjs';
+import { readSheinTrendMetrics } from './shein-trend-metrics.mjs';
 
 const timeZone = 'Asia/Shanghai';
 const origins = {
@@ -201,10 +205,11 @@ function noticeDetails(data) {
   };
 }
 
-function presentRecord(row, snapshot, shown) {
+function presentRecord(row, snapshot, shown, sheinQuotes) {
   const fields = decodeJson(row.fields_json, {});
   const data = fields.values && typeof fields.values === 'object' ? fields.values : fields;
   const notice = data.kind === 'shein_notice' ? noticeDetails(data) : null;
+  const conversion = snapshot.platform === 'shein' ? readSheinMoney(snapshot, data, sheinQuotes) : null;
   const title = data.name ?? data.title ?? data.reportNo ?? data.productName ?? data.goodsName ?? data['商品名称'] ?? data.label ?? data.metric ??
     data['考核指标'] ?? data['异常类型'] ?? data['月份'] ?? data['付款单号'] ?? data.orderId ?? data.orderNo ??
     data.returnOrderNo ?? data.billNo ?? data.transactionNo ?? data.depositNo ?? data.companyName ?? data.goods ?? data.keyword ?? data.skc ?? shown.item;
@@ -237,6 +242,8 @@ function presentRecord(row, snapshot, shown) {
     occurredAt:businessTime(notice?.startTime ?? data.orderedAt ?? data.createdAt ?? data.issuedAt ?? data['付款成功时间']),
     ...(notice ? { notice } : {}),
     ...amountOf(data),
+    ...(conversion ? { amount: conversion.amount, currency: conversion.currency } : {}),
+    ...(snapshot.platform === 'shein' ? { cnyConversion: conversion } : {}),
     fields:Object.fromEntries(displayFields.filter(([name,value]) => name !== 'page' && value != null && value !== '')
       .map(([name,value])=>[fieldLabels[name] || name,value])),
   };
@@ -290,7 +297,32 @@ function syncView(run, snapshots, nextAt, lastDataAt) {
   return {status, lastAttemptAt:run.started_at, lastSuccessAt:lastDataAt, nextAt, message, runStatus:run.status};
 }
 
-function buildDashboard(db, currentStore, nextAt) {
+function summarizeSheinMoney(snapshots, readRows, quotes) {
+  const coverage = [];
+  let homeAmount = null;
+  let homeObservedAt = null;
+  for (const snapshot of snapshots) {
+    if (!['SH01', 'SH02', 'SH06'].includes(snapshot.module_code)) continue;
+    let cnyRows = 0;
+    let missingQuoteRows = 0;
+    for (const fields of readRows(snapshot.id)) {
+      const result = readSheinMoney(snapshot, fields, quotes);
+      if (!result) continue;
+      if (result.cny === null) missingQuoteRows++;
+      else cnyRows++;
+      if (snapshotItem(snapshot) === '首页实时数据' && fields.label === '成交金额' &&
+          (homeObservedAt === null || snapshot.observed_at > homeObservedAt)) {
+        homeAmount = result;
+        homeObservedAt = snapshot.observed_at;
+      }
+    }
+    if (cnyRows || missingQuoteRows) coverage.push({ label: snapshotItem(snapshot), cnyRows, missingQuoteRows,
+      observedAt: snapshot.observed_at, scope: snapshot.scope_key });
+  }
+  return { homeAmount, homeObservedAt, coverage, quoteCount: quotes.size };
+}
+
+function buildDashboard(db, currentStore, nextAt, dataDirectory) {
   const snapshots = db.prepare(recentSnapshots).all();
   const latest = snapshots.filter(snapshot=>snapshot.latest === 1);
   const best = snapshots.filter(snapshot=>snapshot.best === 1 &&
@@ -311,6 +343,11 @@ function buildDashboard(db, currentStore, nextAt) {
   const siteCount = db.prepare('SELECT count(*) AS n FROM store_site WHERE store_id=?');
   const activeProfile = db.prepare('SELECT profile_label FROM browser_binding WHERE store_id=? AND ended_at IS NULL ORDER BY verified_at DESC,id DESC LIMIT 1');
   const rowsForSnapshot = db.prepare('SELECT row_key, fields_json FROM observed_record WHERE snapshot_id=? ORDER BY rowid');
+  const now = new Date().toISOString();
+  const sheinQuotes = loadSheinFxQuotes(db, now);
+  const trend = readSheinTrendMetrics(db, { now });
+  const archiveEvidence = db.prepare("SELECT 1 FROM store WHERE platform='shein' LIMIT 1").get() ?
+    loadSheinCatalogEvidence(dataDirectory) : null;
   const stores = db.prepare('SELECT * FROM store ORDER BY platform,id').all().map(store=>{
     const id = String(store.id);
     const run = latestRun.get(store.id);
@@ -319,9 +356,24 @@ function buildDashboard(db, currentStore, nextAt) {
     const lastDataAt = selected.map(snapshot=>snapshot.observed_at).sort().at(-1) ?? null;
     const records = id === currentStore ? selected.flatMap(snapshot=>{
       const shown = presentSnapshot(snapshot,snapshot);
-      return rowsForSnapshot.all(snapshot.id).map(row=>presentRecord(row,snapshot,shown));
+      return rowsForSnapshot.all(snapshot.id).map(row=>presentRecord(row,snapshot,shown,sheinQuotes));
     }) : [];
     const sites = siteCount.get(store.id).n;
+    let sheinMetrics;
+    if (store.platform === 'shein') {
+      const readRows = snapshotId => rowsForSnapshot.all(snapshotId).map(row => decodeJson(row.fields_json, {}));
+      sheinMetrics = {
+        ...readSheinOrderMetrics(db, store.id),
+        returnRequests: loadSheinReturnRequestEvidence(dataDirectory,
+          { platform: store.platform, externalId: store.external_id, idKind: store.id_kind }),
+        ...calculateSheinProductMetrics({
+          snapshots: snapshots.filter(snapshot => snapshot.store_id === store.id), readRecords: readRows,
+          archiveEvidence, externalId: store.external_id, idKind: store.id_kind, asOf: now,
+        }),
+        salesTrend: trend.byStore[id]?.salesTrend ?? null,
+        money: summarizeSheinMoney(selected, readRows, sheinQuotes),
+      };
+    }
     return {
       id, platform:store.platform, name:store.name || activeProfile.get(store.id)?.profile_label || store.external_id,
       externalId:store.external_id, idKind:store.id_kind, mode:store.operating_mode || '待核实',
@@ -329,12 +381,13 @@ function buildDashboard(db, currentStore, nextAt) {
       // 各平台原生指标已展示。总览的可加总值须来自统一期间和已对账的统计口径。
       metrics:{sales:null,orders:null,units:null,products:null,alerts:null},
       highlights:readHighlights(db,selected), records, snapshots:sourceStates,
+      ...(sheinMetrics ? { sheinMetrics } : {}),
       sync:syncView(run,latest.filter(snapshot=>snapshot.run_id === run?.id),nextAt,lastDataAt),
     };
   });
   const asOf = stores.map(store=>store.sync.lastSuccessAt).filter(Boolean).sort().at(-1) ?? null;
   return {
-    platforms,stores,timeZone,asOf,currentStore,periodStart:null,
+    platforms,stores,timeZone,asOf,currentStore,periodStart:null, sheinComparison: trend.comparison,
     quotes:{CNY:{rate:'1',quotedAt:null,source:'人民币本币'}},
     scheduled:nextAt !== null,
   };
@@ -350,7 +403,7 @@ export async function loadRongyueDashboard(dataDirectory, currentStore) {
     // 正式库尚未建立时，在内存中加载平台与菜单，保持首次打开的空态可导航。
     if (!present) db.exec(readFileSync(new URL('./schema-v1.sql', import.meta.url), 'utf8'));
     db.exec('PRAGMA busy_timeout=1000; BEGIN');
-    return buildDashboard(db,currentStore,readNextHour(directory));
+    return buildDashboard(db,currentStore,readNextHour(directory),dataDirectory);
   } finally {
     db.close();
   }
