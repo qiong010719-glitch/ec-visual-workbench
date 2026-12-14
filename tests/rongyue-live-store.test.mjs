@@ -102,7 +102,7 @@ test('已存在的 V1 试点库可以迁移，保留原数据', async t => {
   } finally { initial.close(); }
   const migrated = openRongyueStore(filename);
   try {
-    assert.equal(migrated.prepare('PRAGMA user_version').get().user_version, 2);
+    assert.equal(migrated.prepare('PRAGMA user_version').get().user_version, 3);
     assert.equal(migrated.prepare('SELECT count(*) AS count FROM store').get().count, 1);
     assert.equal(migrated.prepare("SELECT count(*) AS count FROM pragma_table_info('collection_run') WHERE name='summary_json'").get().count, 1);
   } finally { migrated.close(); }

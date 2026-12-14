@@ -1,6 +1,6 @@
-import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { openRongyueStore } from '../../src/rongyue/live-store.mjs';
 
 // 每个输入文件一个事务。审计快照仅供核阅，不会进入正式的经营汇总。
 function ingest(db, file) {
@@ -57,12 +57,8 @@ function ingest(db, file) {
 
 const [destination,...files]=process.argv.slice(2);
 if (!destination || !files.length) throw new Error('用法：node tools/rongyue/import-audit.mjs 数据库文件 审计JSON [更多JSON]');
-const db=new DatabaseSync(destination);
+const db=openRongyueStore(destination);
 try {
-  db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000');
-  const version=db.prepare('PRAGMA user_version').get().user_version;
-  if (version===0) db.exec(readFileSync(new URL('../../src/rongyue/schema-v1.sql',import.meta.url),'utf8'));
-  else if (version!==1) throw new Error('数据库版本与审计导入器不匹配');
   for (const file of files) ingest(db,file);
   console.table(db.prepare(`SELECT s.platform, count(distinct s.id) merchants, count(distinct p.id) snapshots,
     count(r.row_key) records FROM store s LEFT JOIN source_snapshot p ON p.store_id=s.id

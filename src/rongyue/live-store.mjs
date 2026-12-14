@@ -18,6 +18,8 @@ function transaction(db, fn) {
   }
 }
 
+export const schemaVersion = 3;
+
 export function openRongyueStore(filename) {
   if (filename !== ':memory:') mkdirSync(dirname(resolve(filename)), { recursive: true });
   const db = new DatabaseSync(filename);
@@ -26,12 +28,17 @@ export function openRongyueStore(filename) {
     // 事务内重新读取版本，处理定时任务和工作台首次同时打开数据库的情况。
     transaction(db, () => {
       const { user_version: version } = db.prepare('PRAGMA user_version').get();
-      if (![0, 1, 2].includes(version)) throw new Error('经营数据库版本不受当前工作台支持');
+      if (version < 0 || version > schemaVersion) throw new Error('经营数据库版本不受当前工作台支持');
       if (version === 0) {
         const schema = readFileSync(new URL('./schema-v1.sql', import.meta.url), 'utf8');
         db.exec(schema.replace(/^BEGIN;\r?$/m, '').replace(/^COMMIT;\r?$/m, ''));
       }
       if (version < 2) db.exec(readFileSync(new URL('./schema-v2.sql', import.meta.url), 'utf8'));
+      if (version < 3) {
+        for (const schema of ['shein', 'platforms', 'views']) {
+          db.exec(readFileSync(new URL('./schema-v3-' + schema + '.sql', import.meta.url), 'utf8'));
+        }
+      }
     });
     return db;
   } catch (error) {
