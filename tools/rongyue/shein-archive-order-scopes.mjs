@@ -1,5 +1,4 @@
 import { clickWhenStable } from '../lib/stable-read-click.mjs';
-import { dismissSheinOrdersGuide } from './shein.mjs';
 
 export const sheinOrderCategories = ['急采订单', '备货订单'];
 export const sheinOrderStatuses = ['全部', '待发货', '已送货', '已收货', '已退货', '已完成', '已上架', '已作废'];
@@ -8,6 +7,29 @@ const orderOrigin = 'https://sso.geiwohuo.com';
 const orderHash = '#/pfmp/order-management/new-order';
 const titleSelector = 'main .merchant-ui-tabs-panel-title';
 const confirmedCategories = new WeakMap();
+
+export async function dismissSheinOrdersGuide(page, { waitForAppearance = false } = {}) {
+  const skip = page.locator('[id^="react-joyride-step-"] button[data-action="skip"][aria-label="Skip"]:visible');
+  if (waitForAppearance) {
+    try {
+      await skip.first().waitFor({ state: 'visible', timeout: 6000 });
+    } catch (error) {
+      if (error.name !== 'TimeoutError') throw error;
+      return false;
+    }
+  }
+  if (await skip.count() !== 1) return false;
+  await skip.click({ timeout: 6000 });
+  await page.locator([
+    '.react-joyride__tooltip:visible',
+    '.react-joyride__spotlight:visible',
+    '.react-joyride__overlay:visible',
+    '[id^="react-joyride-step-"][role="alertdialog"]:visible',
+    '[id^="react-joyride-step-"] [role="alertdialog"]:visible',
+  ].join(', '))
+    .first().waitFor({ state: 'hidden', timeout: 6000 });
+  return true;
+}
 
 function confirmOrderPage(page) {
   const url = new URL(page.url());

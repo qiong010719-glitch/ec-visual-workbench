@@ -20,14 +20,49 @@ const snapshotStatuses = {
 };
 
 const fieldLabels = {
+  statDate:'统计日期', comparisonPeriod:'比较时段', changeText:'变化原值', count:'数量',
+  transactionNo:'交易单号', billNo:'报账单号', depositNo:'保证金单号', withdrawalTransactionNo:'提现交易单号',
+  changeType:'变动类型', fundText:'变动后资金原值', occurredAt:'发生时间', billCreatedAt:'账单生成时间',
+  expectedAmountText:'预计结算金额原值', settlementAt:'结算日期', salesAmountText:'销售款原值',
+  billingPeriodStart:'账期开始日期', billingPeriodEnd:'账期结束日期',
+  creditAmountText:'补款原值', deductionAmountText:'扣款原值', settlementStatus:'结算状态',
+  billType:'账单类型', direction:'收支方向', businessNo:'业务单号', feeType:'费用类型', sourceNo:'来源单号',
+  ledgerCreatedAt:'台账添加时间', reportedAt:'报账时间', companyName:'公司名称', companyId:'公司 ID',
+  companyType:'公司类型', validityPeriod:'协议或证书有效期', validityStatus:'有效性状态',
+  declarationStatus:'申报状态', bindingScope:'适用范围', evaluationPeriod:'评估周期', dimension:'评分维度',
+  conditionGroup:'条件组', participationThreshold:'参评门槛', qualificationRule:'达标条件',
+  measurement:'结果口径', resultText:'店铺表现', targetText:'目标值', qualificationStatus:'是否达标', measuredPeriod:'统计时间',
+  reportDate:'报表日期', periodStart:'开始日期', periodEnd:'结束日期', sourceUpdatedAt:'数据更新时间',
+  area:'区域', grain:'统计粒度', rankText:'排名', windowDays:'统计天数', sevenDayUnits:'近七日销量',
+  yesterdayUnits:'昨日销量', sevenDayAverageUnits:'近七日日均销量', brand:'品牌', dataHour:'统计小时', dataDate:'统计日', month:'统计月',
+  dealAmount:'成交额原值', netDealAmount:'净成交额原值', salesUnits:'销量', productVisitors:'商详访客', buyers:'支付人数',
+  urgentPurchaseOrders:'急采订单数', restockOrders:'备货订单数', submittedSkcs:'提报款色数', launchedSkcs:'推款数',
+  onSaleSkcs:'上架款色数', skcsWithOrders:'有订单款色数', stockedSkcs:'备货款色数', offSaleSkcs:'不动销款色数',
+  submissionSuccessRate:'提报成功率原值', numerator:'分子', denominator:'分母', rate:'比率原值',
+  goods:'缺失货盘', outOfStockIndex:'缺货指数', detailScope:'商品明细筛选', rank:'名次', rankIncrease:'排名变化',
+  searchWord:'热搜词原文', keyword:'热搜词原文', translatedKeyword:'热搜词译文', searchIncrease:'热搜增速原值',
+  outOfStockSearchIndex:'缺货搜索指数', relatedKeywords:'关联热搜词', categoryIds:'类目标识',
   label:'指标', metric:'指标', value:'原值', valueText:'页面原值', sourceTime:'平台更新时间', unit:'单位',
   productId:'商品 ID', skc:'SKC', productSkcId:'SKC ID', productSkuId:'SKU ID', platformSku:'平台 SKU',
   productSpuId:'SPU ID', spu:'SPU', skus:'SKU', name:'名称', productName:'商品名称', goodsName:'商品名称',
   goodsId:'商品流量 ID', category:'类目', sellerStyle:'供方货号', extCode:'货号', orderId:'订单号',
   orderedAt:'下单时间', quantityText:'数量', amountText:'页面显示金额', priceText:'页面价格',
+  orderLineAmount:'SKU 下单金额', orderLineCurrency:'下单金额币种', orderStatus:'发货订单状态',
+  demandOrderId:'需求订单号', deliveryIds:'发货单号', originalDeliveryId:'原发货单号', returnOrderIds:'关联退货单号',
+  appointmentDueAt:'建议完成预约时间', pickupDueAt:'要求取件时间', receiptDueAt:'要求收货时间',
+  shippedAt:'发货时间', pickedUpAt:'取件时间', receivedAt:'收货时间', returnedAt:'退货时间', voidedAt:'作废时间',
+  deliveryText:'履约数量原文', availableDaysText:'可售天数',
   currencyType:'原币', realStock:'实物库存', virtualStock:'虚拟库存', supplierPrice:'供货价原值',
   priceUnit:'计价单位', listingStatus:'上架状态', taskId:'任务 ID', taskStatus:'任务状态', createdAt:'创建时间',
   campaignId:'活动 ID', activityId:'活动 ID', violationId:'违规单号', reason:'原因', status:'状态',
+  registrationId:'报名记录编号', activityName:'活动名称', platformSkus:'活动 SKU', registeredAt:'报名时间',
+  phase:'活动阶段', activityPeriod:'活动周期', applicationPeriod:'报名周期', applicationDeadline:'报名截止时间',
+  activityStart:'活动开始', activityEnd:'活动结束', applicationStart:'报名开始', applicationEnd:'报名结束',
+  applications:'报名数原文', allowedGoodsCount:'可报名商品数', appliedGoodsCount:'已报名商品数',
+  hasStoreRule:'平台标记有店铺规则', openEnrollment:'长期报名', ongoingActivity:'长期活动',
+  activityDescription:'活动说明', activityTips:'活动提示', eligibilityText:'页面展示的准入条件',
+  activityStateCode:'活动状态代码', registrationStatusCode:'报名审核状态代码', goodsAuditStatusCode:'商品审核状态代码',
+  refusalReason:'报名拒绝原因', schedulingStatusCode:'排期状态代码', activityStockCount:'活动库存', currencyCode:'结算币种',
   issuedAt:'下发时间', penaltyStatus:'处罚状态', appealDeadline:'申诉截止', period:'统计周期',
   exposeNum:'曝光次数', clickNum:'点击次数', goodsDetailVisitorNum:'商品详情访客数', goodsDetailVisitNum:'商品详情浏览量',
   addToCartUserNum:'加购人数', collectUserNum:'收藏人数', payGoodsNum:'支付件数', payOrderNum:'支付订单数',
@@ -172,11 +207,11 @@ function presentRecord(row, snapshot, shown) {
   const notice = data.kind === 'shein_notice' ? noticeDetails(data) : null;
   const title = data.name ?? data.title ?? data.reportNo ?? data.productName ?? data.goodsName ?? data['商品名称'] ?? data.label ?? data.metric ??
     data['考核指标'] ?? data['异常类型'] ?? data['月份'] ?? data['付款单号'] ?? data.orderId ?? data.orderNo ??
-    data.returnOrderNo ?? data.skc ?? shown.item;
-  const nativeId = data.productId ?? data.productSkuId ?? data.productSkcId ?? data.goodsId ?? data.orderId ??
+    data.returnOrderNo ?? data.billNo ?? data.transactionNo ?? data.depositNo ?? data.companyName ?? data.goods ?? data.keyword ?? data.skc ?? shown.item;
+  const nativeId = data.productId ?? data.productSkuId ?? data.productSkcId ?? data.goodsId ?? data.orderId ?? data.registrationId ??
     data.violationId ?? data.activityId ?? data.taskId ?? data.campaignId ?? data.spu ?? data.skc ??
-    data['付款单号'] ?? data['账单编号'] ?? data.noticeId ?? data.reportNo ?? data.feeId ?? data.id ?? null;
-  const rawStatus = data.status ?? data.listingStatus ?? data.penaltyStatus ?? data['状态'] ?? data['账单状态'];
+    data['付款单号'] ?? data['账单编号'] ?? data.transactionNo ?? data.billNo ?? data.depositNo ?? data.companyId ?? data.noticeId ?? data.reportNo ?? data.feeId ?? data.id ?? null;
+  const rawStatus = data.status ?? data.qualificationStatus ?? data.settlementStatus ?? data.declarationStatus ?? data.orderStatus ?? data.listingStatus ?? data.penaltyStatus ?? data['状态'] ?? data['账单状态'];
   const groupPath = data.kind === 'product_skc' || data.kind === 'sku' ? '/goods/list' :
     data.taskId && snapshot.module_code === 'TM03' ? '/material/image-task' : null;
   const skcRecord = ['shein_product_quality', 'shein_product_compliance', 'shein_stockup'].includes(data.kind);

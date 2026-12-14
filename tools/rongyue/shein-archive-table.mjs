@@ -52,11 +52,20 @@ function identifyTable(view, idHeading) {
   return { rowCount: rows.length, fingerprint };
 }
 
-async function nextPage(pager, number) {
+export async function nextSheinTablePage(page, number) {
+  const pager = page.locator(pagerSelector);
   if (await pager.count() !== 1) throw new Error('未能唯一定位列表分页区');
   const exact = pager.getByRole('button', { name: String(number), exact: true }).filter({ visible: true });
+  const link = pager.getByRole('link', { name: String(number), exact: true }).filter({ visible: true });
+  const pageText = pager.getByText(String(number), { exact: true }).filter({ visible: true });
   const next = pager.getByRole('button', { name: '下一页', exact: true }).filter({ visible: true });
-  let control = await exact.count() === 1 ? exact : next;
+  let control = next;
+  for (const candidate of [exact, link, pageText]) {
+    if (await candidate.count() === 1) {
+      control = candidate;
+      break;
+    }
+  }
   if (await control.count() !== 1) {
     const arrows = pager.locator('button.soui-pagination-section:visible');
     if (await arrows.count() !== 2) throw new Error('未能唯一定位列表的下一页按钮');
@@ -66,7 +75,10 @@ async function nextPage(pager, number) {
   await clickWhenStable(control, { timeout });
 }
 
-export async function archiveSheinTable(page, pace, captureView, idHeading) {
+export async function archiveSheinTable(page, pace, captureView, idHeading, { maxPages = Infinity } = {}) {
+  if (!(maxPages === Infinity || Number.isSafeInteger(maxPages) && maxPages > 0)) {
+    throw new RangeError('分页上限必须为正整数或不设上限');
+  }
   const route = routeOf(page);
   const pager = page.locator(pagerSelector);
   const pages = [];
@@ -133,8 +145,9 @@ export async function archiveSheinTable(page, pace, captureView, idHeading) {
       fingerprints.add(confirmed.fingerprint);
       unverifiedView = undefined;
       if (number === expectedPages) break;
+      if (number === maxPages) return finish('partial', `本轮已读 ${number} / ${expectedPages} 页，达到分页上限`);
       await pace();
-      await nextPage(pager, number + 1);
+      await nextSheinTablePage(page, number + 1);
     }
     return rowsRead === sourceTotal ? finish('complete', '各页行数与后台总数一致') :
       finish('partial', '列表分页行数尚未按后台总数核对完成');

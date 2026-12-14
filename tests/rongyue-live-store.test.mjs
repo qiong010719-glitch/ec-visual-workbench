@@ -88,6 +88,37 @@ test('Temu 商品、款式、规格及实物和虚拟库存可以按稳定业务
   assert.equal(db.prepare('SELECT amount_decimal FROM price_observation').get().amount_decimal, '3.50');
 });
 
+test('SHEIN 发货业务单据保留确定的关联号，报名商品有独立事件', t => {
+  const db = database(t);
+  const shein = { ...binding, platform: 'shein', idKind: 'shop_id' };
+  const order = {
+    orderId: 'ORDER-01', platformSku: 'SKU-01', orderStatus: '已退货', amountText: 'CNY 12.00',
+    demandOrderId: 'DEMAND-01', deliveryIds: ['DELIVERY-01', 'DELIVERY-01'], returnOrderIds: ['RETURN-01'],
+  };
+  const items = [
+    { code: 'SH02', source: '发货订单', status: 'complete', records: [order] },
+    { code: 'SH04', source: '营销活动报名', status: 'complete', records: [
+      { kind: 'shein_marketing_activity', activityId: 'ACT-01' },
+    ] },
+    { code: 'SH04', label: '营销报名商品', status: 'partial', scopeKey: 'registrations', records: [
+      { kind: 'shein_marketing_registration', activityId: 'ACT-01', registrationId: 'REG-01', skc: 'STYLE-01', status: '审核通过' },
+      { kind: 'shein_marketing_registration', activityId: 'ACT-01', registrationId: 'REG-02', skc: 'STYLE-02', status: '待审核' },
+    ] },
+  ];
+  const run = beginRun(db, shein, firstHour);
+  assert.equal(finishRun(db, run, shein, audit(items, shein)).records, 4);
+  assert.deepEqual(db.prepare('SELECT to_id FROM document_link ORDER BY to_id').all().map(row => row.to_id),
+    ['DELIVERY-01', 'DEMAND-01', 'RETURN-01']);
+  assert.deepEqual(db.prepare('SELECT event_key FROM business_event ORDER BY event_key').all().map(row => row.event_key),
+    ['ACT-01', 'REG-01', 'REG-02']);
+
+  const followup = beginRun(db, shein, nextHour);
+  const sparseOrder = { orderId: 'ORDER-01', platformSku: 'SKU-01', amountText: '暂无' };
+  finishRun(db, followup, shein, audit([{ ...items[0], status: 'partial', records: [sparseOrder] }], shein));
+  assert.equal(db.prepare('SELECT status FROM business_document').get().status, '已退货');
+  assert.equal(db.prepare('SELECT amount_decimal FROM document_line').get().amount_decimal, '12.00');
+});
+
 test('已存在的 V1 试点库可以迁移，保留原数据', async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'workbench-rongyue-db-'));
   t.after(() => rm(root, { recursive: true, force: true }));

@@ -74,9 +74,9 @@ export function persistBusinessRecords(db, store, snapshot, module, records, sho
       amount_decimal=coalesce(excluded.amount_decimal,document_line.amount_decimal), currency=coalesce(excluded.currency,document_line.currency)`,
     store, kind, id, lineId, scope, productId, skuId, quantity, amount, currency);
   }
-  function relation(id, kind, relatedId, relatedKind) {
+  function relation(id, kind, relatedId, relatedKind, label = '关联单据') {
     execute(`INSERT INTO document_link VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
-      store, kind, id, '关联单据', relatedKind, relatedId, scope, scope);
+      store, kind, id, label, relatedKind, relatedId, scope, scope);
   }
   function inventory(skuKey, items) {
     for (const [kind, value] of items) {
@@ -109,14 +109,30 @@ export function persistBusinessRecords(db, store, snapshot, module, records, sho
     }
     if (module.code === 'SH02' && identifier(record.orderId) && identifier(record.platformSku)) {
       const info = price(record.amountText);
-      document(record.orderId, '发货订单', null, label(record.orderedAt), null, null);
+      const orderKind = '发货订单';
+      document(record.orderId, orderKind, label(record.orderStatus), label(record.orderedAt), null, null);
+      const demand = identifier(record.demandOrderId);
+      if (demand) relation(record.orderId, orderKind, demand, '需求订单');
+      const original = identifier(record.originalDeliveryId);
+      if (original) relation(record.orderId, orderKind, original, '发货单', '原发货单');
+      const deliveries = Array.isArray(record.deliveryIds) ? record.deliveryIds : [];
+      const returns = Array.isArray(record.returnOrderIds) ? record.returnOrderIds : [];
+      for (const delivery of deliveries) if (identifier(delivery)) relation(record.orderId, orderKind, delivery, '发货单');
+      for (const returned of returns) if (identifier(returned)) relation(record.orderId, orderKind, returned, '退货单');
       if (!duplicateShippingLines.has(JSON.stringify([record.orderId, record.platformSku]))) {
-        line(record.orderId, '发货订单', record.platformSku, null, record.platformSku, decimal(record.quantityText),
+        line(record.orderId, orderKind, record.platformSku, null, record.platformSku, decimal(record.quantityText),
           info?.amount ?? null, info?.currency ?? null);
       }
     }
     if (module.code === 'SH04' && identifier(record.activityId)) {
-      event(record.activityId, '营销活动', 'activity', record.activityId, null);
+      if (record.kind === 'shein_marketing_registration') {
+        const registration = identifier(record.registrationId);
+        if (registration) event(registration, '营销活动报名', 'skc', identifier(record.skc),
+          label(record.status), label(record.refusalReason), label(record.registeredAt));
+      } else {
+        event(record.activityId, '营销活动', 'activity', record.activityId, label(record.phase),
+          null, label(record.activityStart), label(record.applicationEnd));
+      }
     }
     if (module.code === 'SH07' && identifier(record.violationId)) {
       event(record.violationId, '违规记录', 'skc', identifier(record.skc), label(record.penaltyStatus),
