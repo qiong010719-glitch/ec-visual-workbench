@@ -4,7 +4,7 @@
   const params=new URLSearchParams(location.search),target=boot.platform||'temu',names={amazon:'Amazon 亚马逊',temu:'Temu 半托管'},source=boot.page==='sourcing';
   const productId=params.get('workspaceProduct'),versionId=params.get('version');
   const $=id=>document.getElementById(id),escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const modes='<nav class="platform-mode-links" aria-label="上架模式"><a href="/listings?mode=images'+(source?'':'&platform='+target)+'" '+(!source?'aria-current="page"':'')+'>图片裂变上架</a><a href="/listings?mode=sourcing" '+(source?'aria-current="page"':'')+'>自动选品上架</a></nav>';
+  const modes='<nav class="platform-mode-links" aria-label="上架模式"><a href="/listings?mode=images'+(source?'':'&platform='+target)+'" '+(!source?'aria-current="page"':'')+'>成品上架</a><a href="/listings?mode=sourcing" '+(source?'aria-current="page"':'')+'>自动选品上架</a></nav>';
   if(source){
     if(location.pathname==='/listings')$('sourceHeading').outerHTML=modes;
     return;
@@ -24,7 +24,7 @@
     selector.value=target;selector.disabled=supported.length===0;
     const shops=snapshot.stores.filter(s=>s.platform===target);
     if(storeSelector){const previous=storeSelector.value||snapshot.context.storeKey;storeSelector.innerHTML='<option value="">'+(shops.length?'选择已绑定店铺':'请先在连接设置绑定店铺')+'</option>'+shops.map(s=>'<option value="'+escape(s.key)+'">'+escape(s.name)+' · '+escape(s.expectedSite)+'</option>').join('');if(shops.some(s=>s.key===previous))storeSelector.value=previous;storeSelector.disabled=!shops.length;}
-    if(!supported.includes(target))report('当前平台尚未绑定店铺。请在连接设置中添加后，回到这里选择；商品资料和已生成图片会保留。');
+    if(!supported.includes(target))report('当前平台尚未绑定店铺。请在连接设置中添加后，回到这里选择；商品资料和已有图片会保留。');
     if(target==='amazon'){
       report('Amazon 成品可在这里核对和导出。当前店小秘自动发布仅接入 Temu，Amazon 店铺绑定会保留供后续接入。');
     }

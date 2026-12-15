@@ -19,7 +19,6 @@
       <a href="/rongyue-dashboard.html" data-workspace-entry="dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M7 16v-3m5 3V6m5 10v-6"/></svg><span>经营看板</span><i class="ws-shell-active-dot" aria-hidden="true" hidden></i></a>
       <a href="/products" data-workspace-entry="products"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5Zm-9 5v9l9 5 9-5V8M12 13v9M7.5 5.5l9 5"/></svg><span>商品库</span><i class="ws-shell-active-dot" aria-hidden="true" hidden></i></a>
       <a href="/sourcing" data-workspace-entry="sourcing"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5m-13-10h5m-2.5-2.5v5"/></svg><span>选品与采集</span><i class="ws-shell-active-dot" aria-hidden="true" hidden></i></a>
-      <a href="/content" data-workspace-entry="content"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13 3 1.8 5.2L20 10l-5.2 1.8L13 17l-1.8-5.2L6 10l5.2-1.8ZM5 15l1 3 3 1-3 1-1 3-1-3-3-1 3-1ZM20 2v4m-2-2h4"/></svg><span>内容制作</span><i class="ws-shell-active-dot" aria-hidden="true" hidden></i></a>
       <a href="/listings?mode=images" data-workspace-entry="listings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11v9h14v-9M3 7l2-4h14l2 4v4a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0ZM9 20v-6h6v6"/></svg><span>上架中心</span><i class="ws-shell-active-dot" aria-hidden="true" hidden></i></a>
       <a href="/tasks" data-workspace-entry="tasks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h12M8 12h12M8 19h12m-17-14 1 1 2-3m-3 9 1 1 2-3m-3 9 1 1 2-3"/></svg><span>任务记录</span><i class="ws-shell-active-dot" aria-hidden="true" hidden></i></a>
       <a href="/settings" data-workspace-entry="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l.7 2.4 2.2 1.3 2.4-.6 3 5-1.8 1.8v2.4l1.8 1.8-3 5-2.4-.6-2.2 1.3L15 25H9l-.7-2.4-2.2-1.3-2.4.6-3-5 1.8-1.8v-2.4L.7 10.9l3-5 2.4.6 2.2-1.3Z" transform="translate(1.7 0) scale(.78)"/><circle cx="11" cy="11" r="3"/></svg><span>设置</span><i class="ws-shell-active-dot" aria-hidden="true" hidden></i></a>
@@ -38,7 +37,7 @@
 
     <section id="productsPage" hidden aria-labelledby="productsTitle">
       <div class="ws-page-heading">
-        <div><p class="ws-eyebrow">商品、素材与成品统一保存</p><h1 id="productsTitle">商品库</h1><p class="ws-intro">从同一份商品资料开始设计，按平台保存成品，再到上架中心继续。</p></div>
+        <div><p class="ws-eyebrow">商品、素材与成品统一保存</p><h1 id="productsTitle">商品库</h1><p class="ws-intro">管理商品资料、原图和各平台的已有成品。</p></div>
         <div class="ws-actions"><button type="button" data-action="import" class="ws-button">导入本地素材</button><button type="button" data-action="new-product" class="ws-button ws-primary">＋ 新建商品</button></div>
       </div>
       <div class="ws-library-toolbar">
@@ -49,41 +48,21 @@
       <div id="productGrid" class="ws-product-grid"></div>
     </section>
 
-    <section id="contentPage" hidden aria-labelledby="contentTitle">
+    <section id="versionsPage" hidden aria-labelledby="versionsPageTitle">
       <div class="ws-page-heading">
-        <div><p class="ws-eyebrow">同一商品 · 按平台制作</p><h1 id="contentTitle">内容制作</h1><p class="ws-intro">选择商品和平台，继续单品设计、图片编辑或批量裂变。</p></div>
+        <div><p class="ws-eyebrow">商品库</p><h1 id="versionsPageTitle">平台成品</h1></div>
         <a class="ws-button" href="/products">管理商品资料</a>
       </div>
       <section class="ws-panel ws-context-panel" aria-labelledby="contextTitle">
-        <div class="ws-panel-heading"><h2 id="contextTitle">本次制作对象</h2><span id="contextSaveStatus" class="ws-muted">与工作台其他板块共用</span></div>
+        <div class="ws-panel-heading"><h2 id="contextTitle">商品与店铺</h2><span id="contextSaveStatus" class="ws-muted">与工作台其他板块共用</span></div>
         <div class="ws-context-fields">
           <label>当前商品<select id="contentProduct"><option value="">请选择商品</option></select></label>
-          <label><span class="required-label-text">制作平台</span><select id="contentPlatform" aria-required="true"><option value="amazon">Amazon 亚马逊</option><option value="temu">Temu</option></select></label>
+          <label><span class="required-label-text">目标平台</span><select id="contentPlatform" aria-required="true"><option value="amazon">Amazon 亚马逊</option><option value="temu">Temu</option></select></label>
           <label>关联店铺<select id="contentStore"><option value="">暂不关联店铺</option></select></label>
         </div>
         <p id="contentStoreHint" class="ws-field-hint"></p>
         <div id="contentProductSummary" class="ws-selected-product"></div>
       </section>
-      <div class="ws-creation-grid">
-        <section class="ws-panel ws-creation-card ws-featured">
-          <div class="ws-module-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m4 17 5-5 4 4 3-3 5 5"/><circle cx="15.5" cy="8.5" r="1.5"/></svg></div>
-          <p class="ws-card-kicker">单个商品，完整制作</p><h2>单品设计</h2><p id="singleDesignDescription">按所选平台加载对应的图片尺寸和输出方案。</p>
-          <div id="designSpecification" class="ws-specification"></div>
-          <button id="startSingleDesign" type="button" class="ws-button ws-primary" disabled>开始单品设计 <span aria-hidden="true">→</span></button>
-        </section>
-        <section class="ws-panel ws-creation-card">
-          <div class="ws-module-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v12M7 16l3-3 4 4"/></svg></div>
-          <p class="ws-card-kicker">多种方向、多套图片</p><h2>批量裂变</h2><p id="batchDesignDescription">进入图片裂变模式，按当前平台继续处理商品素材。</p>
-          <p id="batchDesignNote" class="ws-card-note">完成后的图片回到同一商品下，再进入统一上架流程。</p>
-          <a id="openBatchDesign" class="ws-button" href="/listings?mode=images">进入图片裂变上架 <span aria-hidden="true">→</span></a>
-        </section>
-        <section class="ws-panel ws-creation-card">
-          <div class="ws-module-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m14 5 5 5M4 20l4-1 12-12a2.8 2.8 0 0 0-4-4L4 15zM13 20h8"/></svg></div>
-          <p class="ws-card-kicker">继续完善已有图片</p><h2>图片编辑</h2><p>打开现有图片编辑工作区，调整商品画面与细节，继续使用当前商品的平台设置。</p>
-          <p class="ws-card-note">完成的单品图片仍保存在该商品的对应平台版本下。</p>
-          <button id="openImageEditor" type="button" class="ws-button" disabled>进入图片编辑 <span aria-hidden="true">→</span></button>
-        </section>
-      </div>
       <section class="ws-panel" aria-labelledby="versionsTitle">
         <div class="ws-panel-heading"><div><h2 id="versionsTitle">该商品的平台成品</h2><p class="ws-muted">原图共用，Amazon 与 Temu 的成品分别保存。</p></div><a class="ws-text-link" href="/tasks">查看任务记录 →</a></div>
         <div id="platformVersions" class="ws-version-grid"></div>
@@ -91,7 +70,7 @@
     </section>
 
     <section id="tasksPage" hidden aria-labelledby="tasksTitle">
-      <div class="ws-page-heading"><div><p class="ws-eyebrow">跨板块统一记录</p><h1 id="tasksTitle">任务记录</h1><p class="ws-intro">设计、裂变、选品和上架的记录集中查看，可回到对应任务继续核对。</p></div><button id="refreshTasks" class="ws-button" type="button">刷新记录</button></div>
+      <div class="ws-page-heading"><div><p class="ws-eyebrow">跨板块统一记录</p><h1 id="tasksTitle">任务记录</h1><p class="ws-intro">查看选品、采集和上架记录。</p></div><button id="refreshTasks" class="ws-button" type="button">刷新记录</button></div>
       <div class="ws-library-toolbar">
         <label class="ws-search"><span class="ws-sr-only">搜索任务</span><input id="taskSearch" type="search" placeholder="搜索任务或商品名称" autocomplete="off"></label>
         <label class="ws-filter"><span>状态</span><select id="taskStatusFilter"><option value="all">全部状态</option><option value="active">进行中</option><option value="complete">已完成</option><option value="attention">需要处理</option></select></label>

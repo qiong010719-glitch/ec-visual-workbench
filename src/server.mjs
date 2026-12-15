@@ -38,7 +38,7 @@ import {COLLECTION_QUERY_REVISION} from './dxm-collection-query.mjs';
 import {loadRongyueDashboard} from './rongyue/live-dashboard.mjs';
 
 export const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-export const WORKSPACE_REVISION='crossborder-raw-listing-source-20261130';
+export const WORKSPACE_REVISION='rongyue-operations-20261215';
 const mimes = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.jpg':'image/jpeg','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml','.ico':'image/x-icon','.woff2':'font/woff2'};
 const validId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,120}$/.test(value);
 const uuid = () => crypto.randomUUID();
@@ -322,6 +322,14 @@ export function createWorkbench({dataDirectory = path.join(root, 'data'), config
       response.setHeader('X-Content-Type-Options', 'nosniff');
       response.setHeader('Referrer-Policy', 'same-origin');
       response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.kwcdn.com; connect-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; frame-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'");
+      // 经营工作台只消费已保存的图片，旧书签和历史任务也不能启动图片生成。
+      if (!legacyUi) {
+        const route = pathname.replace(/\/+$/, '').toLowerCase();
+        if (['/content','/design','/index.html','/temu','/temu.html','/api/agent','/api/single-design',
+          '/api/generate','/api/ultra_generate','/api/inpaint','/api/workspace/design-state'].includes(route) ||
+          /^\/api\/(temu\/)?multisets(\/|$)/.test(route) && request.method !== 'GET' && !route.endsWith('/export') ||
+          /^\/api\/products\/[^/]+\/(plan|generate)$/.test(route)) throw fail(404,'该功能不在经营工作台中');
+      }
       if (pathname === '/api/session' && request.method === 'GET') return json(response,200,{token:csrf,user:{id:'local-owner',email:'local@workbench.local'}});
       if (pathname === '/api/rongyue/dashboard' && request.method === 'GET') {
         const selectedStore = url.searchParams.get('store');
@@ -387,7 +395,19 @@ export function createWorkbench({dataDirectory = path.join(root, 'data'), config
         }
         throw fail(404,'免费选品接口不存在');
       }
-      if(pathname==='/api/workspace'&&request.method==='GET')return json(response,200,workspace.view());
+      if(pathname==='/api/workspace'&&request.method==='GET'){
+        const view=workspace.view();
+        if(!legacyUi) {
+          view.tasks=view.tasks.filter(task=>!/^(design|multiset|product-batch):/.test(task.id));
+          for (const product of view.products) {
+            product.url='/products/versions?product='+encodeURIComponent(product.id);
+            for(const version of product.versions||[]) {
+              if (/^\/(design|content)(\?|$)/.test(version.url)) version.url=product.url+'&platform='+version.platform;
+            }
+          }
+        }
+        return json(response,200,view);
+      }
       if(pathname==='/api/workspace/context'){
         if(request.method==='GET')return json(response,200,workspace.context());
         if(request.method==='POST')return json(response,200,workspace.context(await body(request,1000000)));
@@ -410,6 +430,7 @@ export function createWorkbench({dataDirectory = path.join(root, 'data'), config
         const payload=await body(request,1000000);
         if(!['amazon','temu'].includes(payload.platform))throw fail(400,'请选择目标平台');
         if(payload.source==='raw'){
+          if (!legacyUi) throw fail(404,'请使用已有成品上架');
           if(payload.platform!=='temu')throw fail(400,'原图裂变上架仅支持 Temu');
           return json(response,200,await products.importWorkspaceProduct(payload.productId));
         }
@@ -660,20 +681,7 @@ export function createWorkbench({dataDirectory = path.join(root, 'data'), config
       const legacyPage={'/sourcing.html':'/sourcing','/merchant.html':'/settings'}[pathname];
       if(legacyPage){response.writeHead(302,{Location:legacyPage+url.search,'Cache-Control':'no-cache'});return response.end();}
       if(pathname==='/app'||!legacyUi&&pathname==='/'){response.writeHead(302,{Location:'/cockpit.html'+url.search,'Cache-Control':'no-cache'});return response.end();}
-      if(!legacyUi&&['/design','/index.html','/temu','/temu/','/temu.html'].includes(pathname.toLowerCase())){
-        const platform=pathname==='/design'?(url.searchParams.get('platform')||workspace.context().platform):'temu';
-        if(!['amazon','temu'].includes(platform))throw fail(400,'请选择 Amazon 或 Temu');
-        const remembered=workspace.context();
-        const productId=url.searchParams.get('product')||(['temu','/temu','/temu/','/temu.html','/index.html'].includes(pathname)&&remembered.platform==='temu'?remembered.productId:'')||'',product=productId?workspace.getProduct(productId,{design:true}):null;
-        const key=(productId||'blank')+':'+platform,saved=workspace.designState(key),boot={platform,productId,key,revision:saved.revision,data:saved.data,product};
-        let html=fs.readFileSync(path.join(root,'public/index.html'),'utf8')
-          .replace('<head>','<head><base href="/"><script>window.WorkspaceDesignBoot='+encoded(boot)+'</script><script src="/local/design-bootstrap.js"></script>')
-          .replace(/<title>[^<]*<\/title>/,'<title>单品设计 · 跨境工作台</title>')
-          .replace('<script src="/local/multisets.js"></script>',(platform==='temu'?'<script src="/local/shared-temu.js"></script>':'')+'<script src="/local/amazon-design.js"></script><script src="/local/multisets.js"></script>')
-          .replace('</body>','<script src="/local/design-state.js"></script></body>');
-        return page(html);
-      }
-      if(['/products','/content','/tasks'].includes(pathname))return page(fs.readFileSync(path.join(root,'public/workspace.html'),'utf8'));
+      if(['/products','/products/versions','/tasks'].includes(pathname))return page(fs.readFileSync(path.join(root,'public/workspace.html'),'utf8'));
       if(['/listings','/temu/listings','/temu/listings/','/sourcing','/settings'].includes(pathname)){
         const source=pathname==='/sourcing'||pathname==='/listings'&&url.searchParams.get('mode')==='sourcing';
         const settings=preferences.view(),context=workspace.context(),requested=url.searchParams.get('platform');

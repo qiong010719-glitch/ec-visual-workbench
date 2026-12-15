@@ -20,7 +20,6 @@
     {id:'dashboard',label:'经营看板',url:'/rongyue-dashboard.html'},
     {id:'products',label:'商品库',url:'/products'},
     {id:'sourcing',label:'选品与采集',url:'/sourcing'},
-    {id:'content',label:'内容制作',url:'/content'},
     {id:'listings',label:'上架中心',url:'/listings?mode=images'},
     {id:'tasks',label:'任务记录',url:'/tasks'},
     {id:'settings',label:'设置',url:'/settings'}
@@ -35,7 +34,7 @@
     if (path === '/listings' || path === '/listing' || path === '/temu/listings') return 'listings';
     if (path === '/tasks') return 'tasks';
     if (path === '/settings') return 'settings';
-    return 'content';
+    return 'products';
   }
   function mount() {
     document.documentElement.classList.add('workspace-shell-enabled');

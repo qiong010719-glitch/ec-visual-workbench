@@ -1,8 +1,8 @@
-﻿param([switch]$NoBrowser, [ValidateSet('overview','products','listings','generation')][string]$Page = 'overview')
+﻿param([switch]$NoBrowser, [ValidateSet('overview','products','listings')][string]$Page = 'overview')
 $ErrorActionPreference = 'Stop'
 ${workspaceApp} = $PSScriptRoot
 $workspaceUrl = 'http://127.0.0.1:4196'
-$expectedRevision = 'crossborder-raw-listing-source-20261130'
+$expectedRevision = 'rongyue-operations-20261215'
 function Test-WorkbenchWindow([string]$executable) {
     if (-not ('WorkbenchLauncher.WindowState' -as [type])) {
         Add-Type -Namespace WorkbenchLauncher -Name WindowState -MemberDefinition @'
@@ -52,6 +52,6 @@ if (-not $ready -or -not $NoBrowser) {
     if ($ready -and -not $windowReady) { throw '工作台服务已就绪，但未检测到可见的桌面主窗口。' }
 }
 if (-not $ready) { throw 'Latest crossborder workspace did not become ready on port 4196.' }
-$route = switch ($Page) { 'products' { '/products' }; 'listings' { '/listings?mode=images' }; 'generation' { '/content' }; default { '/cockpit.html' } }
+$route = switch ($Page) { 'products' { '/products' }; 'listings' { '/listings?mode=images' }; default { '/cockpit.html' } }
 Write-Output ("Latest crossborder workspace: "+$workspaceUrl+$route)
 if (-not $NoBrowser -and $Page -ne 'overview') { Start-Process ($workspaceUrl+$route) }

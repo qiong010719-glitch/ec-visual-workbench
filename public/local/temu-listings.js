@@ -2,22 +2,22 @@
   'use strict';
   const $=id=>document.getElementById(id),escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const displayError=message=>/^Command failed:.*powershell\.exe[\s\S]*Get-NetTCPConnection/.test(message||'')?'旧版检查 Chrome 端口时失败，未能完成本次操作。请使用新版检查 ERP 环境，再按执行状态核对或继续。':message;
-  let token,config,preview,rows=[],batch,previews=[],timer,mode='raw',stage='generation',pending=0,productTasks=[],executions=[];
+  let token,config,preview,rows=[],batch,previews=[],timer,mode='folder',stage='input',pending=0,executions=[];
   let configReady=false,refreshingConfig=false,taskContext=null,missingMotherPreview=null;
   const needsDraftMother=()=>!!preview&&missingMotherPreview===preview.id;
   const intakeKey='listing-intake-v1';
-  const intakeFields=['folderPath','workbookPath','outputParent','batchName','imageCount','ratio','mode','imageModel','generatedChoice','executionMode'];
+  const intakeFields=['folderPath','workbookPath','generatedChoice','executionMode'];
   function saveIntake(){
-    if(!configReady||preview||batch||generation.batch)return;
+    if(!configReady||preview||batch)return;
     try{
-      localStorage.setItem(intakeKey,JSON.stringify({version:1,mode,erpKey:$('erpConnection').value,storeKey:$('targetStore').value,motherKey:getMotherKey(),fields:Object.fromEntries(intakeFields.map(id=>[id,$(id).value])),generation:generation.snapshotIntake()}));
+      localStorage.setItem(intakeKey,JSON.stringify({version:1,mode,erpKey:$('erpConnection').value,storeKey:$('targetStore').value,motherKey:getMotherKey(),fields:Object.fromEntries(intakeFields.map(id=>[id,$(id).value]))}));
       remember('intake','');
     }catch{notice('本机空间不足，商品资料无法自动暂存，请先保存本批商品后再离开。',true);}
   }
   function restoreIntake(){
     try{
       const draft=JSON.parse(localStorage.getItem(intakeKey));
-      if(draft?.version!==1||!['raw','folder','generated'].includes(draft.mode)||!draft.fields||!Array.isArray(draft.generation?.products)||!draft.generation.products.every(p=>p&&Array.isArray(p.images))||typeof draft.generation.requestId!=='string')return false;
+      if(draft?.version!==1||!['folder','generated'].includes(draft.mode)||!draft.fields)return false;
       renderConnections(draft.erpKey||'',draft.storeKey||'');rememberMother(draft.motherKey);
       selectSource(draft.mode,draft.fields.generatedChoice);
       for(const id of intakeFields){
@@ -25,8 +25,6 @@
         const field=$(id),value=draft.fields[id];
         if(typeof value==='string'&&(field.tagName!=='SELECT'||[...field.options].some(o=>o.value===value)))field.value=value;
       }
-      generation.restoreIntake(draft.generation);
-      if(draft.generation.sourceFolder)showPaths({sourceFolder:draft.generation.sourceFolder,outputParent:$('outputParent').value});
       modeText();paintMother();syncControls();return true;
     }catch{notice('暂存的商品资料无法恢复，请检查本机存储后重试。',true);return false;}
   }
@@ -122,7 +120,6 @@
       collectRows();config=next;
       renderConnections(erpKey,storeKey);
       if(beforeBinding!==canonical(currentBinding()))resetConnectionState();
-      generation.refreshStoreOptions();
       for(const article of $('productRows').querySelectorAll('[data-row]')){
         const row=rows[Number(article.dataset.row)],select=article.querySelector('[data-field="templateKey"]');
         if(select){select.innerHTML=motherOptions(row.templateKey);select.value=row.templateKey||'';}
@@ -133,9 +130,9 @@
     finally{refreshingConfig=false;}
   }
   function rememberMother(key){const shop=getStore();if(shop?.templates.some(t=>t.key===key))try{localStorage.setItem('listing-mother:'+shop.key,key);}catch{}}
-  function motherLocked(){return stage==='review'?[batch,...executions.filter(e=>e.previewId===preview?.id&&e.store.key===$('targetStore').value)].some(e=>e?.rows.some(r=>r.status!=='pending'||r.draftId)):!!generation.batch?.previewId&&executions.some(e=>e.previewId===generation.batch.previewId);}
+  function motherLocked(){return stage==='review'?[batch,...executions.filter(e=>e.previewId===preview?.id&&e.store.key===$('targetStore').value)].some(e=>e?.rows.some(r=>r.status!=='pending'||r.draftId)):false;}
   function paintMother(){
-    const shop=getStore(),keys=[...new Set((stage==='review'?rows.map(r=>r.templateKey||getMotherKey()):generation.motherKeys()).filter(Boolean))];
+    const shop=getStore(),keys=[...new Set((stage==='review'?rows.map(r=>r.templateKey||getMotherKey()):[]).filter(Boolean))];
     const mixed=keys.length>1,key=mixed?'':keys[0]||getMotherKey(),selected=shop?.templates.find(t=>t.key===key);
     $('batchMother').innerHTML=(mixed?'<option value="">多份母稿（按商品选择）</option>':'')+(motherOptions(key,true)||'<option value="">请先选择店铺</option>');
     $('batchMother').value=key;
@@ -149,25 +146,22 @@
     if(!getStore()?.templates.some(t=>t.key===key))throw new Error('请选择当前店铺的母稿');
     missingMotherPreview=null;
     if(stage==='review'){collectRows();rows.forEach(r=>r.templateKey=key);rememberMother(key);invalidate();renderRows();}
-    else{await generation.applyMother(key);rememberMother(key);}
+    else{rememberMother(key);}
     paintMother();notice('本批商品已选择母稿：'+getStore().templates.find(t=>t.key===key).name);
   });};
-  $('erpConnection').onchange=()=>{taskContext=null;resetConnectionState();renderConnections($('erpConnection').value,'');mother();generation.storeChanged();paintMother();syncControls();};
-  $('targetStore').onchange=()=>{missingMotherPreview=null;taskContext=null;mother();generation.storeChanged();paintMother();syncControls();};
+  $('erpConnection').onchange=()=>{taskContext=null;resetConnectionState();renderConnections($('erpConnection').value,'');mother();paintMother();syncControls();};
+  $('targetStore').onchange=()=>{missingMotherPreview=null;taskContext=null;mother();paintMother();syncControls();};
   $('checkConnection').onclick=()=>action($('checkConnection'),async()=>{const erpKey=getErp()?.key;if(!erpKey)throw new Error('请先选择 ERP 连接');$('connectionState').textContent='正在检查所选 ERP 的登录环境…';try{const s=await api('connection',{erpKey});if($('erpConnection').value!==erpKey)return;$('connectionState').textContent=s.accountMatched===false?'店小秘账号不匹配，请检查连接设置。':s.loggedIn?'店小秘已登录'+(s.account?'：'+s.account:''):s.connected?'浏览器已连接，尚未读到店小秘登录账号。':'ERP 环境无法连接';}catch(e){$('connectionState').textContent=e.message;throw e;}});
-  function selectSource(next,sourceChoice){mode=next;showStage(next==='raw'?'generation':'input');$('folderSource').hidden=next==='generated';$('generatedSource').hidden=next!=='generated';$('workbookOptions').hidden=next!=='folder';
-    $('outputOptions').hidden=next!=='raw';
-    for(const [id,value] of [['rawTab','raw'],['folderTab','folder'],['generatedTab','generated']])$(id).setAttribute('aria-pressed',String(value===next));
-    $('folderHint').textContent=next==='raw'?'单个产品：直接选择放图片的文件夹。多个产品：选择包含各产品子文件夹的上一级目录。每个产品 1—8 张 PNG / JPG / WebP / AVIF；资料可用“商品资料.txt”或 Excel 填写，结果目录会自动跳过。':'文件夹内放一份 .xls / .xlsx 和图片子文件夹。表格包含货号、标题、英文标题，货号对应子文件夹名。';
+  function selectSource(next,sourceChoice){mode=next;showStage('input');$('folderSource').hidden=next==='generated';$('generatedSource').hidden=next!=='generated';$('workbookOptions').hidden=next!=='folder';
+    for(const [id,value] of [['folderTab','folder'],['generatedTab','generated']])$(id).setAttribute('aria-pressed',String(value===next));
+    $('folderHint').textContent='文件夹内放一份 .xls / .xlsx 和图片子文件夹。表格包含货号、标题、英文标题，货号对应子文件夹名。';
     if(next==='generated')loadSources(sourceChoice).catch(e=>notice(e.message,true));syncControls();saveIntake();
   }
-  for(const [id,value] of [['rawTab','raw'],['folderTab','folder'],['generatedTab','generated']])$(id).onclick=()=>{if(isBusy())return;clearWorkspace();selectSource(value);};
+  for(const [id,value] of [['folderTab','folder'],['generatedTab','generated']])$(id).onclick=()=>{if(isBusy())return;clearWorkspace();selectSource(value);};
   async function loadPreviews(){previews=await api('previews');}
   $('browseFolder').onclick=()=>action($('browseFolder'),async()=>{if(!window.desktop){notice('网页测试时请粘贴文件夹完整路径；桌面版支持浏览选择。');return;}const p=await window.desktop.chooseFolder();if(p)$('folderPath').value=p;});
-  $('browseOutput').onclick=()=>action($('browseOutput'),async()=>{if(!window.desktop){notice('请在生成结果保存位置粘贴本机文件夹完整路径。');return;}const p=await window.desktop.chooseFolder();if(p)$('outputParent').value=p;});
   $('importFolder').onclick=()=>action($('importFolder'),async()=>{
-    if(mode==='raw'){const result=await request('/api/products/import-folder',{folder:$('folderPath').value.trim(),outputParent:$('outputParent').value.trim()||undefined});generation.import(result);showPaths({...result,outputParent:$('outputParent').value});const skipped=(result.ignoredFolders||[]).map(f=>`「${f.name}」（${f.reason}）`).join('、');notice(`已读取 ${result.products.length} 个产品、${result.products.reduce((n,p)=>n+p.images.length,0)} 张原图。${skipped?'已跳过 '+skipped+'。':''}请选择母稿和裂变套数；商品卖点可填写，也可留空由 AI 识别。`);}
-    else{const p=await api('import-folder',{folder:$('folderPath').value.trim(),workbook:$('workbookPath').value.trim()||undefined});await history();setPreview(p);notice('素材已读取，请核对货号、标题和图片顺序。');}
+    {const p=await api('import-folder',{folder:$('folderPath').value.trim(),workbook:$('workbookPath').value.trim()||undefined});await history();setPreview(p);notice('素材已读取，请核对货号、标题和图片顺序。');}
   });
   async function loadSources(selected=$('generatedChoice').value){const s=await api('sources');$('generatedChoice').innerHTML='<option value="">请选择已完成素材</option>'+s.groups.map(g=>`<option value="group:${g.id}" ${g.completedImages!==g.totalImages||!g.totalImages?'disabled':''}>裂变：${escape(g.name)} · ${g.count} 套 · ${g.completedImages}/${g.totalImages} 张</option>`).join('')+s.drafts.map(d=>`<option value="draft:${d.id}">图片草稿：${escape(d.title)} · ${d.count} 张</option>`).join('');if([...$('generatedChoice').options].some(o=>o.value===selected&&!o.disabled))$('generatedChoice').value=selected;saveIntake();}
   $('refreshSources').onclick=()=>action($('refreshSources'),loadSources);
@@ -247,9 +241,9 @@
   $('startBatch').onclick=()=>action($('startBatch'),async()=>{if(bindingIssue())throw new Error(bindingIssue());const previous=JSON.stringify(rows);collectRows();if(previous!==JSON.stringify(rows)||$('targetStore').value!==batch.store.key||$('erpConnection').value!==batch.store.erpKey||$('executionMode').value!==(batch.executionMode||'draft')){invalidate();throw new Error('核对内容已变化，请重新生成执行清单后再执行。');}batch=await api('batches/'+batch.id+'/start',{});renderBatch();setTimeout(renderBatch,0);});
   $('stopBatch').onclick=()=>action($('stopBatch'),async()=>{batch=await api('batches/'+batch.id+'/stop',{});renderBatch();});
   async function history(){
-    [productTasks,executions,previews]=await Promise.all([request('/api/products'),api('batches'),api('previews')]);
-    const entries=productTasks.map(p=>{const imported=previews.find(v=>v.source?.batchId===p.id),execution=executions.find(b=>b.previewId===imported?.id);return {key:'product:'+p.id,label:p.label+' · '+p.storeName+' · '+(execution?labels[execution.status]:imported?'待核对图片':generation.labels[p.phase]||p.phase),at:p.createdAt};});
-    for(const p of previews.filter(p=>!productTasks.some(b=>b.id===p.source?.batchId))){const execution=executions.find(b=>b.previewId===p.id);entries.push({key:'preview:'+p.id,label:p.label+' · '+(execution?execution.store.expectedStore+' · '+labels[execution.status]:'待核对素材'),at:p.createdAt});}
+    [executions,previews]=await Promise.all([api('batches'),api('previews')]);
+    const entries=[];
+    for(const p of previews){const execution=executions.find(b=>b.previewId===p.id);entries.push({key:'preview:'+p.id,label:p.label+' · '+(execution?execution.store.expectedStore+' · '+labels[execution.status]:'待核对素材'),at:p.createdAt});}
     for(const b of executions.filter(b=>!previews.some(p=>p.id===b.previewId)||executions.find(e=>e.previewId===b.previewId)?.id!==b.id))entries.push({key:'execution:'+b.id,label:b.store.expectedStore+' · '+b.rows.length+' 条 · '+labels[b.status],at:b.createdAt});
     entries.sort((a,b)=>b.at.localeCompare(a.at));$('taskHistory').innerHTML='<option value="">新建批次</option>'+entries.map(e=>'<option value="'+escape(e.key)+'">'+escape(e.label)+'</option>').join('');syncHistorySelection();
   }
@@ -261,14 +255,9 @@
     showPaths(preview?.source);
   }
 
-  const generation=window.createProductWorkflow({request,notice,getStore,getMotherKey,getConnectionBinding:currentBinding,onHistory:history,onState:()=>{
-    if(stage==='generation'&&generation.batch){const b=generation.batch;restoreContext(b);paintMother();remember('product',b.id);$('sourcePanel').hidden=true;}
-    if(stage==='generation'&&generation.batch){const b=generation.batch;showPaths({kind:'product-batch',sourceFolder:b.sourceFolder,outputParent:b.outputParent,resultFolder:b.resultPackage?.folder,workbook:b.resultPackage?.workbook});}
-    paintMother();syncControls();saveIntake();
-  },onReview:async result=>{await history();const p=previews.find(p=>p.id===result.previewId);if(!p)throw new Error('未找到本批生成素材，请重试');restoreContext(result.batch);setPreview(p);paintMother();$('reviewPanel').scrollIntoView({behavior:'smooth',block:'start'});}});
-  function isBusy(){return pending>0||generation.working()||batch?.status==='running';}
+  function isBusy(){return pending>0||batch?.status==='running';}
   function syncControls(){
-    const busy=isBusy(),fixedStore=(stage==='generation'&&!!generation.batch)||(stage==='review'&&preview?.source?.kind==='product-batch'),issue=bindingIssue();
+    const busy=isBusy(),fixedStore=(stage==='review'&&preview?.source?.kind==='product-batch'),issue=bindingIssue();
     for(const el of document.querySelectorAll('#sourcePanel button,#sourcePanel select,#sourcePanel input,#productInputs input,#productInputs select,#productInputs textarea,#productInputs button,#productRows input,#productRows select,#productRows button,#newBatch,#taskHistory'))el.disabled=busy;
     for(const el of $('productRows').querySelectorAll('[data-earlier]')){
       const row=rows[Number(el.closest('[data-row]').dataset.row)];
@@ -278,14 +267,11 @@
     $('batchMother').disabled=busy||!getStore()?.templates.length||motherLocked();
     $('targetStore').disabled=busy||fixedStore||!getErp();$('erpConnection').disabled=busy||fixedStore;$('prepareBatch').disabled=busy||!preview||!!batch||!getStore()||needsDraftMother()||!!issue;
     $('checkConnection').disabled=busy||!getErp()||!!issue;
-    if(issue)for(const id of ['planBatch','generateBatch','retryBatch','startBatch'])$(id).disabled=true;
+    if(issue)$('startBatch').disabled=true;
     $('executionMode').disabled=busy||!!batch;
-    $('savedOutputEditor').hidden=stage!=='generation'||!generation.batch;
-    for(const el of document.querySelectorAll('#savedOutputEditor input,#savedOutputEditor button'))el.disabled=busy;
-    $('backToGeneration').disabled=busy;
     $('prepareHint').textContent=issue||(batch?'执行清单已保存；修改核对内容后需重新生成。':!getStore()?'先选择 ERP 连接和目标店铺，再核对素材。':preview?'已选择 '+getStore().expectedStore+' · '+getStore().expectedSite+'。请核对每条商品的标题、母稿和图片顺序。':'请先读取素材，再核对商品。');
   }
-  function showStage(next){stage=next;$('generationWorkspace').hidden=next!=='generation';$('reviewPanel').hidden=next!=='review';$('sourcePanel').hidden=next==='review'||(next==='generation'&&!!generation.batch);$('backToGeneration').hidden=!preview?.source?.batchId;paintMother();syncControls();}
+  function showStage(next){stage=next;$('reviewPanel').hidden=next!=='review';$('sourcePanel').hidden=next==='review';paintMother();syncControls();}
   function remember(kind,id){
     // 保留此标签页明确选择的核对对象，即使刷新时共享状态还停留在生图阶段。
     if(preview?.source?.kind==='product-batch'&&['preview','execution'].includes(kind)){
@@ -297,10 +283,10 @@
   }
   function activeTask(){try{return JSON.parse(localStorage.getItem('listing-active-task'));}catch{return null;}}
   function syncHistorySelection(){const a=activeTask();if(!a)return;let key=a.kind+':'+a.id;const p=a.kind==='preview'?previews.find(p=>p.id===a.id):a.kind==='execution'?previews.find(p=>p.id===executions.find(b=>b.id===a.id)?.previewId):null;if(p&&(a.kind!=='execution'||executions.find(b=>b.previewId===p.id)?.id===a.id))key=p.source?.batchId?'product:'+p.source.batchId:'preview:'+p.id;$('taskHistory').value=key;}
-  function clearWorkspace(){clearTimeout(timer);batch=null;preview=null;rows=[];taskContext=null;generation.reset();$('executionPanel').hidden=true;$('pathSummary').hidden=true;$('outputParent').value='';$('executionMode').value='draft';modeText();$('productRows').innerHTML='';$('listingNotice').hidden=true;for(const key of ['temu-erp-active','erp-review-current','merchant-active-batch'])localStorage.removeItem(key);remember('none','');window.history.replaceState(null,'','/temu/listings');}
+  function clearWorkspace(){clearTimeout(timer);batch=null;preview=null;rows=[];taskContext=null;$('executionPanel').hidden=true;$('pathSummary').hidden=true;$('executionMode').value='draft';modeText();$('productRows').innerHTML='';$('listingNotice').hidden=true;for(const key of ['temu-erp-active','erp-review-current','merchant-active-batch'])localStorage.removeItem(key);remember('none','');window.history.replaceState(null,'','/temu/listings');}
   async function restorePreview(p,storeKey){
     if(!p)throw new Error('未找到这批素材');
-    mode=p.source?.kind==='product-batch'?'raw':p.source?.kind==='excel'?'folder':'generated';
+    mode=p.source?.kind==='excel'?'folder':'generated';
     if(p.source?.batchId)restoreContext(await request('/api/products/'+p.source.batchId));
     else{taskContext=null;renderConnections(config.stores.find(s=>s.key===storeKey)?.erpKey||$('erpConnection').value,storeKey||'');}
     restoreExecutionMode('preview',p.id);setPreview(p);paintMother();
@@ -331,13 +317,12 @@
   document.querySelector('.listing-workspace').addEventListener('change',saveDraftSelection);
   async function restoreProduct(id,resume=false){const p=previews.find(p=>p.source?.batchId===id),e=executions.find(b=>b.previewId===p?.id);
     if(resume&&e)return restoreBatch(e.id);if(resume&&p)return restorePreview(p);
-    restoreExecutionMode('product',id);selectSource('raw');await generation.load(id);showStage('generation');
+    if(p)return restorePreview(p);selectSource('folder');
   }
-  $('newBatch').onclick=()=>{if(isBusy())return;clearWorkspace();selectSource('raw');};
-  $('backToGeneration').onclick=()=>action($('backToGeneration'),async()=>{const id=preview.source.batchId;clearWorkspace();await restoreProduct(id);});
-  $('taskHistory').onchange=()=>{const [kind,id]=$('taskHistory').value.split(':');action($('taskHistory'),async()=>{clearWorkspace();if(!id){selectSource('raw');return;}if(kind==='product')await restoreProduct(id,true);else if(kind==='execution')await restoreBatch(id);else{const e=executions.find(b=>b.previewId===id);if(e)await restoreBatch(e.id);else await restorePreview(previews.find(p=>p.id===id));}});};
-  function saveWorkspace(){saveIntake();generation.saveEdits();if(preview&&!batch){collectRows();saveReview();}}
-  function saveIntakeField(event){if(intakeFields.includes(event.target.id)||['erpConnection','targetStore','batchMother'].includes(event.target.id)||event.target.closest('#productInputs'))saveIntake();}
+  $('newBatch').onclick=()=>{if(isBusy())return;clearWorkspace();selectSource('folder');};
+  $('taskHistory').onchange=()=>{const [kind,id]=$('taskHistory').value.split(':');action($('taskHistory'),async()=>{clearWorkspace();if(!id){selectSource('folder');return;}if(kind==='product')await restoreProduct(id,true);else if(kind==='execution')await restoreBatch(id);else{const e=executions.find(b=>b.previewId===id);if(e)await restoreBatch(e.id);else await restorePreview(previews.find(p=>p.id===id));}});};
+  function saveWorkspace(){saveIntake();if(preview&&!batch){collectRows();saveReview();}}
+  function saveIntakeField(event){if(intakeFields.includes(event.target.id)||['erpConnection','targetStore','batchMother'].includes(event.target.id))saveIntake();}
   document.querySelector('.listing-workspace').addEventListener('input',saveIntakeField);
   document.querySelector('.listing-workspace').addEventListener('change',saveIntakeField);
   window.addEventListener('pagehide',saveWorkspace);
@@ -348,9 +333,9 @@
   // Also catch saves from another desktop/browser profile and retry deferred or failed reads.
   setInterval(refreshStoreConfig,5000);
   window.ListingWorkspace={
-    getState:()=>({ready:configReady,busy:isBusy(),locked:!!taskContext||!!preview||!!generation.batch||!!batch,storeKey:$('targetStore').value,erpKey:$('erpConnection').value}),
+    getState:()=>({ready:configReady,busy:isBusy(),locked:!!taskContext||!!preview||!!batch,storeKey:$('targetStore').value,erpKey:$('erpConnection').value}),
     selectStore:store=>{
-      if(taskContext||preview||generation.batch||batch)return false;
+      if(taskContext||preview||batch)return false;
       // 切回标签会重新同步店铺，只有绑定变化时才重置逐商品母稿。
       if($('erpConnection').value===store.erpKey&&$('targetStore').value===store.key)return true;
       renderConnections(store.erpKey,store.key);
@@ -358,38 +343,18 @@
       return true;
     }
   };
-  async function importWorkspaceOriginals(productId){
-    const result=await request('/api/workspace/listing-source',{productId,platform:'temu',source:'raw'});
-    const storeKey=window.WorkspacePageBoot?.context?.storeKey;
-    const shop=config.stores.find(s=>s.key===storeKey);
-    if(shop)renderConnections(shop.erpKey,shop.key);
-    selectSource('raw');
-    generation.import(result);
-    $('folderPath').value='';
-    notice(`已从商品库带入「${result.label}」的 ${result.products[0].images.length} 张原图，请核对资料并选择店铺、母稿和裂变套数。`);
-  }
-  (async()=>{let importedOriginals=false;try{
+  (async()=>{try{
     token=(await request('/api/session')).token;config=await api('config');renderConnections(listingErps().length===1?listingErps()[0].key:'','');$('folderPath').value=config.defaultFolder;
     await history();const params=new URLSearchParams(location.search);let active=activeTask();
     let importError='';
-    if(params.get('source')==='raw'&&params.get('workspaceProduct')){
-      pending++;syncControls();notice('正在读取商品库原图…');
-      try{
-        await importWorkspaceOriginals(params.get('workspaceProduct'));
-        importedOriginals=true;
-        window.history.replaceState(null,'','/temu/listings');
-        return;
-      }catch(error){importError='未能带入商品原图：'+error.message;}
-      finally{pending--;syncControls();}
-    }
     if(params.get('batch'))active={kind:'execution',id:params.get('batch')};
     else if(params.get('preview'))active={kind:'preview',id:params.get('preview')};
     else if(params.get('product'))active={kind:'product',id:params.get('product')};
     else if(params.get('group')||params.get('draft')){const p=await api('import-generated',params.get('group')?{groupId:params.get('group')}:{draftId:params.get('draft')});await history();if(p.source?.draftId)await openGeneratedDraft(p);else await restorePreview(p);window.history.replaceState(null,'','/temu/listings');return;}
     if(!active){const e=localStorage.getItem('temu-erp-active'),g=localStorage.getItem('merchant-active-batch'),p=localStorage.getItem('erp-review-current');active=e?{kind:'execution',id:e}:g?{kind:'product',id:g}:p?{kind:'preview',id:p}:null;}
     restoreExecutionMode(active?.kind,active?.id);
-    if(active?.kind==='execution')await restoreBatch(active.id);else if(active?.kind==='product')await restoreProduct(active.id);else if(active?.kind==='preview')await restorePreview(previews.find(p=>p.id===active.id),params.get('store'));else if(!restoreIntake())selectSource('raw');
+    if(active?.kind==='execution')await restoreBatch(active.id);else if(active?.kind==='product')await restoreProduct(active.id);else if(active?.kind==='preview')await restorePreview(previews.find(p=>p.id===active.id),params.get('store'));else if(!restoreIntake())selectSource('folder');
     if(preview?.source?.kind!=='product-batch')window.history.replaceState(null,'','/temu/listings');
     if(importError)notice(importError,true);else if(!config.stores.length){notice('请先配置浏览器、ERP 连接和店铺母稿。 ');const link=document.createElement('a');link.href='/settings';link.textContent='前往连接设置';$('listingNotice').append(link);}
-  }catch(e){notice(e.message,true);selectSource('raw');}finally{configReady=!!config;if(importedOriginals)saveIntake();refreshStoreConfig();window.dispatchEvent(new Event('workbench-listing-ready'));}})();
+  }catch(e){notice(e.message,true);selectSource('folder');}finally{configReady=!!config;refreshStoreConfig();window.dispatchEvent(new Event('workbench-listing-ready'));}})();
 })();
