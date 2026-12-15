@@ -25,8 +25,11 @@ async function main() {
     config: { type: 'string' },
     initialize: { type: 'boolean' },
     'shein-detail-pages': { type:'string' },
+    'temu-pages': { type:'string' },
   } });
   if (!values.config) throw new Error('请用 --config 指定店铺配置文件');
+  const temuPages = Number(values['temu-pages'] ?? 2);
+  if (!Number.isSafeInteger(temuPages) || temuPages<1) throw new Error('Temu 采集页数必须为正整数');
   const configPath = path.resolve(values.config);
   const dataDir = path.dirname(configPath);
   const config = JSON.parse((await readFile(configPath, 'utf8')).replace(/^\uFEFF/, ''));
@@ -61,6 +64,7 @@ async function main() {
           audit = await collectRongyue(binding.platform, {
             history: binding.platform === 'shein' ? returnHistory(database, run.storeId) : undefined,
             detailPages: Number(values['shein-detail-pages'] ?? 3),
+            maxPages: binding.platform==='temu' ? temuPages : 1,
             profile: binding.profile, expectedId: binding.externalId, onWindow: handle => { window = handle; },
           });
         } catch (error) { failure = error; }
