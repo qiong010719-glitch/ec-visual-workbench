@@ -109,6 +109,54 @@ test('an explicitly different upstream model is rejected instead of labeling its
   assert.equal(app.requests.length,1);
 });
 
+test('Image 2 accepts the observed Suanzhou response name on generation and reference edits', async t => {
+  const returned = 'gpt-image-2-codex';
+  const app = await fixture(t, {respond: (_req, res) => {
+    res.writeHead(200, {'Content-Type':'application/json'});
+    res.end(JSON.stringify({model:returned, data:[{b64_json:png.toString('base64')}]}));
+  }});
+  const reference = app.saveImage(png);
+  for (const [id, images] of [['alias_generate', []], ['alias_edit', [reference]]]) {
+    const result = await app.post('/api/generate', {model:image2, prompt:'商品图', images, firebase_tasks:[{taskId:id, slot:0}]});
+    assert.equal(result.status, 202);
+    const task = await app.settled(id);
+    assert.equal(task.status, 'completed');
+    assert.equal(task.model, image2);
+    assert.equal(task.providerModel, returned);
+    const image = await fetch(new URL(task.imageUrl, app.base));
+    assert.equal(image.status, 200);
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), png);
+  }
+  assert.deepEqual(app.requests.map(r => [r.path, r.model]), [['/images/generations',image2], ['/images/edits',image2]]);
+});
+
+test('only the exact response name is accepted for Image 2 and dated canonical names remain valid', async t => {
+  let returned;
+  const app = await fixture(t, {respond: (_req, res) => {
+    res.writeHead(200, {'Content-Type':'application/json'});
+    res.end(JSON.stringify({model:returned, data:[{b64_json:png.toString('base64')}]}));
+  }});
+  const cases = [
+    [sunburst, 'gpt-image-2-codex', 'failed'],
+    [image2, 'gpt-image-2-codex-preview', 'failed'],
+    [image2, 'gpt-image-2-2026-12-18', 'completed'],
+    [sunburst, 'gpt-image-2.5-sunburst-2026-12-18', 'completed'],
+  ];
+  for (const [i, [model, responseName, status]] of cases.entries()) {
+    returned = responseName;
+    const id = 'model_name_' + i;
+    await app.post('/api/generate', {model, prompt:'商品图', firebase_tasks:[{taskId:id, slot:0}]});
+    const task = await app.settled(id);
+    assert.equal(task.status, status);
+    assert.equal(task.providerModel, responseName);
+    if (status === 'failed') {
+      assert.match(task.error, /模型.*不一致/);
+      assert.equal(task.imageUrl, undefined);
+    }
+  }
+  assert.equal(app.requests.length, cases.length);
+});
+
 test('a queued request retains its own model while another request chooses a different one',async t=>{
   let release;const gate=new Promise(r=>release=r);let calls=0;
   const app=await fixture(t,{configuration:{IMAGE_CONCURRENCY:'1'},respond:async(_req,res,body)=>{if(++calls===1)await gate;res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({model:body.model,data:[{b64_json:png.toString('base64')}]}));}});
