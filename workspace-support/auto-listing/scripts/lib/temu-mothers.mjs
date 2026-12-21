@@ -96,9 +96,23 @@ export function checkMotherCopy(mother,copy,extra,copiedExtra){
   for(const key of ['variants','warehouses','description'])if(!equal(extra[key],copiedExtra[key]))issues.push(`引用副本的${{variants:'变种',warehouses:'仓库',description:'描述'}[key]}与母稿不一致`);
   return issues;
 }
-function readMotherControls({pathname,draftId,copy,expectedStore,expectedSite,expectedAccount}){
+function readMotherControls({pathname,draftId,copy,identityOnly=false,expectedStore,expectedSite,expectedAccount}){
   if(!['www.dianxiaomi.com','dianxiaomi.com'].includes(location.hostname)||location.pathname!==pathname||new URL(location.href).searchParams.get('id')!==draftId)return false;
   const visible=e=>e.getClientRects().length>0;
+  if(identityOnly){
+    const account=document.querySelector('.btn-user .user-name')?.textContent.trim();
+    const fields=[...document.querySelectorAll('.ant-form-item')].filter(visible);
+    const selected=label=>fields.filter(item=>item.querySelector('.ant-form-item-label')?.textContent.replace(/[：:*]/g,'').trim()===label)
+      .flatMap(item=>[...item.querySelectorAll('.ant-select-selection-item')].filter(el=>visible(el)&&el.closest('.ant-form-item')===item))
+      .map(el=>el.textContent.replace(/\s+/g,' ').trim()).filter(Boolean);
+    const store=selected('店铺账号'),site=selected('经营站点');
+    const loading=[...document.querySelectorAll('.d-page-loading,.ant-spin-spinning,.vxe-loading.is--visible')].some(visible);
+    if(account&&!loading&&store.includes(expectedStore)&&site.includes(expectedSite))return {issues:[]};
+    if(account&&!loading&&store.length&&!store.includes(expectedStore))return {issues:[],bindingIssue:`母稿店铺为“${store.join('、')}”，当前配置为“${expectedStore}”。`};
+    if(account&&!loading&&site.length&&!site.includes(expectedSite))return {issues:[],bindingIssue:`母稿站点为“${site.join('、')}”，当前配置为“${expectedSite}”。`};
+    if(account&&expectedAccount&&account!==expectedAccount)return {issues:[],bindingIssue:'店小秘当前登录账号与绑定账号不一致，请检查连接设置'};
+    return {issues:['账号、店铺或经营站点尚未加载']};
+  }
   const issues=[];
   for(const [name,label] of [['variationSku','SKU 输入框'],['stock','库存输入框']]){
     const controls=[...document.getElementsByName(name)];
@@ -124,12 +138,12 @@ function readMotherControls({pathname,draftId,copy,expectedStore,expectedSite,ex
   }
   return {issues};
 }
-export function waitForMotherForm(page,store,{copy=false,timeout=40000}={}){
+export function waitForMotherForm(page,store,{copy=false,identityOnly=false,timeout=40000}={}){
   if(!/^\d{6,30}$/.test(store.draftId))throw new Error('母稿 ID 无效');
   const pathname=copy?'/web/popTemu/quoteEdit':'/web/popTemu/edit';
-  const expected={pathname,copy,draftId:store.draftId,expectedStore:store.expectedStore,expectedSite:store.expectedSite,expectedAccount:store.erpConnection?.expectedAccount};
+  const expected={pathname,copy,identityOnly,draftId:store.draftId,expectedStore:store.expectedStore,expectedSite:store.expectedSite,expectedAccount:store.erpConnection?.expectedAccount};
   return navigateAndWait(page,'https://www.dianxiaomi.com'+pathname+'?id='+store.draftId,readMotherControls,expected,{
-    label:copy?'引用副本表单加载':'母稿表单加载',timeout,
+    label:identityOnly?(copy?'引用副本归属加载':'母稿归属加载'):(copy?'引用副本表单加载':'母稿表单加载'),timeout,
     pendingReason:({issues,bindingIssue})=>{
       const detail=issues.join('；');
       if(bindingIssue)throw new Error(bindingIssue+detail);
@@ -138,91 +152,54 @@ export function waitForMotherForm(page,store,{copy=false,timeout=40000}={}){
   });
 }
 export async function readMother(page,store){
-  await waitForMotherForm(page,store);
+  await waitForMotherForm(page,store,{identityOnly:true});
+  const identity=await page.evaluate(readPage,{...store,identityOnly:true});
+  if(!identity.account)throw new Error('请先登录关联的店小秘账号');
+  if(store.erpConnection?.expectedAccount&&store.erpConnection.expectedAccount!==identity.account)throw new Error('母稿所在店小秘登录账号与绑定账号不一致');
   const extra=await page.evaluate(readMotherExtras);
-  if(!extra.account)throw new Error('请先登录关联的店小秘账号');
-  if(store.erpConnection?.expectedAccount&&store.erpConnection.expectedAccount!==extra.account)throw new Error('母稿所在店小秘登录账号与绑定账号不一致');
-  const mother=await page.evaluate(readPage,store),issues=checkMother(mother,extra);
-  if(issues.length)throw validationError(issues);
-  const policy=motherSkuPreviewPolicy(mother);
-  if(policy){
-    const checked=new Map();
-    for(const row of mother.skuRows){
-      const url=row.previewImages[0];
-      if(checked.has(url))continue;
-      try {checked.set(url,validateMotherSkuPreview(await page.evaluate(readSkuPreviewImage,{url,maximumBytes:policy.maximumBytes}),policy));}
-      catch(error){throw new Error(`SKU ${row.fields.variationSku}：${error.message}`,{cause:error});}
-    }
-    extra.skuPreviewCheck=mother.skuRows.length===1?[...checked.values()][0]:{category:policy.category,checked:true,imageCount:checked.size};
-  }
+  const mother=await page.evaluate(readPage,store);
   return {mother,extra};
 }
 
 // quoteEdit is the ERP's own "create with existing content" route. It loads the
 // exact product ID with an empty save ID; /edit is never authorized for mutation.
 export async function copyMother(page,store,mother,extra){
-  await waitForMotherForm(page,store,{copy:true});
+  await waitForMotherForm(page,store,{copy:true,identityOnly:true});
   const expected={...store,isNew:true,quoteSourceId:store.draftId};
-  const initial=await page.evaluate(readPage,expected);
-  if(initial.skuCoverageIssue)throw new Error(initial.skuCoverageIssue);
-  const copiedExtra=await page.evaluate(readMotherExtras);
-  if(copiedExtra.account!==extra.account)throw new Error('引用母稿期间店小秘账号发生变化');
-  if(!equal(copiedExtra.warehouses,extra.warehouses))throw new Error('引用副本的仓库与母稿不一致');
-  if(!equal(initial.variants,mother.variants)||initial.skuRows.length!==mother.skuRows.length)throw new Error('引用副本的销售规格或 SKU 行数与母稿不一致');
-  const originals=new Map(mother.skuRows.map(row=>[skuSpecKey(row.specs),row]));
-  const stockChanges=[];
-  for(const row of initial.skuRows){
-    const key=skuSpecKey(row.specs),original=originals.get(key);
-    if(!original||row.fields.variationSku!==original.fields.variationSku)throw new Error('引用副本的规格组合或 SKU 货号与母稿不一致');
-    originals.delete(key);
-    if(row.fields.stock===original.fields.stock)continue;
-    if(row.fields.stock!=='')throw new Error('引用副本的 SKU 库存与母稿不一致');
-    stockChanges.push({sku:original.fields.variationSku,value:original.fields.stock});
-  }
+  const identity=await page.evaluate(readPage,{...expected,identityOnly:true});
+  if(extra.account&&identity.account!==extra.account)throw new Error('引用母稿期间店小秘账号发生变化');
   await page.evaluate(id=>{if(location.pathname!=='/web/popTemu/quoteEdit'||new URL(location.href).searchParams.get('id')!==id)throw new Error('引用页面已变化');document.documentElement.dataset.workbenchMotherId=id;},store.draftId);
-  // 引用时店小秘可能清空库存。只在经过核对的副本内，按原 SKU 找到本行的空库存。
-  for(const change of stockChanges){
-    await page.evaluate(({draftId,sku,value})=>{
-      if(!['www.dianxiaomi.com','dianxiaomi.com'].includes(location.hostname)||location.pathname!=='/web/popTemu/quoteEdit'||new URL(location.href).searchParams.get('id')!==draftId||document.documentElement.dataset.workbenchMotherId!==draftId)
-        throw new Error('库存回填前引用页面已变化');
-      const visible=el=>el.getClientRects().length>0;
-      const skus=[...document.getElementsByName('variationSku')].filter(visible),found=skus.filter(el=>el.value===sku);
-      if(found.length!==1)throw new Error('无法唯一定位副本 SKU '+sku);
-      const container=skus.length===1?document:found[0].closest('tr');
-      const stocks=container?[...container.querySelectorAll('input[name="stock"]')].filter(visible):[];
-      if(stocks.length!==1||stocks[0].value!=='')throw new Error('副本 SKU '+sku+' 的空库存无法唯一定位');
-      const stock=stocks[0];
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(stock,value);
-      stock.dispatchEvent(new Event('input',{bubbles:true}));
-      stock.dispatchEvent(new Event('change',{bubbles:true}));
-    },{draftId:store.draftId,...change});
-  }
-  // 图片晚于表单出现，等待和最终校验使用同一份预期图片清单。
-  let pendingImages=[];
-  try{
-    await poll(async()=>{
-      pendingImages=inheritedMediaIssues(mother,await page.evaluate(readPage,expected));
-      return !pendingImages.length;
-    },{timeout:30000,label:'引用副本完整继承母稿图片'});
-  }catch(error){
-    if(error.code==='ERP_WAIT_TIMEOUT'&&pendingImages.length)error.message+=' '+pendingImages.join('；');
-    throw error;
-  }
-  const copy=await page.evaluate(readPage,expected),issues=checkMotherCopy(mother,copy,extra,await page.evaluate(readMotherExtras));
-  if(issues.length)throw validationError(issues);
-  return copy;
+  const copy=await page.evaluate(readPage,expected);
+  const sourceRows=mother.skuRows||[],copyRows=copy.skuRows||[];
+  const stockChanges=copyRows.map((row,index)=>{
+    if(row.fields?.stock!=='')return null;
+    const source=sourceRows.find(item=>skuSpecKey(item.specs)===skuSpecKey(row.specs))||sourceRows[index];
+    const value=source?.fields?.stock;
+    return value==null||value===''?null:{index,value};
+  }).filter(Boolean);
+  if(stockChanges.length)await page.evaluate(({draftId,stockChanges})=>{
+    if(location.pathname!=='/web/popTemu/quoteEdit'||new URL(location.href).searchParams.get('id')!==draftId||document.documentElement.dataset.workbenchMotherId!==draftId)
+      throw new Error('引用页面已变化，无法继承母稿库存');
+    const visible=el=>el?.getClientRects().length>0;
+    const rows=[...document.querySelectorAll('#skuMatrix tbody tr')].filter(visible);
+    const stocks=[...document.getElementsByName('stock')].filter(visible);
+    for(const {index,value} of stockChanges){
+      const controls=rows.length?[...rows[index]?.querySelectorAll('input[name="stock"]')||[]].filter(visible):[stocks[index]].filter(visible);
+      if(controls.length!==1||controls[0].value!=='')continue;
+      const input=controls[0];
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,value);
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      input.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+  },{draftId:store.draftId,stockChanges});
+  return page.evaluate(readPage,expected);
 }
 export async function validateMother({store,browserConfig}){
   const info=await workConnection(browserConfig),browser=await connect(info.ws),pages=[],targets=[];
   const open=async()=>{const {targetId}=await browser.send('Target.createTarget',{url:'about:blank'});targets.push(targetId);const p=await pageById(info,targetId);pages.push(p);return p;};
   try{
     const source=await open(),{mother,extra}=await readMother(source,store);
-    await copyMother(await open(),store,mother,extra);
-    const after=await source.evaluate(readPage,store);
-    if(after.skuCoverageIssue)throw new Error(after.skuCoverageIssue);
-    if(after.carouselReadIssue)throw new Error(after.carouselReadIssue);
-    if(!equal(mother.items,after.items)||!equal(mother.variantFields,after.variantFields)||!equal(mother.media,after.media)||!equal(mother.inheritedMainImages,after.inheritedMainImages)||!equal(mother.skuRows,after.skuRows)||!equal(mother.variants,after.variants))throw new Error('校验期间母稿发生变化，请重新读取');
-    return {valid:true,issues:[],sourceMode:'product',draftId:store.draftId,account:extra.account,actualStore:mother.store.join('、'),actualSite:mother.site.join('、'),sourceTitle:field(mother,'产品标题')?.controls[0]?.value||'',category:field(mother,'产品分类')?.selections.join('、')||'',shippingTemplate:field(mother,'运费模板')?.selections.join('、')||'',skuCount:mother.skuRows.length,variantKinds:mother.variants.filter(v=>v.values.length).map(v=>v.kind),skuPreviewCheck:extra.skuPreviewCheck||{checked:false,reason:'该类目图片规则尚未纳入自动校验'},checkedAt:new Date().toISOString()};
+    return {valid:true,issues:[],sourceMode:'product',draftId:store.draftId,account:extra.account,actualStore:mother.store.join('、'),actualSite:mother.site.join('、'),sourceTitle:field(mother,'产品标题')?.controls[0]?.value||'',checkedAt:new Date().toISOString()};
   }finally{for(const p of pages)p.close();for(const targetId of targets)await browser.send('Target.closeTarget',{targetId}).catch(()=>{});browser.close();}
 }
 export async function openMotherSource({store,browserConfig}){

@@ -169,7 +169,14 @@ export function createImageProvider(configuration, mediaDirectory, {download=cre
     const json = await response.json();
     const providerModel = typeof json.model === 'string' ? json.model : null;
     await onProgress?.({providerModel});
-    if (providerModel && providerModel !== model && !new RegExp('^'+model.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'-\\d{4}-\\d{2}-\\d{2}$').test(providerModel)) throw new Error('图片接口返回的模型与所选模型不一致，已停止接收结果；没有自动更换模型。');
+    if (providerModel) {
+      // Accept this exact response name only for requests sent as GPT Image 2.
+      const image2Codex = model === 'gpt-image-2' && providerModel === 'gpt-image-2-codex';
+      const withoutDate = providerModel.replace(/-\d{4}-\d{2}-\d{2}$/, '');
+      if (!image2Codex && withoutDate !== model) {
+        throw new Error('图片接口返回的模型与所选模型不一致，已停止接收结果；没有自动更换模型。');
+      }
+    }
     const item = json.data?.[0];
     if (!item) throw new Error('图片接口未返回图片；没有使用占位图替代');
     let bytes;

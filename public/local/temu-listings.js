@@ -140,7 +140,7 @@
     $('batchMother').innerHTML=(mixed?'<option value="">多份母稿（按商品选择）</option>':'')+(motherOptions(key,true)||'<option value="">请先选择店铺</option>');
     $('batchMother').value=key;
     $('erpBinding').textContent=bindingIssue()||(getErp()?(config.stores.some(s=>s.erpKey===getErp().key)?'使用此 ERP 连接中已保存的登录环境。':'此 ERP 尚未关联店铺，请在连接设置中添加或修改店铺。'):'先选择 ERP 连接，再选择它的店铺和母稿。');
-    $('motherInfo').innerHTML=selected?`<strong>${escape(selected.name)}</strong><a href="https://www.dianxiaomi.com/web/popTemu/edit?id=${escape(selected.draftId)}" target="_blank" rel="noopener">查看母稿 ${escape(selected.draftId)}</a><p>引用该母稿的类目、规格、仓库与运费设置。</p>`:mixed?'<p>本批商品使用不同母稿，请在各商品内查看。</p>':'<p class="muted">选择店铺后，使用对应的母稿。</p>';
+    $('motherInfo').innerHTML=selected?`<strong>${escape(selected.name)}</strong><a href="https://www.dianxiaomi.com/web/popTemu/edit?id=${escape(selected.draftId)}" target="_blank" rel="noopener">查看母稿 ${escape(selected.draftId)}</a><p>裂变时沿用用户母稿中的商品资料，仅替换本条商品的新标题、货号、SKU、主图和详情图。</p>`:mixed?'<p>本批商品使用不同母稿，请在各商品内查看。</p>':'<p class="muted">选择店铺后，使用对应的母稿。</p>';
     $('batchMotherHint').textContent=motherLocked()?'本批已有执行清单，母稿已锁定。新增商品请新建批次。':'选择后应用于本批全部商品，也可在商品内单独调整。';
     $('batchMother').disabled=isBusy()||!shop?.templates.length||motherLocked();
   }

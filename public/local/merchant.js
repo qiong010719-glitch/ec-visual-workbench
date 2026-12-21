@@ -333,7 +333,7 @@
     for(const element of [$('templateInputs'),$('addTemplate'),$('storeMothers').querySelector('.note'),$('storeMothersTitle')])element.hidden=amazon;
     if(amazon)$('storeEditorHelp').textContent='Amazon 可保存店铺绑定并制作内容，自动发布尚未接入。';
     $('saveStore').textContent=amazon?'保存店铺绑定':editing?'校验并保存修改':'校验并保存店铺';
-    $('storeSaveHint').textContent=amazon?'Amazon 店铺仅保存绑定，自动发布尚未接入。':'保存时会核对账号、店铺、站点和商品母稿；通过后，上架页会自动更新。';
+    $('storeSaveHint').textContent=amazon?'Amazon 店铺仅保存绑定，自动发布尚未接入。':'保存时只确认账号、店铺、站点和母稿链接；通过后，上架页会自动更新。';
   }
   function focusStoreDetails(){
     $('storeEditor').hidden=false;
@@ -373,10 +373,9 @@
     const result=templateChecks.get(checkKey(t)),saved=savedTemplate(t),proof=result?.valid?result:saved;
     if(result&&!result.valid)return {label:'需要处理',tone:'error',detail:result.issues.join('\n')};
     if(proof){
-      const specs=proof.skuCount?` · ${proof.variantKinds?.length?proof.variantKinds.join('、')+' · ':''}${proof.skuCount} 行 SKU`:'';
-      return {label:saved?'已校验':'已校验 · 待保存',tone:'success',detail:`${proof.actualStore||storeContext().expectedStore} · ${proof.actualSite||storeContext().expectedSite} · ${proof.category||'类目已核对'}${specs} · 运费：${proof.shippingTemplate||'已填写'}${proof.sourceTitle?' · 商品：'+proof.sourceTitle:''}${saved?'':'。点击“保存店铺”后生效。'}`};
+      return {label:saved?'已校验':'已校验 · 待保存',tone:'success',detail:`${proof.actualStore||storeContext().expectedStore} · ${proof.actualSite||storeContext().expectedSite} · 母稿归属已确认${proof.sourceTitle?' · 商品：'+proof.sourceTitle:''}${saved?'':'。点击“保存店铺”后生效。'}`};
     }
-    return {label:'待校验',tone:'',detail:'直接读取链接对应的商品。开始裂变前会重新检查店铺、站点、规格、库存和运费。'};
+    return {label:'待校验',tone:'',detail:'直接读取链接对应的商品。开始裂变前会重新确认账号、店铺和站点。'};
   }
   function paintTemplateStatus(){
     updateStoreEditor();
@@ -416,7 +415,7 @@
     storeAction(b,async()=>{const index=Number(b.dataset.checkTemplate??b.dataset.openTemplate),t=templates[index];
       const payload={...storeContext(),draftId:draftIdFromInput(t.draftId,index)};
       if(b.dataset.openTemplate!==undefined){const result=await api('/api/temu/erp/open-mother',payload);notice(result.message);return;}
-      notice('正在按链接读取母稿，并检查新品副本能否正确继承资料…');
+      notice('正在按链接确认母稿归属…');
       const requestKey=checkKey(t),result=await api('/api/temu/erp/mother-check',payload);collectTemplates();const current=templates.find(x=>x.key===t.key);
       if(!current||checkKey(current)!==requestKey){paintTemplateStatus();notice('母稿或店铺输入已变化，请重新读取当前链接。');return;}
       templateChecks.set(requestKey,result);

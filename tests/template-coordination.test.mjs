@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {checkMother,checkMotherCopy} from '../workspace-support/auto-listing/scripts/lib/temu-mothers.mjs';
-import {motherSkuPreviewPolicy,validateMotherSkuPreview} from '../../scripts/lib/erp-image-rules.mjs';
+import {motherSkuPreviewPolicy,validateMotherSkuPreview} from '../workspace-support/auto-listing/scripts/lib/erp-image-rules.mjs';
 import {merchantFixture} from './merchant-fixture.mjs';
 const snapshot=()=>({items:['产品分类','承诺发货时效','运费模板'].map(label=>({label,selections:['已填写'],checked:[],controls:[]})),variantFields:{variationSku:['A'],price:['10'],skuLength:['10'],skuWidth:['10'],skuHeight:['10'],weight:['10'],stock:['2']},media:{skuPreviewImages:['sku.jpg'],mainImages:['main.jpg'],detailImages:['detail.jpg']}});
 const extra=()=>({variants:[{kind:'风格',values:['A']},{kind:'颜色',values:[]}],warehouses:['加拿大仓'],description:{images:['detail.jpg'],text:''}});
@@ -30,21 +30,12 @@ test('failed mother preflight stops planning and image generation before model c
  f.invalidMothers.add('987654321');for(const action of ['plan','generate'])await assert.rejects(f.api('/api/products/'+b.id+'/'+action,{}),/母稿校验未通过/);assert.equal(modelCalls,0);assert.equal(f.writes.length,0);
 });
 
-test('changed mother SKU picture fails a fresh check before planning or generation',async t=>{
- let modelCalls=0,checks=0;
- const policy=motherSkuPreviewPolicy({items:[{label:'产品分类',selections:['海报和印刷品']}]});
- let image={width:1024,height:1024,bytes:10000};
- const f=await merchantFixture({provider:async()=>{modelCalls++;throw Error('must not run');},titlePlanner:async()=>{modelCalls++;return [];},erpAdapter:{validateMother:async({store})=>{
-   checks++;validateMotherSkuPreview(image,policy);return {valid:true,sourceMode:'product',draftId:store.draftId};
+test('changed mother content does not fail the fresh identity check',async t=>{
+ let checks=0;
+ const f=await merchantFixture({erpAdapter:{validateMother:async({store})=>{
+   checks++;return {valid:true,sourceMode:'product',draftId:store.draftId,actualStore:store.expectedStore,actualSite:store.expectedSite};
  }}});t.after(()=>f.close());
- const imported=await f.api('/api/products/import-folder',{folder:f.input});
- const payload={requestId:'sku-fresh-check',storeKey:'merchant-ca',products:[{...imported.products[0],count:1,templateKey:'canvas-a'}],imageCount:1,ratio:'1:1',mode:'fast'};
- await assert.rejects(f.api('/api/products',{...payload,requestId:'reject-portrait',ratio:'3:4'}),/1:1/);
- const b=await f.api('/api/products',payload);
  const settings=await f.api('/api/settings'),shop=settings.stores[0];
- await f.api('/api/temu/erp/mother-check',{...shop,...shop.templates[0]});const before=checks;
- image={width:1280,height:1949,bytes:395177};
- for(const action of ['plan','generate'])await assert.rejects(f.api('/api/products/'+b.id+'/'+action,{}),/母稿 SKU 预览图.*1280×1949/);
- assert.equal(modelCalls,0);assert.equal(f.writes.length,0);assert.ok(checks>=before+2);
+ const result=await f.api('/api/temu/erp/mother-check',{...shop,...shop.templates[0]});
+ assert.equal(result.valid,true);assert.equal(result.actualStore,shop.expectedStore);assert.equal(result.actualSite,shop.expectedSite);assert.equal(checks,1);
 });
-

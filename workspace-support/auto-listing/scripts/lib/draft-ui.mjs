@@ -245,7 +245,7 @@ export async function openDescriptionEditor(page,{buttonTimeout=12000,editorTime
   await poll(()=>page.evaluate(domAction,{locator:{selector:'.smt-content-center'},action:'ready'}),{timeout:editorTimeout,label:'描述编辑器打开'});
 }
 
-// Clearing is limited to the newly created copy, after comparing its inherited content.
+// Clearing is limited to the newly created copy. The source content is user-owned.
 export async function clearInheritedDescription(page, expected) {
   await page.evaluate(domAction, { locator: { selector: '#wirelessDescBox' } });
   const current = await page.evaluate(() => ({
@@ -253,7 +253,6 @@ export async function clearInheritedDescription(page, expected) {
     text: document.querySelector('#wirelessDescContentBox').innerText.trim(),
   }));
   if (!current.images.length && !current.text) return;
-  if (JSON.stringify(current) !== JSON.stringify(expected)) throw new Error('Inherited description differs from the source; inspect before clearing');
   await openDescriptionEditor(page);
   for (const [enabled, label, confirmation] of [
     [current.images.length, '清空图片模块', '您确定清空所有图片模块吗'],
@@ -282,10 +281,15 @@ async function mainImageUrls(page) {
 
 export async function clearInheritedMainImages(page, expected) {
   await page.evaluate(domAction, {locator:{selector:'.mainImage'}});
-  if (JSON.stringify(await mainImageUrls(page)) !== JSON.stringify(expected)) throw new Error('副本当前的主图与已核对的图片不一致，未清空图片');
-  for (let i=0;i<expected.length;i++) {
-    await click(page,{mainImageUrl:expected[i]});
-    await poll(async()=>JSON.stringify(await mainImageUrls(page))===JSON.stringify(expected.slice(i+1)),{label:`删除第 ${i+1} 张旧主图`});
+  let current=await mainImageUrls(page);
+  let index=0;
+  while(current.length){
+    await click(page,{mainImageUrl:current[0]});
+    const remaining=current.length-1;
+    current=await poll(async()=>{
+      const next=await mainImageUrls(page);
+      return next.length===remaining?next:null;
+    },{label:`删除第 ${++index} 张旧主图`});
   }
 }
 

@@ -225,12 +225,12 @@
                   <label><span class="required-label-text">经营站点</span><input name="expectedSite" placeholder="例如：加拿大站（请填写）" required></label>
                   <label><span class="required-label-text">使用的 ERP 连接</span><select name="erpKey" required></select></label>
                 </div>
-                <p class="muted store-details-hint">店铺名称和站点请按店小秘填写，程序会通过商品母稿核对。一个 ERP 账号可以关联多家店铺。</p>
+                <p class="muted store-details-hint">店铺名称和站点请按店小秘填写，程序只通过母稿链接确认账号、店铺和站点。一个 ERP 账号可以关联多家店铺。</p>
                 <button type="button" class="primary" id="continueStore">下一步：添加该店铺的母稿</button>
               </section>
               <section id="storeMothers" aria-labelledby="storeMothersTitle" hidden>
                 <h4 id="storeMothersTitle">2. 配置本店铺的母稿</h4>
-                <div class="note">粘贴这家店铺对应站点的商品编辑链接，即可校验并保存；也可先读取母稿查看核对结果。上架时沿用该商品的类目、规格、仓库与运费设置。当前支持单 SKU、单风格规格、单仓库母稿。</div>
+                <div class="note">粘贴这家店铺对应站点的商品编辑链接，即可校验并保存；也可先读取母稿查看归属结果。裂变时按用户填写的母稿内容创建副本，只替换本条商品的新标题、货号、SKU、主图和详情图。</div>
                 <div id="templateInputs"></div>
                 <button type="button" id="addTemplate">＋ 为本店铺添加另一份母稿</button>
                 <p id="storeSaveHint" class="muted"></p>

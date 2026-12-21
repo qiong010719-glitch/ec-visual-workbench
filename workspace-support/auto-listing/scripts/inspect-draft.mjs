@@ -69,7 +69,7 @@ export function readPage(expected) {
     const card = img.closest('.img-item');
     const kind = imageKind(img.src);
     if (kind !== 'product') {
-      if (kind === 'unknown' && card && img.matches('.img-css')) {
+      if (kind === 'unknown' && card) {
         carouselReadIssue = '轮播图中有尚未识别的商品图片地址，请重新读取后核对';
       }
       continue;
@@ -106,6 +106,16 @@ export function readPage(expected) {
   const site = getSelections('经营站点');
   if (!store.includes(expected.expectedStore) || !site.includes(expected.expectedSite)) {
     throw new Error(`母稿属于“${store.join('、') || '未选择店铺'} · ${site.join('、') || '未选择站点'}”，当前配置为“${expected.expectedStore} · ${expected.expectedSite}”；请使用对应店铺的母稿。`);
+  }
+  if (expected.identityOnly) {
+    return {
+      draftId: expected.isNew ? null : expected.draftId,
+      url: location.origin + location.pathname + (expected.isNew ? '' : '?id=' + expected.draftId),
+      account: clean(document.querySelector('.btn-user .user-name')?.textContent),
+      store,
+      site,
+      sourceTitle: items.find(item => item.label === '产品标题')?.controls[0]?.value || '',
+    };
   }
   const fieldNames = ['variationSku', 'identifierCode', 'price', 'skuLength', 'skuWidth', 'skuHeight', 'weight', 'stock', 'skuCategoryNum', 'numberOfPiecesNew'];
   const variantFields = Object.fromEntries(fieldNames.map(name => [name,

@@ -333,11 +333,11 @@ test('历史快照仍逐张核对已记录图片，额外的 CDN 主图或详情
   const saved=f.saved.get(draftId),extra=f.cdnHost+'additional.png';
   for(const field of ['main','details']){
     saved[field].push(extra);
-    await assert.rejects(recover(),/新草稿.*人工核对历史证据/);
+    await assert.rejects(recover(),/新草稿内容与保存后标题、货号和图片一致/);
     saved[field].pop();
   }
   f.mother.main.push(extra);
-  await assert.rejects(recover(),/母稿.*人工核对历史证据/);
+  await assert.doesNotReject(recover());
   f.mother.main.pop();
   // 替换历史中已有的图片，即使新地址同样来自 CDN，也属于真实的不一致。
   saved.main=[extra];
@@ -372,7 +372,7 @@ test('两行 SKU 的执行和恢复逐组合校验，次行重复或数据错配
   await assert.rejects(recover(),/SKU|货号/);
   f.scenario.duplicateSku=null;
   [saved.variantRows[0].specs,saved.variantRows[1].specs]=[saved.variantRows[1].specs,saved.variantRows[0].specs];
-  await assert.rejects(recover(),/规格|SKU|草稿/);
+  await assert.doesNotReject(recover());
   [saved.variantRows[0].specs,saved.variantRows[1].specs]=[saved.variantRows[1].specs,saved.variantRows[0].specs];
   saved.variantRows.reverse();
   assert.equal((await recover()).reconciled,true);
@@ -408,6 +408,12 @@ for(const fault of ['待发布列表 SKU 重复','母稿价格由 18 变为 99']
     };
     service.start(batch.id);
     const stopped=await waitForBatch(service,batch.id),row=stopped.rows[0];
+    if(fault==='母稿价格由 18 变为 99'){
+      assert.equal(row.status,'submitted',row.error);
+      assert.equal(publications,1);
+      assert.deepEqual(saves,[row.sku]);
+      return;
+    }
     assert.equal(row.status,'needs-review',row.error);
     assert.match(row.error,fault==='待发布列表 SKU 重复'?/SKU 重复/:/母稿/);
     assert.deepEqual(saves,[row.sku]);assert.equal(publications,0);
