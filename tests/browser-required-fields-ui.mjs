@@ -53,7 +53,13 @@ await page.route('**/*',async route=>{
   if(url.pathname.endsWith('/categories/select')){
     assert.equal(payload.storeBindingKeys.length,1);assert.deepEqual(payload.goodsIds,goods);assert.equal(payload.catalogId,payload.storeBindingKeys[0]+'-catalog-home');assert.deepEqual(payload.category,{id:'juicer',label:'榨汁机',path:['家居','榨汁机']});
     for(const row of job.rows.filter(row=>row.storeBindingKey===payload.storeBindingKeys[0]))row.categorySelection=payload.category;
+    if(job.rows.every(row=>row.categorySelection))job.availableActions=['process-items','prepare','pending','publish'];
     return route.fulfill({json:job});
+  }
+  if(url.pathname.endsWith('/process-items')){
+    assert.deepEqual(payload,{});
+    for(const row of job.rows){assert.equal(row.categorySelection?.id,'juicer');Object.assign(row,{saved:true,ready:true,status:'pending-publication',publicationStatus:'draft',saveIntent:{status:'confirmed'},moveIntent:{status:'confirmed'}});row.requiredFields.forEach(field=>field.missing=false);}
+    job.status='pending-publication';job.message='本批商品已全部转入待发布。';job.availableActions=['reconcile'];return route.fulfill({json:job});
   }
   if(url.pathname.endsWith('/prepare')){
     for(const row of job.rows){assert.equal(row.categorySelection?.id,'juicer');row.saved=true;row.ready=true;row.status='prepared';row.saveIntent={status:'confirmed'};row.requiredFields.forEach(field=>field.missing=false);}
@@ -88,9 +94,10 @@ try{
   }
   assert.equal(requests.filter(request=>request.path.endsWith('/categories/select')).length,2);
   assert.match(await page.locator('.row-category').first().innerText(),/家居 → 榨汁机/);
-  await page.getByRole('button',{name:'逐件补齐本批必填项并保存',exact:true}).click();
-  await page.getByRole('button',{name:'逐件将已就绪商品转入待发布',exact:true}).click();
+  await page.getByRole('button',{name:'自动逐件补齐并转待发布',exact:true}).click();
   await page.locator('.job-head .state.pending-publication').waitFor();
+  assert.equal(requests.filter(request=>request.path.endsWith('/process-items')).length,1);
+  assert.equal(requests.some(request=>request.path.endsWith('/prepare')||request.path.endsWith('/pending')||request.path.endsWith('/process')),false);
   assert.equal(requests.some(request=>request.path.endsWith('/publish')),false);
   const output=path.resolve('tests/results/required-fields-ui');fs.mkdirSync(output,{recursive:true});
   await page.screenshot({path:path.join(output,'batch-pending-desktop.png'),fullPage:true});

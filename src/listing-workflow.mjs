@@ -151,6 +151,7 @@ export function createListingWorkflow({directory,configuration={},preferences,te
     // The continuous native-batch action is offered only by an adapter that
     // actually implements a native group form. Never disguise a row loop.
     if(requiredFields(job)&&nativeCapability(job,'prepare')&&nativeCapability(job,'pending')&&job.rows.some(row=>canPrepareRow(job,row)||canMoveRow(row)))result.push('process');
+    if(requiredFields(job)&&typeof backend.prepare==='function'&&typeof backend.moveToPending==='function'&&job.rows.some(row=>canPrepareRow(job,row)&&!row.nativeCategoryIntent||canMoveRow(row)))result.push('process-items');
     if(job.templateSnapshot.platform==='temu'&&typeof backend.reviewCorrections==='function'&&job.rows.some(correctable)&&!job.rows.some(row=>row.moveIntent||row.publishIntent||row.publicationStatus&&!preflightOnly(row)||row.published))result.push('review-corrections');
     const pending=job.rows.filter(row=>!row.publishIntent&&!row.published&&!acceptedPublication(row));
     if(!requiredFields(job)&&job.completionMode!=='pending'&&publishingSupported()&&pending.length&&pending.every(prepared))result.push('publish');
@@ -750,8 +751,8 @@ export function createListingWorkflow({directory,configuration={},preferences,te
       }catch(error){row.ready=false;row.status='needs-review';row.issues=[redact(error.message)];row.checkedAt=now();save();}
     }
   }
-  async function mutate(job,action){
-    for(const row of job.rows){
+  async function mutate(job,action,rows=job.rows){
+    for(const row of rows){
       if(job.stopRequested)break;
       if(requiredFields(job)&&action==='prepare'&&(!canPrepareRow(job,row)||row.nativeCategoryIntent)||requiredFields(job)&&action==='pending'&&!canMoveRow(row))continue;
       if(action==='prepare'&&(prepared(row)||submissionFields.some(name=>row[name]))||action==='publish'&&(row.publishIntent||row.published||acceptedPublication(row))||action==='pending'&&pendingComplete(row))continue;
@@ -769,6 +770,15 @@ export function createListingWorkflow({directory,configuration={},preferences,te
       for(const name of submissionFields)if(row[name]?.status==='pending')row[name].status='unknown';
       save();
       if(uncertain(row)||['publish','pending'].includes(action)&&(row.status==='failed'||row.issues.length))break;
+    }
+  }
+  async function processItems(job){
+    for(const row of job.rows){
+      if(job.stopRequested||job.rows.some(uncertain))break;
+      if(canPrepareRow(job,row)&&!row.nativeCategoryIntent)await mutate(job,'prepare',[row]);
+      if(job.stopRequested||job.rows.some(uncertain))break;
+      if(canMoveRow(row))await mutate(job,'pending',[row]);
+      if(uncertain(row))break;
     }
   }
   async function processBatch(job){
@@ -858,6 +868,7 @@ export function createListingWorkflow({directory,configuration={},preferences,te
       else if(action==='claim')await claim(job);
       else if(action==='review-corrections')await reviewCorrections(job);
       else if(action==='process')await processBatch(job);
+      else if(action==='process-items')await processItems(job);
       else await mutate(job,action);
       summarize(job);
       if(job.stopRequested){job.status=job.rows.some(uncertain)||claimUncertain(job)?'needs-review':'paused';job.message='已暂停后续商品，已完成记录和提交意图已保留';}
@@ -870,7 +881,7 @@ export function createListingWorkflow({directory,configuration={},preferences,te
   }
   function run(id,action){
     if(action==='source-facts')return readSources(id);
-    if(!['inspect','claim','prepare','pending','publish','reconcile','review-corrections','process'].includes(action))throw fail('上架联动操作无效');
+    if(!['inspect','claim','prepare','pending','publish','reconcile','review-corrections','process','process-items'].includes(action))throw fail('上架联动操作无效');
     available();const job=getRaw(id);checkBinding(job);
     if(action==='publish'&&(requiredFields(job)||job.completionMode==='pending'))throw fail('本任务只允许转入待发布，不能提交平台发布',409);
     if(action==='review-corrections'&&job.templateSnapshot.platform!=='temu')throw fail('此平台暂不支持包装修改核对，请使用原任务只读核对',409);
@@ -881,7 +892,7 @@ export function createListingWorkflow({directory,configuration={},preferences,te
       if(action==='publish'&&!publishingSupported())throw fail('真实发布执行尚未接通，不能提交发布',409);
       throw fail('当前商品状态不支持此操作，请先核对全部目标记录及待补项',409);
     }
-    job.status='running';job.action=action;job.stopRequested=false;job.error=null;delete job.pagerDiagnostics;job.message=action==='process'?'正在按店铺和分类分组进行原生批量处理':action==='inspect'?'正在定位各店采集箱中的本批商品':action==='reconcile'?'正在只读核对已有商品及提交结果':action==='claim'?'正在按分配模板认领本批缺少的店铺商品记录':action==='prepare'?'正在按所选分类填写并保存本批商品':action==='pending'?'正在将本批商品转入待发布并回读核对':action==='review-corrections'?'正在回读已保存的包装修改，保留原保存记录':'正在提交发布并核对结果';job.updatedAt=now();job.progress={phase:action,active:true,startedAt:job.updatedAt,updatedAt:job.updatedAt,message:job.message};active=job.id;save();void execute(job,action);return present(job);
+    job.status='running';job.action=action;job.stopRequested=false;job.error=null;delete job.pagerDiagnostics;job.message=action==='process-items'?'正在逐件补齐、保存回读并转入待发布':action==='process'?'正在按店铺和分类分组进行原生批量处理':action==='inspect'?'正在定位各店采集箱中的本批商品':action==='reconcile'?'正在只读核对已有商品及提交结果':action==='claim'?'正在按分配模板认领本批缺少的店铺商品记录':action==='prepare'?'正在按所选分类填写并保存本批商品':action==='pending'?'正在将本批商品转入待发布并回读核对':action==='review-corrections'?'正在回读已保存的包装修改，保留原保存记录':'正在提交发布并核对结果';job.updatedAt=now();job.progress={phase:action,active:true,startedAt:job.updatedAt,updatedAt:job.updatedAt,message:job.message};active=job.id;save();void execute(job,action);return present(job);
   }
   function resolve(id,payload){
     available();const job=getRaw(id);checkBinding(job);

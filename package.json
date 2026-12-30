@@ -12,7 +12,8 @@
     "test": "node --test tests/*.test.mjs",
     "check": "node tools/check-source.mjs",
     "desktop": "node tools/start-primary-desktop.mjs",
-    "build:desktop": "electron-builder --config desktop/builder.cjs --win portable"
+    "build:desktop": "electron-builder --config desktop/builder.cjs --win portable",
+    "build:share": "electron-builder --config desktop/builder-share.cjs --win portable --x64"
   },
   "dependencies": {
     "sharp": "^0.35.5",

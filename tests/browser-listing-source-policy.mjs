@@ -97,7 +97,7 @@ try{
   assert.equal(requests.some(request=>request.path.endsWith('/publish')),false);
 
   job.nativeBatch={ready:false,reason:'当前平台原生批量自动填充未接通。'};job.availableActions=['prepare','pending','native-edit','reconcile'];
-  await page.locator('#refreshWorkflow').click();await page.getByText('原生批量自动填充待接通',{exact:true}).waitFor();
+  await page.locator('#refreshWorkflow').click();await page.getByText('本批可按商品自动补齐',{exact:true}).waitFor();
   assert.equal(await page.locator('[data-job-action="process"]').count(),0);
   assert.equal(await page.getByRole('button',{name:'逐件补齐本批必填项并保存',exact:true}).count(),1);
   assert.equal(await page.getByRole('button',{name:'逐件将已就绪商品转入待发布',exact:true}).count(),1);

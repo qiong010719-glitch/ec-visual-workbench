@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="/local/theme-tokens.css">
   <link rel="stylesheet" href="/local/merchant.css">
   <script src="/local/merchant.js" defer></script>
+  <script src="/local/commercial-account.js" defer></script>
+  <link rel="stylesheet" href="/local/commercial-account.css">
   <link rel="stylesheet" href="/local/navigation.css">
 <script src="/local/workspace-state.js"></script><script src="/local/workspace-shell.js" defer></script><link rel="stylesheet" href="/local/workspace-shell.css"><link rel="stylesheet" href="/local/workspace-glass-business.css" data-glass-business></head>
 <body class="has-workbench-header settings-view">
@@ -44,6 +46,27 @@
         <a class="quiet-link" href="#browserSettings">浏览器与 ERP 连接</a>
       </div>
 
+      <section class="panel" id="commercialAccount" aria-labelledby="commercialTitle">
+        <div class="section-heading"><div><h2 id="commercialTitle">予诺舫账号</h2><p>连接网站账号，查看套餐和云端余额。</p></div><span id="commercialState" class="badge">读取中</span></div>
+        <p id="commercialMessage" role="status" aria-live="polite">正在读取账号状态…</p>
+        <div id="commercialPairing" hidden><p>在网页核对下面的授权码，再确认连接此电脑。连接会替换此账号原有的设备授权。</p><strong id="commercialCode"></strong><p id="commercialExpiry"></p></div>
+        <div id="commercialSummary" hidden>
+          <p id="commercialIdentity"></p><div class="commercial-metrics">
+            <div><span>当前套餐</span><strong id="commercialPlan"></strong><small id="commercialPlanStatus"></small></div>
+            <div><span>可用 AI 点数</span><strong id="commercialCredits"></strong><small id="commercialHeld"></small></div>
+            <div><span>可用草稿额度</span><strong id="commercialListings"></strong><small id="commercialChecked"></small></div>
+          </div>
+        </div>
+        <div class="toolbar">
+          <button id="commercialConnect" class="primary" type="button" hidden>连接网站账号</button>
+          <button id="commercialAuthorize" class="primary" type="button" hidden>打开网页授权</button>
+          <button id="commercialRefresh" type="button" hidden>刷新账号与余额</button>
+          <button id="commercialCancel" type="button" hidden>取消连接</button>
+          <button id="commercialDevices" type="button" hidden>网页管理设备</button>
+          <button id="commercialDisconnect" type="button" hidden>退出本机</button>
+        </div>
+        <small>当前商品制作仍使用下方配置的服务密钥；连接账号不会把本地点数转入云端，也不会自动改用套餐扣费。退出本机后，如需撤销网站设备授权，可在网页管理设备。</small>
+      </section>
       <section class="panel service-keys-panel" id="modelSettings" aria-labelledby="serviceKeysTitle">
         <div class="section-heading">
           <div><h2 id="serviceKeysTitle">服务密钥</h2><p>按需要填写对应服务的密钥，留空可保留已保存的密钥。</p></div>
@@ -220,7 +243,7 @@
               </section>
               <section id="storeMothers" aria-labelledby="storeMothersTitle" hidden>
                 <h4 id="storeMothersTitle">2. 配置本店铺的母稿</h4>
-                <div class="note">粘贴这家店铺对应站点的商品编辑链接，即可校验并保存；也可先读取母稿查看核对结果。上架时沿用该商品的类目、规格、仓库与运费设置。当前支持单 SKU、单风格规格、单仓库母稿。</div>
+                <div class="note">粘贴对应店铺和站点的店小秘商品编辑链接。绑定时只确认账号、店铺和站点。裂变时在副本里替换标题、货号、SKU、主图和详情图。</div>
                 <div id="templateInputs"></div>
                 <button type="button" id="addTemplate">＋ 为本店铺添加另一份母稿</button>
                 <p id="storeSaveHint" class="muted"></p>

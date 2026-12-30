@@ -2,6 +2,8 @@ import {genericHeadlines} from './rich-storytelling.mjs';
 import {temuExtraStyles} from './temu-creative-styles.mjs';
 import {isAplusSlot,isSharedTemuDesign} from './image-scope.mjs';
 export const CREATIVE_DIRECTION_VERSION=2;
+export const INDEPENDENT_SET_PLANNING='independent-set-v1';
+export const usesIndependentSet=payload=>isSharedTemuDesign(payload)&&!!payload.creative_direction&&!/^(?:thd|ultra)(?:_|$)/.test(payload.design_scope||'');
 const style = (id,label,palette,lighting,layout,tone) => ({id,label,palette,lighting,layout,tone});
 export const creativeStyles = Object.freeze([
   style('natural','温暖自然','米白、木色背景，强调色从产品提取','柔和侧光与自然接触阴影','宽松留白、生活照片与细节交替','亲切、具体、日常'),
@@ -40,30 +42,23 @@ export function normalizeDirection(value) {
   if(!stylesForPlatform('temu').some(s=>s.id===value.styleId))throw fail('请选择支持的视觉风格');
   return {name:field(value.name,'方案名称',80),audience:field(value.audience,'目标人群'),motivation:field(value.motivation,'购买关注点'),scene:field(value.scene,'场景方向'),styleId:value.styleId};
 }
-// Style changes the visual language, never the single-design shot's content.
-const narrativeLayouts={
-  'temu-documentary':'纪实照片与短图注形成连续阅读节奏',
-  'temu-gallery':'展陈式留白、小图签与大小照片呼应，人物情境仍完整保留',
-  'temu-hands':'动作照片与接触点细节相互定位，保留环境与人物主画面',
-  'temu-flatlay':'以清楚的几何对齐和真实局部建立关系，不把全套改成俯拍',
-  'temu-macro':'局部与整体相互定位，细节服务于原有情境，不把全套改成微距',
-  'temu-monochrome':'同色系背景与明暗留白串联不同尺度的照片',
-  'temu-grid':'大小不等的实拍照片与事实配对，人物、动作和局部各有位置',
-  'temu-panoramic':'前中后景、环境主照片与局部构成空间阅读路径',
-  'temu-diagonal':'斜向光影与错位照片形成节奏，保留完整叙事情境',
-  'temu-sequence':'主场景与有依据的动作细节按阅读顺序衔接'
-};
-const narrativeLayout=s=>narrativeLayouts[s.id]||s.layout;
+export const independentPlanningInstructions=[
+  '这是同一商品的一套全新视觉创作。各套共用商品身份、原色、外形、数量、结构、已确认卖点和事实边界；产品本身不得改变。',
+  '先独立设计本套总概念和叙事顺序，再把共同卖点分配到各张图。槽位名称和编号仅约束输出数量与顺序，不预设卖点顺序或分镜职责。卖点可以重组、换序和组合，整套仍要表达已提供的核心卖点，不能用新宣称代替原卖点。',
+  '重新设计场地、布景、人物有无及角色、动作、镜头角度与距离、商品占比、照片组合、图文布局、配色、字体、标题和副文案。禁止沿用通用单品分镜或另一套同槽位画面只换色、换标题、换人物衣服。每套内部形成连贯且有变化的摄影与阅读节奏。',
+  '原图只提供商品身份与可见事实。重新搭建商品以外的背景、空间、道具、人物、构图和排版；不复制原图房间、家具与拍摄视角。装饰画的画心、包装标识及产品自身图案属于商品身份，必须保留，不能当作背景重画。',
+  '每段明确写出本图卖点与事实依据、展示方式、具体场景与动作、镜头与版式、商品比例、人物安排及最终文案。资料不足时只呈现可见外观，不补造用途、材质、参数、功效、步骤或适用对象。',
+  '用户明确的逐张要求、全套要求、目标语言、画幅及平台首图约束优先。本图专属要求留在所属段落，不扩散到全套。'
+].join('\n');
 export function directionGuide(value,payload={}) {
   if(!value)return '';
   const d=normalizeDirection(value),s=creativeSystem(d);
-  if(isSharedTemuDesign(payload))return [
+  if(usesIndependentSet(payload))return [
     `本套独立创意方向：${d.name}。目标人群：${d.audience}。购买关注点：${d.motivation}。`,
-    `本套场景灵感：${d.scene}。仅用于适配已有分镜，不将每张图改成同一场景。`,
-    `本套视觉风格：${s.label}。背景与配色：${s.palette}。光线：${s.lighting}。字体：${s.type}。文案语气：${s.tone}。版面节奏：${narrativeLayout(s)}。`,
-    '每套都是完整的单品设计：保留逐图人物情境、真实使用动作、细节关系、多场景拼图与选购信息的分工。风格只改变视觉语言，不删除模特、不缩减证据照片、不把整套降为单件静物加一句标题。',
-    '逐图的镜头距离、人物出镜、产品比例、内容层次和信息密度优先于风格标签。简约、画廊、微距等是视觉气质，不代表全套禁用人物或只拍静物；无人物及仅手部的细节图也不能被强行加上完整人物。',
-    '各套在配色、光线、字体、照片排列和留白节奏上形成可辨识差异；同一套内部按主题变化镜头与构图。参考库继续贡献内容组织方法，当前商品身份、数量、结构、事实及用户明确要求始终优先。'
+    `本套概念与场景起点：${d.scene}。围绕这个方向独立策划整套，逐图选择不同的表达。`,
+    `本套视觉风格：${s.label}。背景与配色：${s.palette}。光线：${s.lighting}。字体：${s.type}。文案语气：${s.tone}。`,
+    `摄影与版式灵感（可按本套概念重新设计，不是固定分镜）：${s.camera.join('；')}。${s.layouts.join('；')}。`,
+    independentPlanningInstructions
   ].join('\n');
   return [`本套独立创意方向：${d.name}。目标人群：${d.audience}。购买关注点：${d.motivation}。`,
     `本套场景方向：${d.scene}。仅在已知用途和本图展示方式允许时采用；无人物、仅手部、微距等分镜安排继续生效。`,
@@ -75,14 +70,6 @@ export function directStoryboard(board,value,payload={},slot=1) {
   if(!value)return board;
   const aplus=isAplusSlot(payload,slot);
   const d=normalizeDirection(value),s=creativeSystem(d),index=Math.max(0,aplus?slot-7:slot-1);
-  if(isSharedTemuDesign(payload)){
-    const {headline,...original}=board;
-    return {...original,
-      buyerQuestion:`从“${d.audience}”的“${d.motivation}”关注点理解：${board.buyerQuestion}`,
-      composition:`${board.composition}\n视觉编排：${narrativeLayout(s)}。保留上述全部内容关系与人物安排，按本图主题调整照片位置和大小；字体：${s.type}；光线：${s.lighting}。`,
-      copy:`面向${d.audience}，针对本图事实独立创作 ${payload.target_lang||'English'} 标题与必要说明；采用${s.tone}的语气和${s.type}。保持单品设计的信息密度与图文对应，不套通用口号，不将人群需求写成商品事实。设计说明不印入图片。`
-    };
-  }
   const noPeople=board.humanPresence==='none'||s.studio;
   const hands=board.humanPresence==='hands';
   const humanPresence=hands?'hands':noPeople?'none':board.humanPresence;
@@ -98,6 +85,31 @@ export function directStoryboard(board,value,payload={},slot=1) {
     composition:`${s.layouts[index%s.layouts.length]}。本图内容职责仍为：${board.informationIncrement}。${aplus?'按宽幅完整编排，展开整体与细节关系，不是方图加宽。':''}字体：${s.type}；光线：${s.lighting}。保留${humanPresence==='hands'?'仅手部':humanPresence==='none'?'无人物':'合理人物情境'}安排。`,
     copy:`面向${d.audience}，回应${d.motivation}，针对本图事实独立创作 ${payload.target_lang||'English'} 的简短标题和必要说明。采用${s.tone}的语气与${s.type}。标题应点明本产品或本图具体问题，不套固定通用口号，不把人群需求写成产品事实。数字、单位与事实可以重复，营销标题应有本套自己的表达。设计说明不印入图片。`,
     informationIncrement:board.informationIncrement+` 用已有依据回应“${d.motivation}”，不能把人群需求写成商品已经具备的能力。`
+  };
+}
+
+// A usable local fallback, built from this direction rather than a shared shot list.
+// The configured planner receives an open brief instead of this fallback storyboard.
+export function independentStoryboard(payload,slot,facts) {
+  const d=normalizeDirection(payload.creative_direction),s=creativeSystem(d);
+  const index=Math.max(0,isAplusSlot(payload,slot)?slot-7:slot-1);
+  const offset=stylesForPlatform('temu').findIndex(style=>style.id===d.styleId);
+  const ordered=facts.map((_,i)=>facts[(i+offset)%facts.length]);
+  const primaryFact=ordered[index%Math.max(1,ordered.length)]||'当前上传商品的可见外观';
+  const humanPresence=s.id==='temu-hands'?'hands':s.studio||payload.scene_intensity==='low'&&payload.generation_mode!=='master'?'none':['person','none','hands'][(index+offset)%3];
+  const composition=s.layouts[index%s.layouts.length];
+  return {
+    primaryFact,supportingFacts:[primaryFact],buyerQuestion:`${d.audience}关注的“${d.motivation}”：如何从${primaryFact}理解当前商品？`,
+    informationIncrement:`本套“${d.name}”以${s.label}的视觉表达说明“${primaryFact}”，只解释已有事实。`,
+    visualDevice:composition,productRole:`用${s.label}的摄影语言呈现本图事实，商品比例与版面主次对应`,
+    scene:`${s.scene}；本套概念：${d.scene}；场地与道具需符合商品已知用途，重新布景，不照搬原图环境`,
+    sceneType:s.studio?'studio_detail':'lifestyle',humanPresence,
+    action:humanPresence==='none'?'商品静置，用可见整体和局部的对应关系说明事实':humanPresence==='hands'?'仅拍资料支持的取放或接触动作；无操作依据时静置，不补造使用步骤':'人物仅按已知用途与商品自然互动，围绕本套概念选择具体动作，不复用另一套的固定人物情节',
+    camera:s.camera[index%s.camera.length],productScale:s.scale,
+    visualProof:`只依据“${primaryFact}”与原始商品素材呈现可见证据；不能直接拍出的性质保留原文限定，不制造实验或效果证明。`,
+    composition:`${composition}。字体：${s.type}；光线：${s.lighting}。${isAplusSlot(payload,slot)?'按指定画幅独立编排整体与局部关系。':''}`,
+    copy:`面向${d.audience}，以${s.tone}的语气重新创作 ${payload.target_lang||'English'} 标题与必要说明，文案只解释本图事实，不照搬原图文字或其他套的标题。`,
+    claimBoundary:'商品身份、原色、图案、数量、结构和已确认卖点不变；布景不代表随附配件。不能把人群需求、外观、道具或营销概念写成新增用途、参数、材质、性能、认证或适用性。'
   };
 }
 

@@ -116,8 +116,9 @@ export function requiredChoiceUiPoint({expected,selector,option,scroll=true}){
   let element;
   if(option){
     const listId=input.getAttribute('aria-controls')||input.getAttribute('aria-owns'),list=listId&&document.getElementById(listId);
-    if(!list||!visible(list))return null;
-    const candidates=[...list.querySelectorAll('[role="option"]')].filter(e=>visible(e)&&e.getAttribute('aria-disabled')!=='true'&&(e.getAttribute('data-value')??e.id)===option.value&&String(e.getAttribute('aria-label')||e.textContent).replace(/\s+/g,' ').trim()===option.label);
+    const dropdown=list?.closest('.ant-select-dropdown'),tidy=value=>String(value||'').replace(/\s+/g,' ').trim();
+    if(!list||!(dropdown?visible(dropdown):visible(list)))return null;
+    const candidates=dropdown?[...dropdown.querySelectorAll('.ant-select-item-option')].filter(e=>visible(e)&&!e.classList.contains('ant-select-item-option-disabled')&&e.getAttribute('aria-disabled')!=='true'&&tidy(e.getAttribute('title')||e.querySelector('.ant-select-item-option-content')?.textContent||e.textContent)===option.label&&(e.getAttribute('data-value')??option.label)===option.value):[...list.querySelectorAll('[role="option"]')].filter(e=>visible(e)&&e.getAttribute('aria-disabled')!=='true'&&(e.getAttribute('data-value')??e.id)===option.value&&tidy(e.getAttribute('aria-label')||e.textContent)===option.label);
     if(candidates.length!==1)throw new Error('自定义属性选项已变化或不唯一');element=candidates[0];
   }else element=container?.querySelector('.ant-select-selector,.select2-selection,.dropdown-toggle')||input;
   if(scroll)element.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
@@ -125,7 +126,7 @@ export function requiredChoiceUiPoint({expected,selector,option,scroll=true}){
   return element.contains(document.elementFromPoint(point.x,point.y))?{point,bounds:{x:r.x,y:r.y,width:r.width,height:r.height}}:null;
 }
 
-export async function completeOrdinaryChoices({page,poll,expected,defaults={},sourceValues={},isStopped,validateIdentity}={}){
+export async function completeOrdinaryChoices({page,poll,expected,defaults={},sourceValues={},fillOptional=false,categoryLabel='',isStopped,validateIdentity}={}){
   const changes=[],issues=[],attempted=new Set();
   async function click(field,option){
     if(isStopped?.())throw new Error('已暂停属性选择');await validateIdentity?.();
@@ -133,19 +134,23 @@ export async function completeOrdinaryChoices({page,poll,expected,defaults={},so
     const hit=await poll(async()=>{const a=await page.evaluate(requiredChoiceUiPoint,args),b=a&&await page.evaluate(requiredChoiceUiPoint,{...args,scroll:false});return a&&isDeepStrictEqual(a,b)?a:null;},{timeout:10000,label:option?'实际属性选项':'展开必填属性'});
     if(isStopped?.())throw new Error('已暂停属性选择');
     const live=await page.evaluate(readRequiredFields,{expected}),current=live.fields.find(item=>item.key===field.key);
-    if(!current?.empty||current.protected||current.kind!=='combobox'||!current.required||isPriceField(current))throw new Error('属性已填写或身份发生变化，未覆盖');
+    if(!current?.empty||current.protected||current.kind!=='combobox'||!current.required&&!(fillOptional&&current.fillOptional)||isPriceField(current))throw new Error('属性已填写或身份发生变化，未覆盖');
     const last=await page.evaluate(requiredChoiceUiPoint,{...args,scroll:false});if(!isDeepStrictEqual(hit,last))throw new Error('属性选项位置已变化');
     await page.send('Input.dispatchMouseEvent',{type:'mouseMoved',button:'none',...hit.point});
     try{await page.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...hit.point});}finally{await page.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...hit.point});}
   }
   for(let count=0;count<30;count++){
     if(isStopped?.())throw new Error('已暂停属性选择');
-    const snapshot=await page.evaluate(readRequiredFields,{expected}),field=snapshot.fields.find(item=>item.required&&item.empty&&!item.protected&&item.kind==='combobox'&&!isPriceField(item)&&!attempted.has(item.key));
+    const snapshot=await page.evaluate(readRequiredFields,{expected}),field=snapshot.fields.find(item=>(item.required||fillOptional&&item.fillOptional)&&item.empty&&!item.protected&&item.kind==='combobox'&&!isPriceField(item)&&!attempted.has(item.key));
     if(!field)break;attempted.add(field.key);
     try{
       await click(field);
       const opened=await poll(async()=>{const current=await page.evaluate(readRequiredFields,{expected}),found=current.fields.find(item=>item.key===field.key);return found?.options.length?found:null;},{timeout:10000,label:'读取可用属性选项'});
       let chosen;for(const table of [sourceValues,defaults])for(const key of [opened.key,opened.name,opened.id,opened.label])if(chosen===undefined&&key&&table[key]!==undefined)chosen=table[key];
+      if(chosen===undefined&&/关税种类|Tariff Type/i.test(opened.label)&&categoryLabel){
+        const matching=opened.options.filter(option=>!option.disabled&&categoryPathMatches([option.label],[categoryLabel]));
+        if(matching.length===1)chosen=matching[0].value;
+      }
       chosen??=ordinaryFieldDefault(opened);
       const matches=opened.options.filter(option=>!option.disabled&&!option.placeholder&&(option.value===String(chosen)||option.label===String(chosen)));
       if(matches.length!==1)throw new Error('没有唯一可用的默认属性选项');
@@ -397,6 +402,8 @@ export function createDxmRequiredPlatformBrowser(configuration={},transport){
   function newMode(args){if(args.workflowMode!=='required-fields'||args.completionMode!=='pending'||args.templateSnapshot?.rules?.autoFillRequired!==true)throw new Error('此执行器仅支持补齐必填项后转入待发布');}
   async function chooseCategory(page,lib,args,expected){
     const category=args.templateSnapshot.category;if(!category?.path?.length||!category.id&&!category.candidateId)throw new Error('请先在工作台选择已读取的末级分类');
+    const current=await page.evaluate(readRequiredPlatformEditor,expected);
+    if(categoryPathMatches(current.categoryPath,category.path)&&categoryPathMatches(current.category.slice(-1),category.path.slice(-1)))return;
     await point(page,lib,args,expected,{formLabel:'产品分类',text:'选择分类'});
     if(category.source==='store-search'||category.candidateId){
       const {applyDxmSearchedCategory}=await import('./dxm-category-browser.mjs');
@@ -427,13 +434,29 @@ export function createDxmRequiredPlatformBrowser(configuration={},transport){
     newMode(args);
     if(args.row.saveIntent||args.row.moveIntent||args.row.publishIntent)throw new Error('此商品已有提交记录，请先只读核对，不能重复保存');
     return owned(args,async(page,lib)=>{
-      const {expected,state:initial}=await editor(page,lib,args),before=await page.evaluate(readRequiredFields,{expected});
+      const {expected}=await editor(page,lib,args);let initial,before,pricing,previous='';
+      // The editor's identity can render before its SKU rows. Freeze the price
+      // baseline only after the original form is populated and stable, before
+      // any category change can rebuild it or change its existing prices.
+      try{
+        await lib.poll(async()=>{
+          stop(args);initial=await page.evaluate(readRequiredPlatformEditor,expected);
+          before=await page.evaluate(readRequiredFields,{expected});stop(args);
+          pricing=await sourcePriceContext(args,before,initial);
+          const fingerprint=JSON.stringify({editor:initial,fields:before.fields});
+          const stable=pricing.plan.ready&&fingerprint===previous;
+          previous=pricing.plan.ready?fingerprint:'';return stable;
+        },{timeout:30000,label:'商品SKU价格与表单加载稳定'});
+      }catch(error){
+        if(error.code!=='ERP_WAIT_TIMEOUT')throw error;stop(args);
+        return {status:'needs-review',saved:false,ready:false,published:false,submitted:false,issues:pricing?.plan.issues?.length?pricing.plan.issues:['商品SKU价格与表单未能稳定加载，未选择分类或保存，请核对当前页面']};
+      }
       await chooseCategory(page,lib,args,expected);
       let last='';await lib.poll(async()=>{const fields=await page.evaluate(readRequiredFields,{expected}),key=JSON.stringify(fields.fields.map(field=>[field.key,field.value]));const stable=last===key;last=key;return stable;},{timeout:15000,label:'分类后动态表单稳定'});
       const sourceValues={产品标题:args.row.title||'',title:args.row.title||''},choiceChanges=[],choiceIssues=[];
-      const choose=async()=>{const result=await completeOrdinaryChoices({page,poll:lib.poll,expected,sourceValues,isStopped:args.isStopped,validateIdentity:()=>page.evaluate(readRequiredPlatformEditor,expected)});choiceChanges.push(...result.changes);choiceIssues.splice(0,choiceIssues.length,...result.issues);};
-      const pricing=await sourcePriceContext(args,await page.evaluate(readRequiredFields,{expected}),await page.evaluate(readRequiredPlatformEditor,expected));await choose();
-      const result=await completeRequiredFields({page,expected,allowOrdinaryDefaults:true,isStopped:args.isStopped,validateIdentity:()=>page.evaluate(readRequiredPlatformEditor,expected),sourceValues,pricePlanFor:fields=>validateExistingDxmPrices(fields,pricing.plan),afterWrite:async()=>{await lib.poll(async()=>{stop(args);return !!await page.evaluate(readRequiredPlatformEditor,expected);},{timeout:10000,label:'必填项填写回读'});await choose();}});
+      const choose=async()=>{const result=await completeOrdinaryChoices({page,poll:lib.poll,expected,sourceValues,fillOptional:true,categoryLabel:args.templateSnapshot.category.path.at(-1),isStopped:args.isStopped,validateIdentity:()=>page.evaluate(readRequiredPlatformEditor,expected)});choiceChanges.push(...result.changes);choiceIssues.splice(0,choiceIssues.length,...result.issues);};
+      await choose();
+      const result=await completeRequiredFields({page,expected,allowOrdinaryDefaults:true,fillOptional:true,isStopped:args.isStopped,validateIdentity:()=>page.evaluate(readRequiredPlatformEditor,expected),sourceValues,pricePlanFor:fields=>validateExistingDxmPrices(fields,pricing.plan),afterWrite:async()=>{await lib.poll(async()=>{stop(args);return !!await page.evaluate(readRequiredPlatformEditor,expected);},{timeout:10000,label:'必填项填写回读'});await choose();}});
       const state=await page.evaluate(readRequiredPlatformEditor,expected),fields=await page.evaluate(readRequiredFields,{expected});
       const priceEvidence=sourcePriceEvidence(pricing,fields);
       const issues=[...existingRequiredValuesIssues(before,fields),...result.issues,...choiceIssues,...priceEvidence.issues];

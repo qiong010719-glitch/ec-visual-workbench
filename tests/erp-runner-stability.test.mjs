@@ -34,12 +34,13 @@ test('real runner saves and verifies three fixture products using two tabs and n
     .popup{display:none;position:absolute;left:0;top:25px;min-width:150px;background:#eee;z-index:50;padding:6px}.upload-trigger:hover>.popup,.menu-button:hover>.popup,.batch-trigger:hover>.popup{display:block}
     .ant-modal{position:fixed;top:130px;left:40px;width:800px;min-height:240px;padding:15px;background:white;border:1px solid #999;z-index:10}.picker{top:330px;z-index:30}.batch-smt-image-content{margin-top:80px;background:#ccc;padding:15px}.smt-content-center{width:700px;min-height:150px}.img-item .label{display:inline-block;width:60px;height:45px}.selected-box{min-height:45px}
     </style><div class="btn-user"><span class="user-name">fixture</span></div>
-    ${field('店铺账号',selection('店铺1'))}${field('经营站点',selection('加拿大站'))}${field('产品分类',selection('太阳镜'))}${field('承诺发货时效',selection('2天'))}${field('运费模板',selection('加拿大'))}
+    ${field('店铺账号',selection('店铺1'))}${field('经营站点',selection('加拿大站'))}${field('产品分类',selection('海报和印刷品'))}${field('承诺发货时效',selection('2天'))}${field('运费模板',selection('加拿大'))}
     ${field('产品标题',`<input id="title" value="${data.title}">`)}${field('英文标题',`<input id="englishTitle" value="${data.englishTitle}">`)}${field('产品货号',`<input id="code" value="${data.code}">`)}
     <div><span>${selection('风格')}</span><div><div class="theme-value-add"></div><span class="theme-value-text">A</span></div></div><div><span>${selection('颜色')}</span><div><div class="theme-value-add"></div></div></div>
     <div class="in-selector ant-select-multiple ant-select-allow-clear">${selection('加拿大仓')}</div>
     ${['variationSku','price','skuLength','skuWidth','skuHeight','weight','stock','identifierCode'].map(n=>`<input name="${n}" value="${n==='variationSku'?data.sku:n==='stock'&&quoted?'':'10'}">`).join('')}
-    <div class="sku-image">${img(imageHost+'source.png')}</div>
+    <div class="sku-image"></div>
+    ${field('产品轮播图',selection(quoted?'副本的轮播图控件':'母稿的轮播图控件'))}
     <div class="mainImage"><div class="upload-trigger"><button>选择图片</button><div class="popup" role="menuitem" onclick="chooseFile()">本地图片</div></div><div class="img-list">${data.main.map(u=>`<div>${img(u)}<a class="icon_delete" onclick="this.parentElement.remove()">删除</a></div>`).join('')}</div></div>
     <div id="wirelessDescBox"><div id="baiduStatisticsSmtNewEditorEditClickNum"><button onclick="openEditor()">编辑描述</button></div><div id="wirelessDescContentBox">${data.details.map(img).join('')}</div></div>
     <button onclick="saveProduct()">保存</button>
@@ -64,7 +65,7 @@ test('real runner saves and verifies three fixture products using two tabs and n
     navigations.push({page:route.request().frame().page(),path:u.pathname,id:u.searchParams.get('id')});
     if(u.pathname.endsWith('/offline'))return route.fulfill({contentType:'text/html; charset=utf-8',body:`<meta charset="utf-8">共 ${saved.size} 条记录<table>${[...saved].map(([id,d])=>`<tr rowid="${id}"><td>${d.sku}</td></tr>`).join('')}</table>`});
     const id=u.searchParams.get('id');assert.ok(id===motherId||saved.has(id));
-    return route.fulfill({contentType:'text/html; charset=utf-8',body:form(saved.get(id)||mother,u.pathname.endsWith('quoteEdit'))});
+    return route.fulfill({contentType:'text/html; charset=utf-8',body:form(saved.get(id)||(u.pathname.endsWith('quoteEdit')?{...mother,main:[imageHost+'quote.png']}:mother),u.pathname.endsWith('quoteEdit'))});
   });
   const targets=new Map();let sequence=0;
   const transport={connection:async()=>({ws:'fixture',targets:async()=>[...targets.keys()].map(id=>({id,type:'page'}))}),connect:async()=>({send:async(method,params)=>{
@@ -77,7 +78,7 @@ test('real runner saves and verifies three fixture products using two tabs and n
   for(let i=1;i<=3;i++){
     const row={productCode:'ITEM'+i,sku:'ITEM'+i+'-SKU',title:'Product '+i,englishTitle:'English '+i,images:[{file:imageFile,name:'image.png',sha256:crypto.createHash('sha256').update(bytes).digest('hex')}]};
     const result=await runDraft({store,row,browserKey:'fixture',browserConfig:{key:'fixture'},draftSession,evidenceDirectory:path.join(directory,'runs','batch',row.productCode),onProgress:(_phase,detail)=>Object.assign(row,detail)});
-    assert.equal(result.sourceUnchanged,true);assert.equal(result.published,false);assert.equal(result.checks.uniquePendingSku,true);
+    assert.equal(result.sourceProtected,true);assert.equal(result.published,false);assert.equal(result.checks.uniquePendingSku,true);
   }
   assert.deepEqual(saves,['ITEM1-SKU','ITEM2-SKU','ITEM3-SKU']);assert.equal(created.length,2);
   const editor=created.find(c=>!c.background).page;

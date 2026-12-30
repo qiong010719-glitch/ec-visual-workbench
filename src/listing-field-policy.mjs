@@ -156,7 +156,7 @@ export function captureExistingDxmPrices(snapshot,{platform,goodsId,targetCurren
   if(!fields.some(field=>!currencyControl(field)&&!conditionalPrice(field)))result.issues.push('尚未读取到店小秘已转换的实际SKU价格，请先核对平台表单是否加载完成');
   for(const field of fields){
     const value=structuredClone(field.value),currencyOnly=currencyControl(field),blank=field.empty||text(value)==='',amount=currencyOnly?null:decimalKey(value);
-    const optionalAuxiliary=!field.required&&conditionalPrice(field),actualAmount=!currencyOnly&&!conditionalPrice(field);
+    const optionalAuxiliary=!field.required&&(conditionalPrice(field)||platform==='shein'&&/^零售价/.test(field.label||'')),actualAmount=!currencyOnly&&!conditionalPrice(field)&&!optionalAuxiliary;
     let valid=true;
     if(blank&&(field.required||actualAmount)){result.issues.push(`${issueLabel(field)}：店小秘价格为空，请补齐或核对采集结果；不会自动填价`);valid=false;}
     else if(!blank&&!currencyOnly&&(amount===null||Number(value)<=0&&!optionalAuxiliary)){result.issues.push(`${issueLabel(field)}：店小秘现有价格异常，已保留原值，请核对`);valid=false;}

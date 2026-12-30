@@ -14,7 +14,7 @@ test('unified workspace exposes latest Temu pages, APIs and read-only task summa
   const get=async route=>{const response=await fetch(base+route);assert.equal(response.status,200,route);return response.json();};
   const status=await get('/api/status');
   assert.equal(status.workspaceRevision,WORKSPACE_REVISION);
-  assert.equal(status.listingWorkflowRevision,'dxm-chinese-category-search-20261127-v1');
+  assert.equal(status.listingWorkflowRevision,'dxm-category-confirm-20261127-v4');
   assert.equal(status.freeSourcingRevision,'plugin-source-facts-20261125-v24');
   for(const route of ['/api/free-sourcing','/api/listing-workflow','/api/listing-templates'])await get(route);
   for(const route of ['/sourcing/free','/sourcing/listing','/settings']){

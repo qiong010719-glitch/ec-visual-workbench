@@ -8,7 +8,7 @@ function requiredFieldsRuntime({action='read',expected={},rootSelector,plan,requ
   const visible=element=>!!element?.getClientRects().length&&getComputedStyle(element).visibility!=='hidden'&&getComputedStyle(element).display!=='none'&&!element.closest('[inert],[aria-hidden="true"]');
   const secret=/(?:password|passwd|secret|cookie|csrf|credential|authorization|token|api.?key|密码|密钥|令牌)/i;
   const protectedName=/^(?:id|(?:product|goods|item|shop|store|category|cate|warehouse|account|site|seller|user|variant|variation|sku)(?:_?id|Id|ID)|(?:shop|store|account|site|category|cate)(?:name|path|_name|_path)?|variationSku|sku(?:code|Code|_code)?|sourceUrl|source_url|url)$/i;
-  const protectedLabel=/(?:店铺|账号|帐号|账户|站点|分类|类目|来源(?:地址|链接|URL)?|货号|条(?:形)?码|商品编号|商品编码|(?:^|\s)SKU(?:\s*(?:编号|编码|货号))?(?:$|[:：])|密码|密钥|品牌|商标|认证|资质|声明|协议|同意|隐私|验证码|brand|trademark|certificat|licen[cs]e)/i;
+  const protectedLabel=/(?:店铺|账号|帐号|账户|站点|分类|类目|来源(?:地址|链接|URL)?|货号|条(?:形)?码|商品编号|商品编码|(?:^|\s)SKU(?:\s*(?:编号|编码|货号))?(?:$|[:：])|密码|密钥|品牌|商标|认证|资质|声明|协议|同意|隐私|验证码|敏感类别|危险品|NCM|brand|trademark|certificat|licen[cs]e|hazard)/i;
   const numericNames=new Set(['price','skuLength','skuWidth','skuHeight','weight','stock','quantity','inventory','length','width','height','packageLength','packageWidth','packageHeight','packageWeight']);
   const root=rootSelector?document.querySelector(rootSelector):document.body;
   if(!root||(rootSelector&&document.querySelectorAll(rootSelector).length!==1))throw new Error('必填项检查范围不唯一或不存在');
@@ -29,7 +29,7 @@ function requiredFieldsRuntime({action='read',expected={},rootSelector,plan,requ
     }
     return pieces.join(' > ');
   }
-  const groupOf=element=>element.closest('.ant-form-item,.form-group,.control-group,.form-item,[data-field]')||element.closest('td')||element.parentElement;
+  const groupOf=element=>element.closest('td')||element.closest('.ant-form-item,.form-group,.control-group,.form-item,[data-field]')||element.parentElement;
   function labels(element,group){
     const linked=[...(element.labels||[])].filter(visible);
     const labelled=tidy(element.getAttribute('aria-labelledby')).split(' ').filter(Boolean).map(id=>document.getElementById(id)).filter(visible);
@@ -69,11 +69,15 @@ function requiredFieldsRuntime({action='read',expected={},rootSelector,plan,requ
     for(const element of controls){
       if(handled.has(element)||!visible(element)||element.disabled||element.readOnly&&!element.matches('[role="combobox"]')||element.matches(':disabled')||element.getAttribute('aria-disabled')==='true')continue;
       const type=element.tagName==='INPUT'?element.type:element.tagName.toLowerCase();
-      if(['hidden','password','file','button','submit','reset','image','search','range','color'].includes(type))continue;
+      if(['hidden','password','file','button','submit','reset','image','range','color'].includes(type)||type==='search'&&!element.matches('[role="combobox"]')||element.matches('.hidden-inp,.positionInp')||!element.matches('[role="combobox"]')&&/搜索|search/i.test(element.getAttribute('placeholder')||''))continue;
       const customSelect=element.closest('.ant-select,.select2-container,.bootstrap-select');
       if(customSelect&&element.tagName==='INPUT'&&!element.matches('[role="combobox"]'))continue;
       if(customSelect&&[...handled].some(item=>customSelect.contains(item)))continue;
-      const group=groupOf(element),label=labels(element,group),name=element.name||'',id=element.id||'';
+      const group=groupOf(element),label=labels(element,group),id=element.id||'';
+      const sheinSku=location.pathname==='/web/sheinProduct/edit'&&!!element.closest('tr[class*="skuDataTr_"]');
+      // SHEIN reuses name="price" for stock and optional retail prices. The
+      // observed column label, not that reused name, determines the meaning.
+      const name=sheinSku&&element.name==='price'&&/^库存/.test(label.label)?'stock':element.name||'';
       if(secret.test([name,id,label.label,element.autocomplete].join(' ')))continue;
       let kind=element.matches('[role="combobox"]')&&element.tagName!=='SELECT'?'combobox':type==='textarea'?'text':type;
       if(!['text','number','tel','url','email','date','datetime-local','time','month','week','select','combobox','radio','checkbox'].includes(kind))continue;
@@ -84,13 +88,16 @@ function requiredFieldsRuntime({action='read',expected={},rootSelector,plan,requ
       const declaredNames=Array.isArray(requiredNames)&&requiredNames.includes(name);
       // Temu's SKU table uses name-based numeric controls without HTML required.
       const skuRow=element.closest('tr'),skuInput=skuRow?.querySelector('input[name="variationSku"],input[name="sku"],input[data-sku]');
-      const knownSkuNumber=!!skuInput&&numericNames.has(name)&&!optional;
+      const knownSkuNumber=!!skuInput&&!sheinSku&&numericNames.has(name)&&!optional;
       let required=!!declared||(!optional&&(marker||declaredNames||knownSkuNumber||errors.some(error=>/必填|不能为空|请填写|请选择|required|must\s+(?:enter|select)/i.test(error))));
       let requiredBy=declared?'attribute':optional?'optional':marker?'label':declaredNames?'adapter':knownSkuNumber?'sku-field':required?'validation':null;
-      const protectedField=protectedName.test(name)||protectedName.test(id)||protectedLabel.test(label.label)||/consent|agreement|terms|privacy|captcha|verification|brand|trademark|certificat|licen[cs]e/i.test(name);
+      const supplierCode=sheinSku&&name==='skcSupplierCode'&&/^供方货号/.test(label.label);
+      const protectedField=!supplierCode&&(protectedName.test(name)||protectedName.test(id)||protectedLabel.test(label.label)||/consent|agreement|terms|privacy|captcha|verification|brand|trademark|certificat|licen[cs]e/i.test(name));
+      const fillOptional=location.pathname==='/web/sheinProduct/edit'&&!protectedField&&(!!element.closest('.attr-form-item')||sheinSku&&/^(?:包装类型|件数)/.test(label.label));
       let members=[element],options=[],value='',checked=null;
       if(kind==='radio'||kind==='checkbox'){
-        if(name)members=controls.filter(item=>item.tagName==='INPUT'&&item.type===type&&item.name===name&&item.form===element.form&&visible(item)&&!item.disabled&&!item.matches(':disabled'));
+        const unnamedGroup=!name&&element.closest('.ant-checkbox-group,.ant-radio-group');
+        if(name||unnamedGroup)members=controls.filter(item=>item.tagName==='INPUT'&&item.type===type&&(name?item.name===name&&item.form===element.form:unnamedGroup.contains(item))&&visible(item)&&!item.disabled&&!item.matches(':disabled'));
         if(members.some(item=>item.required||item.getAttribute('aria-required')==='true')){required=true;requiredBy='attribute';}
         if(kind==='checkbox'&&members.length===1){checked=!!element.checked;value=checked?String(element.value):'';}
         else {kind=kind==='checkbox'?'checkbox-group':'radio';value=members.filter(item=>item.checked).map(item=>String(item.value));}
@@ -104,15 +111,18 @@ function requiredFieldsRuntime({action='read',expected={},rootSelector,plan,requ
         value=selected.join('、')||(!element.matches('input')?tidy(element.getAttribute('aria-valuetext')):'');
         const listId=element.getAttribute('aria-controls')||element.getAttribute('aria-owns');
         const list=listId?document.getElementById(listId):null;
-        if(list&&visible(list))options=[...list.querySelectorAll('[role="option"]')].filter(visible).map(option=>({value:option.getAttribute('data-value')??option.id,label:tidy(option.getAttribute('aria-label')||option.textContent),disabled:option.getAttribute('aria-disabled')==='true',selector:selector(option)}));
+        const dropdown=list?.closest('.ant-select-dropdown');
+        if(dropdown&&visible(dropdown))options=[...dropdown.querySelectorAll('.ant-select-item-option')].filter(visible).map(option=>{const label=tidy(option.getAttribute('title')||option.querySelector('.ant-select-item-option-content')?.textContent||option.textContent);return {value:option.getAttribute('data-value')??label,label,disabled:option.classList.contains('ant-select-item-option-disabled')||option.getAttribute('aria-disabled')==='true',selector:selector(option)};});
+        else if(list&&visible(list))options=[...list.querySelectorAll('[role="option"]')].filter(visible).map(option=>({value:option.getAttribute('data-value')??option.id,label:tidy(option.getAttribute('aria-label')||option.textContent),disabled:option.getAttribute('aria-disabled')==='true',selector:selector(option)}));
       }else value=String(element.value??'');
       members.forEach(item=>handled.add(item));
-      const controlSelector=selector(element),unit=tidy(group?.querySelector('.input-group-addon,.ant-input-suffix,.ant-input-number-group-addon,[data-unit]')?.textContent||label.node?.textContent.match(/(?:\b(?:cm|mm|kg|g|USD|CNY|JPY|EUR|GBP|CAD|AUD|SGD|MYR|THB|PHP|VND|IDR|MXN|BRL)\b|厘米|毫米|千克|公斤|克)/i)?.[0]||'');
+      const controlSelector=selector(element),unit=tidy(group?.querySelector('.input-group-addon,.ant-input-suffix,.ant-input-number-group-addon,.disabled-unit,[data-unit]')?.textContent||label.node?.textContent.match(/(?:\b(?:cm|mm|kg|g|USD|CNY|JPY|EUR|GBP|CAD|AUD|SGD|MYR|THB|PHP|VND|IDR|MXN|BRL)\b|厘米|毫米|千克|公斤|克)/i)?.[0]||'');
       const constraints={min:element.getAttribute('min'),max:element.getAttribute('max'),step:element.getAttribute('step'),pattern:element.getAttribute('pattern'),minLength:element.getAttribute('minlength'),maxLength:element.getAttribute('maxlength'),inputMode:element.getAttribute('inputmode'),multiple:!!element.multiple};
       const rowIdentity=skuIdentity(skuRow,skuInput);
-      const shape=JSON.stringify({selector:controlSelector,kind,name,id,label:label.label,required,requiredBy,protected:protectedField,constraints,options,unit,rowIdentity,members:members.map(selector)});
-      const empty=Array.isArray(value)?value.length===0:tidy(value)==='';
-      fields.push({key:controlSelector,selector:controlSelector,kind,type,name,id,label:label.label,required,requiredBy,protected:protectedField,value,empty,checked,options,...constraints,unit,rowIdentity,shape,errors});
+      const numeric=numericNames.has(name)||element.matches('.input-number,.ant-input-number-input');
+      const shape=JSON.stringify({selector:controlSelector,kind,name,id,label:label.label,required,requiredBy,fillOptional,protected:protectedField,constraints,options,unit,rowIdentity,members:members.map(selector)});
+      const empty=Array.isArray(value)?value.length===0:tidy(value)===''||sheinSku&&/^(?:weight|packageLength|packageWidth|packageHeight)$/.test(name)&&Number(value)===0;
+      fields.push({key:controlSelector,selector:controlSelector,kind,type,name,id,label:label.label,required,requiredBy,fillOptional,numeric,supplierCode,protected:protectedField,value,empty,checked,options,...constraints,unit,rowIdentity,shape,errors});
     }
     if(fields.length>500)throw new Error('商品表单可编辑字段超过500个，未截断检查');
     return {...currentIdentity,fields};
@@ -127,7 +137,7 @@ function requiredFieldsRuntime({action='read',expected={},rootSelector,plan,requ
     const priceLike=/(?:price|售价|价格|供货价|申报价|金额|单价|零售价|原价|特价|促销价|折扣价)/i.test([field?.name,field?.id,field?.label].join(' '));
     const sourcePrice=write.reason==='verified-source-price'&&plan.sourcePricePolicy==='temu-source-price-v1'&&priceLike&&write.sourcePrice?.expectedValue===write.value&&write.sourcePrice?.source?.kind==='displayed-sale';
     if(priceLike&&!sourcePrice)throw new Error('价格只能使用已核实的 Temu 同规格直接售价：'+write.label);
-    if(!field||(!sourcePrice&&!field.required)||field.protected||(!sourcePrice&&!field.empty)||(sourcePrice&&JSON.stringify(field.value)!==JSON.stringify(write.previousValue))||field.shape!==write.shape||field.selector!==write.selector)throw new Error('必填项已变化或已填写，未覆盖：'+write.label);
+    if(!field||(!sourcePrice&&!field.required&&!(plan.fillOptional&&field.fillOptional))||field.protected||(!sourcePrice&&!field.empty)||(sourcePrice&&JSON.stringify(field.value)!==JSON.stringify(write.previousValue))||field.shape!==write.shape||field.selector!==write.selector)throw new Error('必填项已变化或已填写，未覆盖：'+write.label);
     const matches=document.querySelectorAll(field.selector);
     if(matches.length!==1||!visible(matches[0])||!root.contains(matches[0]))throw new Error('必填项控件不唯一或已失效：'+write.label);
     const element=matches[0];
@@ -232,7 +242,7 @@ function validateValue(field,value){
 export function ordinaryFieldDefault(field){
   if(field.protected||isPriceField(field)||/(?:brand|trademark|certificat|licen[cs]e|品牌|商标|认证|资质)/i.test([field.name,field.id,field.label].join(' ')))return undefined;
   if(['select','radio','checkbox-group','combobox'].includes(field.kind)){
-    const eligible=(field.options||[]).filter(option=>!option.disabled&&!option.placeholder&&option.value!==''&&!/^(?:请选择|选择|please\s+select|select\b|[-—]+$)/i.test(option.label));
+    const eligible=(field.options||[]).filter(option=>!option.disabled&&!option.placeholder&&option.value!==''&&!/^(?:请选择|选择|清空|please\s+select|select\b|[-—]+$)/i.test(option.label));
     const neutral=eligible.find(option=>/^(?:无|无品牌|不适用|其他|其它|通用|none|not\s+applicable|n\/?a|other|generic)$/i.test(String(option.label).trim()));
     return (neutral||eligible[0])?.value;
   }
@@ -242,7 +252,7 @@ export function ordinaryFieldDefault(field){
   return undefined;
 }
 
-export function planRequiredFields(snapshot,{defaults={},sourceValues={},allowNumericPlaceholders=true,allowOrdinaryDefaults=false,pricePlan}={}){
+export function planRequiredFields(snapshot,{defaults={},sourceValues={},allowNumericPlaceholders=true,allowOrdinaryDefaults=false,fillOptional=false,pricePlan}={}){
   if(!snapshot||!Array.isArray(snapshot.fields)||typeof snapshot.url!=='string')throw new Error('缺少实际必填项表单快照');
   const writes=[],issues=[],unresolved=[],missing=[];
   const issue=(field,reason)=>{issues.push(`${field.label||field.name||'必填项'}：${reason}`);unresolved.push({key:field.key,label:field.label,kind:field.kind,reason,options:field.options||[]});};
@@ -252,7 +262,7 @@ export function planRequiredFields(snapshot,{defaults={},sourceValues={},allowNu
     else if(pricePlan.issues?.length)issues.push(...pricePlan.issues);
   }
   for(const original of snapshot.fields){
-    const field={...original,numeric:original.kind==='number'||['decimal','numeric'].includes(original.inputMode)||/^(?:price|skuLength|skuWidth|skuHeight|weight|stock|quantity|inventory|length|width|height|packageLength|packageWidth|packageHeight|packageWeight)$/.test(original.name||'')};
+    const field={...original,numeric:original.numeric||original.kind==='number'||['decimal','numeric'].includes(original.inputMode)||/^(?:price|skuLength|skuWidth|skuHeight|weight|stock|quantity|inventory|length|width|height|packageLength|packageWidth|packageHeight|packageWeight)$/.test(original.name||'')};
     if(isPriceField(field)){
       const price=priceBindingValid?pricePlan.prices.find(item=>item.key===field.key):undefined;
       if(pricePlan?.policy===DXM_PRICE_POLICY){
@@ -272,11 +282,16 @@ export function planRequiredFields(snapshot,{defaults={},sourceValues={},allowNu
       else if(pricePlan&&field.required&&!pricePlan.issues?.length)issue(field,'此价格字段不在当前来源售价计划中');
       continue;
     }
-    if(!field.required)continue;
+    if(!field.required&&!(fillOptional&&field.fillOptional))continue;
     if(!field.empty){if(field.errors?.length)issue(field,'已有值的校验提示：'+field.errors.join('；'));continue;}
     missing.push({key:field.key,label:field.label,kind:field.kind,protected:field.protected});
     if(field.protected){issue(field,'此项需由已绑定身份或用户选择确定，未自动填入占位值');continue;}
     let value=getValue(sourceValues,field),reason='source-value';
+    if(value===undefined&&field.supplierCode&&allowOrdinaryDefaults){
+      const variant=JSON.stringify(field.rowIdentity?.attributes||[]);let hash=2166136261;
+      for(const char of variant)hash=Math.imul(hash^char.charCodeAt(0),16777619)>>>0;
+      value='WB-'+new URL(snapshot.url).searchParams.get('id')+'-'+hash.toString(36);reason='generated-supplier-code';
+    }
     if(value===undefined){value=getValue(defaults,field);reason='configured-default';}
     if(value===undefined&&field.numeric&&allowNumericPlaceholders){value=requiredNumericPlaceholder(field);reason='numeric-placeholder';}
     if(value===undefined&&allowOrdinaryDefaults){value=ordinaryFieldDefault(field);reason='ordinary-default';}
@@ -289,12 +304,12 @@ export function planRequiredFields(snapshot,{defaults={},sourceValues={},allowNu
     if(typeof checked==='string'){issue(field,checked);if(field.kind==='combobox'&&value!==undefined)unresolved[unresolved.length-1].suggestedValue=value;continue;}
     writes.push({key:field.key,selector:field.selector,shape:field.shape,label:field.label,kind:field.kind,value:checked.value,reason});
   }
-  return {url:snapshot.url,account:snapshot.account||'',sourcePricePolicy:priceBindingValid?pricePlan.policy:undefined,writes,issues:[...new Set(issues)],unresolved,missing};
+  return {url:snapshot.url,account:snapshot.account||'',fillOptional,sourcePricePolicy:priceBindingValid?pricePlan.policy:undefined,writes,issues:[...new Set(issues)],unresolved,missing};
 }
 
 // The caller still checks the exact product/store identity before every round.
 // This function never saves a product, moves a draft, or submits publication.
-export async function completeRequiredFields({page,expected={},rootSelector,requiredNames=[],defaults={},sourceValues={},allowNumericPlaceholders=true,allowOrdinaryDefaults=false,pricePlan,pricePlanFor,maxRounds=6,validateIdentity,afterWrite,isStopped}={}){
+export async function completeRequiredFields({page,expected={},rootSelector,requiredNames=[],defaults={},sourceValues={},allowNumericPlaceholders=true,allowOrdinaryDefaults=false,fillOptional=false,pricePlan,pricePlanFor,maxRounds=6,validateIdentity,afterWrite,isStopped}={}){
   if(typeof page?.evaluate!=='function')throw new Error('缺少必填项表单页面');
   if(!Number.isSafeInteger(maxRounds)||maxRounds<1||maxRounds>20)throw new Error('必填项补全轮次无效');
   const changes=[];let previous=null,snapshot,plan;
@@ -303,7 +318,7 @@ export async function completeRequiredFields({page,expected={},rootSelector,requ
     await validateIdentity?.();
     snapshot=await page.evaluate(readRequiredFields,{expected,rootSelector,requiredNames});
     const currentPricePlan=pricePlanFor?await pricePlanFor(snapshot):pricePlan;
-    plan=planRequiredFields(snapshot,{defaults,sourceValues,allowNumericPlaceholders,allowOrdinaryDefaults,pricePlan:currentPricePlan});
+    plan=planRequiredFields(snapshot,{defaults,sourceValues,allowNumericPlaceholders,allowOrdinaryDefaults,fillOptional,pricePlan:currentPricePlan});
     if(!plan.missing.length&&!plan.issues.length&&!plan.writes.length)return {completed:true,ready:true,rounds:round-1,changes,snapshot,issues:[],missing:[]};
     const fingerprint=JSON.stringify(snapshot.fields.map(field=>[field.key,field.shape,field.value]));
     if(!plan.writes.length||fingerprint===previous)return {completed:false,ready:false,rounds:round-1,changes,snapshot,missing:plan.missing,unresolved:plan.unresolved,issues:plan.issues.length?plan.issues:['必填项填写后没有产生可核实的变化']};
@@ -316,7 +331,7 @@ export async function completeRequiredFields({page,expected={},rootSelector,requ
   }
   await validateIdentity?.();
   snapshot=await page.evaluate(readRequiredFields,{expected,rootSelector,requiredNames});
-  plan=planRequiredFields(snapshot,{defaults,sourceValues,allowNumericPlaceholders,allowOrdinaryDefaults,pricePlan:pricePlanFor?await pricePlanFor(snapshot):pricePlan});
+  plan=planRequiredFields(snapshot,{defaults,sourceValues,allowNumericPlaceholders,allowOrdinaryDefaults,fillOptional,pricePlan:pricePlanFor?await pricePlanFor(snapshot):pricePlan});
   const completed=!plan.missing.length&&!plan.issues.length&&!plan.writes.length;
   return {completed,ready:completed,rounds:maxRounds,changes,snapshot,missing:plan.missing,unresolved:plan.unresolved,issues:completed?[]:[...plan.issues,'达到本轮必填项补全上限，仍有项目需要处理']};
 }

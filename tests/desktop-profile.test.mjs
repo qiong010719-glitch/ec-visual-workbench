@@ -42,3 +42,10 @@ test('invalid manual ports fail; automated tests may use an ephemeral port',()=>
   for(const port of ['0','NaN','4191.1','65536'])assert.throws(()=>desktopProfile({...context,env:{WORKBENCH_DESKTOP_PORT:port}}),/端口/);
   assert.equal(desktopProfile({...context,env:{WORKBENCH_DESKTOP_TEST:'true'}}).port,0);
 });
+
+test('commercial preview package isolates merchant data and never reuses 4185 or 4196',()=>{
+  const profile=desktopProfile({...context,packaged:true,distribution:'commercial-account-preview',env:{WORKBENCH_DESKTOP_PRIMARY:'true',WORKBENCH_DESKTOP_PORT:'4196',PLANNER_API_KEY:'host-secret'}});
+  assert.equal(profile.port,4197);assert.equal(profile.reuseService,false);assert.equal(profile.isolated,true);
+  assert.equal(profile.dataDirectory,path.join(context.userDataPath,'workspace'));
+  assert.equal(profile.configuration.PLANNER_API_KEY,undefined);
+});

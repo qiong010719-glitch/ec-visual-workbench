@@ -2,8 +2,11 @@ param([switch]$NoBrowser, [ValidateSet('overview','products','listings','generat
 $ErrorActionPreference = 'Stop'
 ${workspaceApp} = $PSScriptRoot
 $workspaceUrl = 'http://127.0.0.1:4196'
-$expectedRevision = 'crossborder-category-search-20261127-1'
-if (-not (Test-Path -LiteralPath (Join-Path $workspaceApp 'src/server.mjs'))) { throw 'Latest crossborder workspace source is missing. Do not fall back to the old Temu workspace.' }
+$workspaceServer = Join-Path $workspaceApp 'src/server.mjs'
+if (-not (Test-Path -LiteralPath $workspaceServer)) { throw 'Latest crossborder workspace source is missing. Do not fall back to the old Temu workspace.' }
+$revisionMatch = [regex]::Match([IO.File]::ReadAllText($workspaceServer), "export const WORKSPACE_REVISION='([^']+)';")
+if (-not $revisionMatch.Success) { throw 'The current workspace revision could not be read.' }
+$expectedRevision = $revisionMatch.Groups[1].Value
 $ready = $false
 try { $status = Invoke-RestMethod -Uri "$workspaceUrl/api/status" -TimeoutSec 3; $ready = $status.workspaceRevision -eq $expectedRevision } catch {}
 if ($status -and -not $ready) { throw 'Port 4196 is running an older workspace. Finish current tasks, close it, then reopen the latest workspace.' }

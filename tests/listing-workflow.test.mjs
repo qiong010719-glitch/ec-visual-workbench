@@ -164,6 +164,26 @@ test('an unknown pending move requires readback and never repeats the recorded m
   const restored=createListingWorkflow(f.options);await run(restored,job.id,'reconcile');const result=await run(restored,job.id,'pending');assert.equal(result.status,'pending-ready');assert.equal(f.calls.filter(call=>call==='unknown-pending').length,1);assert.equal(f.calls.filter(call=>call.startsWith('pending:')).length,3);assert.equal(f.calls.filter(call=>call.startsWith('publish:')).length,0);
 });
 
+test('explicit sequential completion saves and verifies each item before moving it, without native or publish calls',async t=>{
+  const f=requiredFixture(t),job=f.service.create(f.request);await run(f.service,job.id,'inspect');await selectRequired(f,job.id);
+  assert.equal(f.service.get(job.id).nativeBatch.ready,false);
+  assert.ok(f.service.get(job.id).availableActions.includes('process-items'));
+  const result=await run(f.service,job.id,'process-items');
+  assert.equal(result.status,'pending-ready');assert.equal(result.totals.pending,4);assert.equal(result.totals.published,0);
+  assert.deepEqual(f.calls.filter(call=>/^(prepare|pending):/.test(call)),result.rows.flatMap(row=>['prepare:'+row.id,'pending:'+row.id]));
+  assert.ok(result.rows.every(row=>row.saveIntent.status==='confirmed'&&row.moveIntent.status==='confirmed'&&!row.publishIntent));
+});
+
+test('sequential completion stops after uncertain saving and only resumes after readonly verification',async t=>{
+  const f=requiredFixture(t),job=f.service.create(f.request);await run(f.service,job.id,'inspect');await selectRequired(f,job.id);
+  const base=f.backend.prepare;let first=true;
+  f.backend.prepare=async args=>{const result=await base(args);if(first){first=false;throw new Error('save response lost');}return result;};
+  const stopped=await run(f.service,job.id,'process-items');
+  assert.equal(stopped.rows[0].saveIntent.status,'unknown');assert.deepEqual(stopped.availableActions,['reconcile']);assert.equal(f.pending.size,0);assert.equal(f.saved.size,1);
+  await run(f.service,job.id,'reconcile');const result=await run(f.service,job.id,'process-items');
+  assert.equal(result.status,'pending-ready');assert.equal(f.calls.filter(call=>call.startsWith('prepare:')).length,4);
+});
+
 test('required-field claiming uses selected destinations and journals before submission without an ERP template',async t=>{
   const f=requiredFixture(t),inspect=f.backend.inspect;let claimed=false;
   f.backend.inspect=async args=>{const result=await inspect(args);return claimed?result:{rows:result.rows.map(row=>({...row,status:'unclaimed',platformEditUrl:null}))};};

@@ -13,16 +13,20 @@ import {navigateAndWait,navigating,readAutomationState} from './erp-page-state.m
 export {createDraftSession} from './draft-session.mjs';
 export {publishDraft,checkPublication} from './temu-publish.mjs';
 export {validateMother,openMotherSource} from './temu-mothers.mjs';
-import {readMother,copyMother} from './temu-mothers.mjs';
-import {fill,click,menu,setPreservedSkuPreview,
+import {readMother,copyMother,inheritQuoteStock} from './temu-mothers.mjs';
+import {fill,click,menu,
   clearInheritedDescription,clearInheritedMainImages,fillEmptyDescriptionFromMainImages} from './draft-ui.mjs';
 
 const equal=(a,b,label)=>assert.deepEqual(a,b,label);
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
-const stable=s=>({store:s.store,site:s.site,items:s.items,variantFields:s.variantFields,media:s.media,
-  warehouseContext:s.warehouseContext.map(t=>t.replaceAll('内计共含','共计内含'))});
 const selected=(s,label)=>s.items.find(i=>i.label===label);
 const value=(s,label)=>selected(s,label)?.controls[0]?.value;
+// Compare only fields written by this job, including when reconciling older snapshots.
+const savedOutput = s => ({
+  store:s.store, site:s.site, title:value(s,'产品标题'), englishTitle:value(s,'英文标题'),
+  code:value(s,'产品货号'), skus:s.variantFields.variationSku,
+  mainImages:s.media.mainImages, detailImages:s.media.detailImages,
+});
 
 export async function checkConnection(browserConfig=config,erpConfig={}){
   const info=await connection(browserConfig);const targets=await info.targets();
@@ -49,7 +53,7 @@ export async function reconcileDraft({store,row,draftId,browserConfig,evidenceDi
   const info=await connection(browserConfig),browser=await connect(info.ws);let page;
   try{
     const {targetId}=await browser.send('Target.createTarget',{url:'about:blank'});page=await pageById(info,targetId);
-    const readback=await readDraft(page,store,draftId);equal(stable(readback),stable(prepared),'现有草稿与保存前数据不一致');
+    const readback=await readDraft(page,store,draftId,prepared);equal(savedOutput(readback),savedOutput(prepared),'现有草稿与保存前数据不一致');
     equal(readback.variantFields.variationSku,[row.sku],'草稿 SKU 不匹配');
     const result={draftId,url:'https://www.dianxiaomi.com/web/popTemu/edit?id='+draftId,verifiedAt:new Date().toISOString(),published:false,reconciled:true};
     fs.writeFileSync(path.join(evidenceDirectory,'reconciled.json'),JSON.stringify({result,readback},null,2));return result;
@@ -76,13 +80,17 @@ export async function checkRejectedDraft({store,row,browserConfig,evidenceDirect
 }
 
 async function readDraft(page,store,id,expected){
-  await navigateAndWait(page,'https://www.dianxiaomi.com/web/popTemu/edit?id='+id,id=>location.pathname==='/web/popTemu/edit'&&new URL(location.href).searchParams.get('id')===id
-    &&document.querySelectorAll('.theme-value-add').length===2&&document.getElementsByName('variationSku').length>0
-    &&document.querySelector('.sku-image img')?.src?.includes('wxalbum')
-    &&document.querySelectorAll('input[name="stock"]').length>0,id,{label:'核验页完整加载'});
+  if(!/^\d{6,30}$/.test(id)||id===store.draftId)throw new Error('保存结果不是新草稿，停止');
+  await navigateAndWait(page,'https://www.dianxiaomi.com/web/popTemu/edit?id='+id,
+    ()=>document.getElementsByName('variationSku').length>0 && !!document.querySelector('#wirelessDescContentBox') &&
+      ['店铺账号','经营站点'].every(label=>[...document.querySelectorAll('.ant-form-item')].some(item=>
+        item.querySelector('.ant-form-item-label')?.textContent.includes(label)&&item.querySelector('.ant-select-selection-item')?.textContent.trim())),
+    undefined,{label:'读取新草稿'});
   await checkAccount(page,store);
-  if(expected)return poll(()=>navigating(async()=>{const actual=await page.evaluate(readPage,{...store,draftId:id});return isDeepStrictEqual(stable(actual),stable(expected))?actual:null;}),{timeout:30000,label:id===store.draftId?'母稿内容与执行前一致':'已保存商品与保存前快照一致'});
-  return page.evaluate(readPage,{...store,draftId:id});
+  return poll(()=>navigating(async()=>{
+    const actual=await page.evaluate(readPage,{...store,draftId:id,outputImages:true});
+    return isDeepStrictEqual(savedOutput(actual),savedOutput(expected))?actual:null;
+  }),{timeout:30000,label:'已保存商品的标题、货号、SKU 和新图片写回'});
 }
 
 async function pendingList(page){
@@ -163,34 +171,32 @@ export async function runDraft({store,row,browserKey,browserConfig=config,onProg
     progress('checking-duplicates','核对待发布列表中的重复 SKU');
     const initial=await pendingList(page);evidence('pending-before',initial);
     if(initial.rows.some(r=>r.text.split(/\s+/).includes(row.sku)))throw new Error('店小秘已有相同 SKU，请先核对现有商品：'+row.sku);
-    progress('reading-mother','读取母稿');const {mother,extra}=await readMother(page,store);
-    evidence('mother-before',{mother,extra});
+    progress('reading-mother','读取母稿');const mother=await readMother(page,store);
+    evidence('mother-before',{mother});
     ({page,targetId}=await session.page('editor'));
     progress('building','引用母稿创建副本',{targetId,attemptToken:null});
-    await copyMother(page,store,mother,extra);
+    await copyMother(page,store,mother);
     const attemptToken=await session.claim(page,store,row);claimed=true;
     progress('filling','填写商品字段',{targetId,attemptToken});
+    await poll(()=>page.evaluate(()=>!!document.querySelector('.mainImage') && !!document.querySelector('#wirelessDescContentBox') &&
+      [...document.getElementsByName('variationSku')].some(e=>e.getClientRects().length)), {label:'加载新草稿的标题、SKU 和图片编辑区'});
+    const skuCount=await page.evaluate(()=>[...document.getElementsByName('variationSku')].filter(e=>e.getClientRects().length).length);
+    if(skuCount!==1)throw new Error('本条裂变任务只生成一个新 SKU，副本有多个 SKU 输入框，无法确定写入哪一行');
     validateMainImageCount(row.images.length,await page.evaluate(()=>document.querySelector('.mainImage')?.innerText||''));
     await fill(page,{formLabel:'产品标题',descendant:'input:not([type=hidden]),textarea'},row.title);
     await fill(page,{formLabel:'英文标题',descendant:'input:not([type=hidden]),textarea'},row.englishTitle);
     await fill(page,{formLabel:'产品货号',descendant:'input'},row.productCode);
     await fill(page,{selector:'input[name="variationSku"]'},row.sku);
-    for(const name of ['price','skuLength','skuWidth','skuHeight','weight','identifierCode']){
-      const v=mother.variantFields[name];if(v.length!==1)throw new Error('母稿缺少字段：'+name);await fill(page,{selector:`input[name="${name}"]`},v[0]);
-    }
-    await poll(()=>page.evaluate(()=>document.getElementsByName('stock').length===1),{label:'副本库存字段加载'});
-    for(const name of ['stock','skuCategoryNum','numberOfPiecesNew'])if(mother.variantFields[name].length===1)
-      await fill(page,{selector:`input[name="${name}"]`},mother.variantFields[name][0]);
-    await setPreservedSkuPreview(page,mother.media.skuPreviewImages[0]);
-    progress('clearing-description','清空副本继承的旧详情');await clearInheritedDescription(page,extra.description);
-    progress('clearing-images','清空副本继承的旧主图');
-    await clearInheritedMainImages(page,mother.media.mainImages);
+    await inheritQuoteStock(inspector.page,page,store);
+    progress('clearing-description','清空副本旧详情');await clearInheritedDescription(page);
+    progress('clearing-images','清空副本旧主图');await clearInheritedMainImages(page);
     progress('uploading','上传新主图');const urls=await uploadMainImages(page,row.images,{motherId:store.draftId,attemptToken,sku:row.sku});
     progress('description','将主图写入详情');await fillEmptyDescriptionFromMainImages(page);
-    const prepared=await page.evaluate(readPage,{...store,isNew:true,quoteSourceId:store.draftId});
+    const prepared=await page.evaluate(readPage,{...store,isNew:true,quoteSourceId:store.draftId,outputImages:true});
     equal(value(prepared,'产品标题'),row.title);equal(value(prepared,'英文标题'),row.englishTitle);equal(value(prepared,'产品货号'),row.productCode);
-    equal(prepared.media,{mainImages:urls,detailImages:urls,skuPreviewImages:mother.media.skuPreviewImages});
-    equal(prepared.variantFields,{...mother.variantFields,variationSku:[row.sku]},'SKU 规格字段与母稿不同');
+    equal(prepared.media.mainImages,urls,'新主图与上传结果不同');
+    equal(prepared.media.detailImages,urls,'新详情图与上传结果不同');
+    equal(prepared.variantFields.variationSku,[row.sku],'新 SKU 写入失败');
     evidence('prepared',prepared);
     // Journal before the one irreversible-in-this-run save attempt. No automatic replay on ambiguity.
     progress('saving','保存到待发布');await click(page,{selector:'button',text:'保存',index:0});
@@ -200,15 +206,14 @@ export async function runDraft({store,row,browserKey,browserConfig=config,onProg
     if(configured.some(s=>s.draftId===draftId))throw new Error('保存结果指向母稿，停止');
     const url='https://www.dianxiaomi.com/web/popTemu/edit?id='+draftId;progress('reading-back','回读核验已保存商品',{draftId,url});
     page=inspector.page;targetId=inspector.targetId;
-    const readback=await readDraft(page,store,draftId,prepared);equal(stable(readback),stable(prepared),'服务端回读与保存前不一致');
-    progress('checking-mother','核验母稿未变');const motherAfter=await readDraft(page,store,store.draftId,mother);equal(stable(motherAfter),stable(mother),'母稿发生变化');
+    const readback=await readDraft(page,store,draftId,prepared);equal(savedOutput(readback),savedOutput(prepared),'服务端回读与保存前不一致');
     progress('checking-saved-sku','核验待发布 SKU 唯一');
     const list=await pendingList(page);equal(list.rows.filter(r=>r.id===draftId&&r.text.split(/\s+/).includes(row.sku)).length,1,'待发布记录核验失败');
     equal(list.rows.filter(r=>r.text.split(/\s+/).includes(row.sku)).length,1,'待发布 SKU 重复');
-    const result={draftId,url,verifiedAt:new Date().toISOString(),published:false,sourceUnchanged:true,
-      checks:{store:true,site:true,mainAndDetail:true,skuPreview:true,serverPersistence:true,uniquePendingSku:true},
-      limitations:['沿用母稿的类目、规格、价格、库存与运费设置；本步骤不验证正式发布条件']};
-    evidence('verification',{...result,readback,motherAfter,pending:list});
+    const result={draftId,url,verifiedAt:new Date().toISOString(),published:false,sourceProtected:true,
+      checks:{store:true,site:true,mainAndDetail:true,serverPersistence:true,uniquePendingSku:true},
+      limitations:['商品字段沿用店小秘引用副本，发布要求由店小秘和平台判定']};
+    evidence('verification',{...result,readback,pending:list});
     return result;
   }catch(error){
     if(claimed)session.keepEditor();

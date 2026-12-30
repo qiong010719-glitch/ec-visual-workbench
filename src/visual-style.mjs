@@ -1,7 +1,7 @@
 // Reusable design directions, not product facts or competitor artwork.
 import {extractProductFacts} from './product-facts.mjs';
 import {richStoryboard} from './rich-storytelling.mjs';
-import {directStoryboard,creativeSystem} from './creative-direction.mjs';
+import {directStoryboard,creativeSystem,usesIndependentSet,independentStoryboard} from './creative-direction.mjs';
 import {isAplusSlot,isSharedTemuDesign} from './image-scope.mjs';
 export const SCENE_STYLE='scene_advertising';
 export const visualStyleId=payload=>payload.visual_style==='original'?'original':SCENE_STYLE;
@@ -67,6 +67,7 @@ const galleryCompositions=['中景动作主画面与单一重点信息区','大�
 const aplusQuestions=['这个产品适合怎样的日常？','已知特点分别有什么直观依据？','关键细节值得怎样看？','怎样理解已确认的使用方式？','购买前需要记住哪些已知信息？'];
 const aplusCompositions=['宽幅生活场景开篇，产品和动作形成明确视线中心','横向二至三组图文，分别解释不同已知事实','横幅质地微距，完整产品小比例定位','按已提供步骤展示动作关系，无步骤资料时展示不同已知用途','宽幅整体收尾与已知信息索引，不虚构品牌历史'];
 export function storyboardFor(payload,slot,primaryFact) {
+  if(usesIndependentSet(payload))return independentStoryboard(payload,slot,extractProductFacts(payload.product_desc));
   const originalPayload=payload,originalSlot=slot;
   const squareNarrative=isSharedTemuDesign(payload)&&payload.design_scope==='main_count'&&slot>0;
   // Reuse the full single-design story sequence inside square listing slots.

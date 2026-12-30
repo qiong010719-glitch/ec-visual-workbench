@@ -299,7 +299,7 @@
     for(const element of [$('templateInputs'),$('addTemplate'),$('storeMothers').querySelector('.note'),$('storeMothersTitle')])element.hidden=amazon;
     if(amazon)$('storeEditorHelp').textContent='Amazon 可保存店铺绑定并制作内容，自动发布尚未接入。';
     $('saveStore').textContent=amazon?'保存店铺绑定':editing?'校验并保存修改':'校验并保存店铺';
-    $('storeSaveHint').textContent=amazon?'Amazon 店铺仅保存绑定，自动发布尚未接入。':'保存时会核对账号、店铺、站点和商品母稿；通过后，上架页会自动更新。';
+    $('storeSaveHint').textContent=amazon?'Amazon 店铺仅保存绑定，自动发布尚未接入。':'保存时只确认母稿链接、账号、店铺和站点。保存后，上架页会自动更新。';
   }
   function focusStoreDetails(){
     $('storeEditor').hidden=false;
@@ -338,8 +338,8 @@
   function templateState(t){
     const result=templateChecks.get(checkKey(t)),saved=savedTemplate(t),proof=result?.valid?result:saved;
     if(result&&!result.valid)return {label:'需要处理',tone:'error',detail:result.issues.join('；')};
-    if(proof)return {label:saved?'已校验':'已校验 · 待保存',tone:'success',detail:`${proof.actualStore||storeContext().expectedStore} · ${proof.actualSite||storeContext().expectedSite} · ${proof.category||'类目已核对'} · 运费：${proof.shippingTemplate||'已填写'}${proof.sourceTitle?' · 商品：'+proof.sourceTitle:''}${saved?'':'。点击“保存店铺”后生效。'}`};
-    return {label:'待校验',tone:'',detail:'直接读取链接对应的商品。开始裂变前会重新检查店铺、站点、规格、库存和运费。'};
+    if(proof)return {label:saved?'已校验':'已校验 · 待保存',tone:'success',detail:`${proof.actualStore||storeContext().expectedStore} · ${proof.actualSite||storeContext().expectedSite} · 母稿归属已确认${proof.sourceTitle?' · 商品：'+proof.sourceTitle:''}${saved?'':'。点击“保存店铺”后生效。'}`};
+    return {label:'待校验',tone:'',detail:'按链接确认母稿所属的账号、店铺和站点后即可保存。'};
   }
   function paintTemplateStatus(){
     updateStoreEditor();
@@ -384,7 +384,7 @@
       if(!current||checkKey(current)!==requestKey){paintTemplateStatus();notice('母稿或店铺输入已变化，请重新读取当前链接。');return;}
       templateChecks.set(requestKey,result);
       if(result.valid){if(!current.name.trim())current.name=result.sourceTitle||'母稿 '+result.draftId;templateSteps.set(current.key,'closed');}
-      paintTemplates();notice(result.valid?'已按链接校验这份母稿。点击“保存店铺”后生效。':result.issues.join('；'),!result.valid);
+      paintTemplates();notice(result.valid?'已确认母稿归属。点击“保存店铺”后生效。':result.issues.join('；'),!result.valid);
     });
   };
   function clearCatalog(){templateChecks.clear();}

@@ -126,7 +126,19 @@ export function readDxmCategorySearch({expected}={}){
     return {rawText:element.textContent.trim(),platformCategoryId:identity?.value||null,idAttribute:identity?.attribute||null,leaf};
   });
   const searches=[...header?.querySelectorAll('button')||[]].filter(button=>visible(button)&&button.textContent.trim()==='搜索'&&!button.disabled&&button.getAttribute('aria-disabled')!=='true');
-  return {query:inputs[0]?.value||'',canSearch:inputs.length===1&&!inputs[0].disabled&&!inputs[0].readOnly&&searches.length===1,language:languages[0]?.textContent.trim()||null,searchMode:resultBoxes.length===1,items,loading:[...modal.querySelectorAll('.ant-spin-spinning,[aria-busy="true"]')].some(visible)};
+  // SHEIN labels its Chinese catalog "初始类目". Some other versions expose
+  // "中文类目" instead. Read the options owned by this language control rather
+  // than waiting for a label that may not exist, or using another open select.
+  const languageControls=[...header?.querySelectorAll('.ant-select [role="combobox"]')||[]].filter(visible);
+  if(languageControls.length>1)throw new Error('分类语言控件不唯一，未操作');
+  const control=languageControls[0],listId=control?.getAttribute('aria-controls')||control?.getAttribute('aria-owns');
+  const lists=listId?[...document.querySelectorAll('#'+CSS.escape(listId))]:[],dropdown=lists.length===1?lists[0].closest('.ant-select-dropdown'):null;
+  const languageOptions=control?.getAttribute('aria-expanded')==='true'&&visible(dropdown)?[...dropdown.querySelectorAll('.ant-select-item-option-content')].filter(visible).map(element=>({
+    label:element.textContent.trim(),
+    disabled:!!element.closest('.ant-select-item-option-disabled,[aria-disabled="true"]'),
+    selector:'.ant-select-dropdown:has(#'+CSS.escape(listId)+') .ant-select-item-option-content',
+  })):[];
+  return {query:inputs[0]?.value||'',canSearch:inputs.length===1&&!inputs[0].disabled&&!inputs[0].readOnly&&searches.length===1,language:languages[0]?.textContent.trim()||null,languageOptions,searchMode:resultBoxes.length===1,items,loading:[...modal.querySelectorAll('.ant-spin-spinning,[aria-busy="true"]')].some(visible)};
 }
 
 export function splitDxmSearchedCategoryPath(text){
@@ -180,10 +192,15 @@ export async function searchDxmCategoryCatalog({page,poll,point,expected,query,i
     stopped();await point({selector:'.ant-modal .ant-modal-footer button',text:'关闭'});
     initial=await poll(async()=>{const current=await state();return current&&!current.searchMode&&!current.loading?current:null;},{timeout:15000,label:'退出上次分类搜索结果'});
   }
-  if(initial.language&&initial.language!=='中文类目'){
+  if(initial.language&&!['初始类目','中文类目'].includes(initial.language)){
     stopped();await point({selector:'.ant-modal .modal-body-header .ant-select-selection-item',text:initial.language});
-    stopped();await point({selector:'.ant-select-dropdown .ant-select-item-option-content',text:'中文类目'});
-    await poll(async()=>{const current=await state();return current?.language==='中文类目'&&!current.loading?current:null;},{timeout:15000,label:'切换中文类目'});
+    const opened=await poll(async()=>{const current=await state();return current?.languageOptions.length?current:null;},{timeout:10000,label:'读取分类语言选项'});
+    const available=opened.languageOptions.filter(option=>!option.disabled);
+    const label=['中文类目','初始类目'].find(label=>available.some(option=>option.label===label));
+    const matches=available.filter(option=>option.label===label);
+    if(matches.length!==1)throw new Error('当前店铺没有唯一可用的中文/初始类目选项（可用：'+available.map(option=>option.label).join('、')+'），未猜测切换');
+    stopped();await point({selector:matches[0].selector,text:label});
+    await poll(async()=>{const current=await state();return current?.language===label&&!current.loading?current:null;},{timeout:15000,label:'切换分类语言：'+label});
   }
   stopped();
   await page.evaluate(({expected,query})=>{
@@ -236,6 +253,34 @@ export async function applyDxmSearchedCategory({page,poll,point,expected,query,c
   const selector='.ant-modal .search-result .search-result-item'+(selected.platformCategoryId?'['+selected.idAttribute+'="'+quote(selected.platformCategoryId)+'"]':'');
   if(isStopped?.())throw new Error('已暂停分类选择');
   await point({selector,text:selected.rawText});
-  await poll(async()=>{if(isStopped?.())throw new Error('已暂停分类选择回读');return await page.evaluate(readDxmCategorySearch,{expected})===null;},{timeout:30000,label:'分类结果选择完成'});
+  // Some category dialogs return from search to a selected tree first. The
+  // footer is a separate confirmation; highlighting a leaf is not completion.
+  const confirmedTree=async()=>{
+    if(isStopped?.())throw new Error('已暂停分类选择回读');
+    const state=await page.evaluate(readDxmCategoryCatalog,{expected});
+    if(!state||state.loading||state.pathIssues?.length||!state.canSelect||state.columns[path.length]?.length)return null;
+    if(!categoryPathMatches(state.rawPath||state.path,path))return null;
+    const leaf=state.columns[path.length-1]?.filter(node=>node.label===state.path.at(-1));
+    if(leaf?.length!==1||leaf[0].leaf===false||selected.platformCategoryId&&leaf[0].id&&leaf[0].id!==selected.platformCategoryId)return null;
+    return state;
+  };
+  let previousTree='';
+  const applied=await poll(async()=>{
+    if(isStopped?.())throw new Error('已暂停分类选择回读');
+    const search=await page.evaluate(readDxmCategorySearch,{expected});
+    if(search===null)return {closed:true};
+    if(search.loading||search.searchMode){previousTree='';return null;}
+    const tree=await confirmedTree(),fingerprint=tree?JSON.stringify({path:tree.rawPath||tree.path,ids:tree.pathIds}):'';
+    const stable=!!fingerprint&&fingerprint===previousTree;previousTree=fingerprint;
+    return stable?{closed:false,fingerprint}:null;
+  },{timeout:30000,label:'分类结果及选择按钮就绪'});
+  if(!applied.closed){
+    const search=await page.evaluate(readDxmCategorySearch,{expected}),tree=await confirmedTree();
+    if(!search||search.searchMode||search.loading||!tree||JSON.stringify({path:tree.rawPath||tree.path,ids:tree.pathIds})!==applied.fingerprint)throw new Error('分类确认前完整路径发生变化，未点击选择');
+    if(isStopped?.())throw new Error('已暂停分类选择');
+    await point({selector:'.ant-modal .ant-modal-footer button',text:'选择'});
+    // A missing acknowledgement must never cause another confirmation click.
+    await poll(async()=>{if(isStopped?.())throw new Error('已暂停分类选择回读');return await page.evaluate(readDxmCategorySearch,{expected})===null;},{timeout:30000,label:'分类选择确认完成'});
+  }
   return {selected:true,category:selected,path:[...selected.path],dialogClosed:true,requiresReadback:true};
 }

@@ -45,6 +45,7 @@ export function readPage(expected) {
   const items = [...document.querySelectorAll('.ant-form-item')].filter(visible).map(item => {
     const label = clean(item.querySelector('.ant-form-item-label')?.textContent).replace(/[：:*]/g, '').trim();
     if (!label || /token|password|secret|cookie|csrf|密码|密钥/i.test(label)) return null;
+    if (expected.identityOnly && !['店铺账号', '经营站点', '产品标题'].includes(label)) return null;
     const belongs = el => visible(el) && el.closest('.ant-form-item') === item;
     const controls = [...item.querySelectorAll('input,textarea,select')].filter(belongs)
       .filter(el => !['hidden', 'password', 'search', 'checkbox', 'radio', 'file'].includes(el.type))
@@ -61,6 +62,10 @@ export function readPage(expected) {
   if (!store.includes(expected.expectedStore) || !site.includes(expected.expectedSite)) {
     throw new Error(`母稿属于“${store.join('、') || '未选择店铺'} · ${site.join('、') || '未选择站点'}”，当前配置为“${expected.expectedStore} · ${expected.expectedSite}”；请使用对应店铺的母稿。`);
   }
+  if (expected.identityOnly) {
+    return {draftId:expected.draftId,store,site,sourceTitle:items.find(item=>item.label==='产品标题')?.controls[0]?.value||'',
+      account:document.querySelector('.btn-user .user-name')?.textContent.trim()||''};
+  }
   const fieldNames = ['variationSku', 'identifierCode', 'price', 'skuLength', 'skuWidth', 'skuHeight', 'weight', 'stock', 'skuCategoryNum', 'numberOfPiecesNew'];
   const variantFields = Object.fromEntries(fieldNames.map(name => [name,
     [...document.getElementsByName(name)].filter(visible).map(el => el.value),
@@ -70,10 +75,10 @@ export function readPage(expected) {
     .map(el => ({ width: el.naturalWidth, height: el.naturalHeight }));
   const warehouseContext = [...document.querySelectorAll('table')].filter(visible)
     .map(el => clean(el.innerText)).filter(text => text.includes('库存')).map(text => text.slice(0, 700));
-  const imageUrls = selector => [...document.querySelectorAll(selector)].map(el => el.src)
-    .filter(src => /^https:\/\/wxalbum-10001658-file\.dianxiaomi\.com\//.test(src));
-  const media = { mainImages: imageUrls('.mainImage .img-list img'),
-    skuPreviewImages: imageUrls('.sku-image img'), detailImages: imageUrls('#wirelessDescContentBox img') };
+  const imageUrls = (selector, all = false) => [...document.querySelectorAll(selector)].map(el => el.src)
+    .filter(src => all || /^https:\/\/wxalbum-10001658-file\.dianxiaomi\.com\//.test(src));
+  const media = { mainImages: imageUrls('.mainImage .img-list img', expected.outputImages),
+    skuPreviewImages: imageUrls('.sku-image img'), detailImages: imageUrls('#wirelessDescContentBox img:not(.smt-page-empty)', expected.outputImages) };
   return { draftId: expected.isNew ? null : expected.draftId, url: location.origin + location.pathname + (expected.isNew ? '' : '?id=' + expected.draftId),
     title: document.title, store, site, items, variantFields, imageDimensions, warehouseContext, media };
 }

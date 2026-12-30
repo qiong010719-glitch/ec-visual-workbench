@@ -26,7 +26,7 @@ function fixture(options={}){
     throw new Error('Unexpected browser method '+method);
   },close(){}};
   const createPage=id=>{
-    const pageState={id,url:'about:blank',editor:null,fields:null,locator:null,catalogPath:[],dialog:false};pages.set(id,pageState);
+    const pageState={id,url:'about:blank',editor:null,fields:null,locator:null,catalogPath:[],dialog:false,fieldReads:0};pages.set(id,pageState);
     return {
       async send(method,args={}){
         if(method==='Page.navigate'){pageState.url=args.url;targets.get(id).url=args.url;events.push('navigate:'+args.url);if(args.url===editUrl){pageState.editor=clone(persisted.editor);pageState.fields=clone(persisted.fields);}return state.navigationError?{errorText:state.navigationError}:{};}
@@ -40,7 +40,7 @@ function fixture(options={}){
           if(locator?.text==='批量编辑'){state.nativeOpened=true;state.nativeMenu=false;events.push('native-open');return {};}
           if(locator?.text==='选择分类'){pageState.dialog=true;pageState.catalogPath=[];return {};}
           if(locator?.categoryDepth!==undefined){pageState.catalogPath=[...categoryPath.slice(0,locator.categoryDepth),locator.text];return {};}
-          if(locator?.text==='选择'&&pageState.dialog){pageState.dialog=false;pageState.editor.category=['榨汁机'];pageState.editor.categoryPath=state.wrongAppliedCategory?['错误父级','榨汁机']:state.bilingualCategory?categoryPath.map(label=>label+'(English Translation)'):[...categoryPath];return {};}
+          if(locator?.text==='选择'&&pageState.dialog){pageState.dialog=false;pageState.editor.category=['榨汁机'];pageState.editor.categoryPath=state.wrongAppliedCategory?['错误父级','榨汁机']:state.bilingualCategory?categoryPath.map(label=>label+'(English Translation)'):[...categoryPath];if(state.categoryPriceChange)pageState.fields.fields.find(field=>field.name==='price').value='99';return {};}
           if(locator?.text==='保存'){saves++;events.push('save-click');if(!state.saveNotPersisted){persisted.editor=clone(pageState.editor);persisted.fields=clone(pageState.fields);}return {};}
           if(locator?.text==='移入待发布'){moves++;events.push('move-click');if(!state.unknownMove)state.phase='offline';return {};}
           if(locator?.text==='发布'||locator?.text==='保存并移入待发布'){publishes++;throw new Error('Unexpected publish/combined action');}
@@ -61,10 +61,19 @@ function fixture(options={}){
         }
         if(fn.name==='readRequiredPlatformEditor'){
           if(pageState.url!==editUrl)throw new Error('fixture editor URL mismatch');
+          if(pageState.editor.account!==arg.account)throw new Error('商品编辑地址或账号不一致');
           const result=clone(pageState.editor);if(state.wrongStore)result.storeName='other-store';
           return result;
         }
-        if(fn.name==='readRequiredFields')return clone(pageState.fields);
+        if(fn.name==='readRequiredFields'){
+          if(id==='owned-1'&&state.fieldFrames){
+            const frame=state.fieldFrames[pageState.fieldReads++];if(frame)pageState.fields.fields=clone(frame);
+            events.push('field-read:'+pageState.fieldReads);
+            if(state.stopAfterFieldRead===pageState.fieldReads)state.stopRequested=true;
+            if(state.changeAccountAfterFieldRead===pageState.fieldReads)pageState.editor.account='other-account';
+          }
+          return clone(pageState.fields);
+        }
         if(fn.name==='fillRequiredFields'){
           const changes=[];for(const write of arg.plan.writes){const target=pageState.fields.fields.find(item=>item.key===write.key);assert.ok(target);target.value=write.value;target.empty=false;changes.push({label:target.label,value:write.value});}return {changes};
         }
@@ -80,7 +89,7 @@ function fixture(options={}){
       },close(){events.push('detach:'+id);}
     };
   };
-  const transport={connection:async()=>({ws:'fixture',targets:async()=>[...targets.values()]}),connect:async()=>browser,pageById:async(_info,id)=>createPage(id),poll:async(fn,{label}={})=>{for(let index=0;index<5;index++){const value=await fn();if(value)return value;}throw new Error('fixture timeout: '+label);}};
+  const transport={connection:async()=>({ws:'fixture',targets:async()=>[...targets.values()]}),connect:async()=>browser,pageById:async(_info,id)=>createPage(id),poll:async(fn,{label}={})=>{for(let index=0;index<5;index++){const value=await fn();if(value)return value;}throw Object.assign(new Error('fixture timeout: '+label),{code:'ERP_WAIT_TIMEOUT'});}};
   const binding={key:'shein-one',storeName,storeId:'shop-101',site:''};
   const args={sourceFacts:sourceFacts(),pricePolicy:{businessMode:'marketplace',targetCurrency:'USD'},browserConfig:{type:'chrome'},erpConnection:{expectedAccount:account},workflowMode:'required-fields',completionMode:'pending',templateSnapshot:{id:'required-test',version:1,platform:'shein',workflowMode:'required-fields',completionMode:'pending',rules:{autoFillRequired:true},category:{id:'12',label:'榨汁机',path:categoryPath},storeBindings:[binding]},storeBinding:binding,row:{goodsId,draftId,sourceUrl,title:'原产品标题',storeName,storeBindingKey:binding.key,site:'',platformEditUrl:editUrl},rows:[{goodsId,sourceUrl,title:'原产品标题'}],
     beforeSave:async payload=>{events.push('save-intent');args.intent=clone(payload);},beforeMoveToPending:async payload=>{events.push('move-intent');args.moveIntent=clone(payload);},onMovedToPending:async()=>{events.push('move-confirmed');},beforePublish:async()=>{throw new Error('No publication is authorized');}};
@@ -154,6 +163,46 @@ test('SHEIN preparation fills an empty numeric field, journals one save, and ind
   const checked=await f.adapter.verify({...f.args,preparationIntent:f.args.intent});assert.equal(checked.ready,true);assert.equal(f.saves,1);assert.equal(f.openTargets,0);
 });
 
+test('SHEIN waits for staggered SKU prices and two identical full snapshots before choosing a category',async()=>{
+  const f=fixture(),ordinary=[field('title','原产品标题',{protected:true}),field('note','保留记录',{protected:true}),field('stock','',{kind:'number'})];
+  const prices=['14.10','28.68','35.26'].map((value,index)=>field('price-'+index,value,{name:'price',label:'供货价',kind:'number',rowIdentity:{sku:'SKU-'+index}}));
+  const loaded=[...ordinary,...prices];f.persisted.fields.fields=clone(loaded);f.persisted.editor.categoryPath=['旧分类'];
+  f.state.fieldFrames=[ordinary,[...ordinary,prices[0]],loaded,loaded];
+  const result=await f.adapter.prepare(f.args);
+  assert.equal(result.ready,true);assert.equal(result.saved,true);assert.equal(f.saves,1);
+  assert.ok(f.events.indexOf('mouse:mousePressed:选择分类')>f.events.indexOf('field-read:4'));
+  assert.deepEqual(f.args.intent.priceEvidence.prices.map(price=>price.expectedValue),['14.10','28.68','35.26']);
+  assert.deepEqual(f.persisted.fields.fields.filter(item=>item.name==='price').map(item=>item.value),['14.10','28.68','35.26']);
+  assert.equal(f.moves,0);assert.equal(f.publishes,0);
+});
+
+test('SHEIN prices that never load stop with needs-review before any category or save action',async()=>{
+  const f=fixture();f.persisted.editor.categoryPath=['旧分类'];f.persisted.fields.fields=f.persisted.fields.fields.filter(item=>item.name!=='price');
+  f.state.fieldFrames=[clone(f.persisted.fields.fields)];
+  const result=await f.adapter.prepare(f.args);
+  assert.equal(result.status,'needs-review');assert.equal(result.saved,false);assert.equal(result.ready,false);assert.match(result.issues.join(';'),/实际SKU价格/);
+  assert.equal(f.events.filter(event=>event.startsWith('field-read:')).length,5);
+  assert.equal(f.events.some(event=>event.startsWith('mouse:')),false);assert.equal(f.args.intent,undefined);
+  assert.equal(f.saves,0);assert.equal(f.moves,0);assert.equal(f.publishes,0);
+});
+
+test('SHEIN changing price snapshots do not become a baseline merely because all prices are nonempty',async()=>{
+  const f=fixture();f.persisted.editor.categoryPath=['旧分类'];
+  f.state.fieldFrames=Array.from({length:5},(_,index)=>f.persisted.fields.fields.map(item=>item.name==='price'?{...clone(item),value:String(12+index)}:clone(item)));
+  const result=await f.adapter.prepare(f.args);
+  assert.equal(result.status,'needs-review');assert.equal(result.saved,false);assert.match(result.issues.join(';'),/稳定加载/);
+  assert.equal(f.events.some(event=>event.startsWith('mouse:')),false);assert.equal(f.args.intent,undefined);assert.equal(f.saves,0);
+});
+
+for(const guard of ['stop','account'])test('SHEIN rechecks '+guard+' while waiting for the initial SKU price form',async()=>{
+  const f=fixture();f.state.fieldFrames=[f.persisted.fields.fields.filter(item=>item.name!=='price')];
+  if(guard==='stop'){f.state.stopAfterFieldRead=1;f.args.isStopped=()=>f.state.stopRequested;}else f.state.changeAccountAfterFieldRead=1;
+  await assert.rejects(f.adapter.prepare(f.args),guard==='stop'?/任务已暂停/:/账号不一致/);
+  assert.deepEqual(f.events.filter(event=>event.startsWith('field-read:')),['field-read:1']);
+  assert.equal(f.events.some(event=>event.startsWith('mouse:')),false);assert.equal(f.args.intent,undefined);
+  assert.equal(f.saves,0);assert.equal(f.moves,0);assert.equal(f.publishes,0);
+});
+
 test('SHEIN preserves DXM converted price, defaults ordinary attributes, and locks price evidence',async()=>{
   const f=fixture();f.persisted.fields.fields.find(item=>item.name==='price').value='99';
   f.persisted.fields.fields.push(field('material','',{kind:'select',options:[{value:'steel',label:'钢'},{value:'other',label:'其他'}]}));
@@ -180,7 +229,7 @@ test('SHEIN valid DXM prices do not require Temu price evidence or another FX re
 });
 
 test('SHEIN bilingual category breadcrumbs are accepted only for the same complete path',async()=>{
-  const f=fixture({bilingualCategory:true}),result=await f.adapter.prepare(f.args);assert.equal(result.ready,true);assert.equal(f.saves,1);assert.equal(f.args.intent.expectedSnapshot.categoryPath[0],'家用电器(English Translation)');
+  const f=fixture({bilingualCategory:true});f.persisted.editor.categoryPath=['旧分类'];const result=await f.adapter.prepare(f.args);assert.equal(result.ready,true);assert.equal(f.saves,1);assert.equal(f.args.intent.expectedSnapshot.categoryPath[0],'家用电器(English Translation)');
   f.persisted.editor.categoryPath=[...categoryPath];assert.equal((await f.adapter.verify({...f.args,preparationIntent:f.args.intent})).ready,true);
   f.persisted.editor.categoryPath[0]='家用电器(儿童用)';assert.equal((await f.adapter.verify({...f.args,preparationIntent:f.args.intent})).ready,false);
 });
@@ -246,7 +295,17 @@ test('SHEIN unknown movement is reconciled without repeating it and changed save
 });
 
 test('SHEIN editor classification must match the full selected path even when another branch has the same leaf name',async()=>{
-  const f=fixture({wrongAppliedCategory:true}),result=await f.adapter.prepare(f.args);assert.equal(result.saved,false);assert.equal(result.ready,false);assert.equal(f.saves,0);assert.match(result.issues.join(),/分类/);
+  const f=fixture({wrongAppliedCategory:true});f.persisted.editor.categoryPath=['旧分类'];const result=await f.adapter.prepare(f.args);assert.equal(result.saved,false);assert.equal(result.ready,false);assert.equal(f.saves,0);assert.match(result.issues.join(),/分类/);
+});
+
+test('an already matching full category path is preserved without reopening its modal',async()=>{
+  const f=fixture(),result=await f.adapter.prepare(f.args);assert.equal(result.ready,true);assert.equal(f.saves,1);assert.ok(!f.events.some(event=>event.includes('选择分类')));
+});
+
+test('a category transition cannot replace the price baseline before saving',async()=>{
+  const f=fixture({categoryPriceChange:true});f.persisted.editor.categoryPath=['旧分类'];
+  const result=await f.adapter.prepare(f.args);assert.equal(result.saved,false);assert.equal(f.saves,0);
+  assert.match(result.issues.join(';'),/价格.*变化|已有内容发生变化/);assert.equal(result.priceEvidence.prices[0].expectedValue,'12');
 });
 
 test('SHEIN inspection does not mark missing-source rows as unclaimed and does not accept another store',async()=>{

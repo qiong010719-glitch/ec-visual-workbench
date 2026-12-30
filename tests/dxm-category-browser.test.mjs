@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {readDxmCategoryCatalog,browseDxmCategoryCatalog,normalizeObservedCategoryPath,categoryPathMatches,readDxmCategorySearch,splitDxmSearchedCategoryPath,searchDxmCategoryCatalog,applyDxmSearchedCategory} from '../src/dxm-category-browser.mjs';
+import {requiredPlatformUiPoint} from '../src/dxm-required-platform-browser.mjs';
 
 const url='https://www.dianxiaomi.com/web/sheinProduct/edit?id=220114602952000001',expected={url,account:'fixture-account'};
 const poll=async fn=>{for(let i=0;i<8;i++){const value=await fn();if(value)return value;}throw new Error('fixture poll timeout');};
@@ -56,34 +57,62 @@ test('DOM ambiguity remains blocked until an observed breadcrumb ID resolves it'
 const pencilA='文具(Stationery)/书写工具(Writing Tools)/铅笔(Pencils)';
 const pencilB='美术用品(Art / Craft)/绘画工具(Drawing Tools)/铅笔(Pencils)';
 
-async function searchFixture(t,{rows=[{text:pencilA},{text:pencilB}],initialSearch=false,language='初始类目',closeAfterSelect=true,unknownLeaf=false}={}){
+async function searchFixture(t,{rows=[{text:pencilA},{text:pencilB}],initialSearch=false,language='初始类目',languageOptions=['初始类目','英文类目'],closeAfterSelect=true,unknownLeaf=false}={}){
   const browser=await chromium.launch({channel:'msedge',headless:true});t.after(()=>browser.close());const page=await browser.newPage();
   const body=`<meta charset="utf-8"><div class="btn-user"><span class="user-name">fixture-account</span></div>
   <div class="ant-modal"><div class="ant-modal-title">选择类目</div><div class="modal-body">
-    <div class="modal-body-header"><input name="searchCategory" placeholder="搜索分类名称"><button id="search">搜索</button><div class="ant-select-selection-item">${language}</div></div>
+    <div class="modal-body-header"><input name="searchCategory" placeholder="搜索分类名称"><button id="search">搜索</button><div class="ant-select"><input type="search" role="combobox" aria-expanded="false" aria-controls="language-list"><div class="ant-select-selection-item">${language}</div></div></div>
     <div id="results"></div><div class="categories-box"><input id="columnSearch" value="unchanged"><span class="categories-item-name">文具</span></div>
   </div><div class="ant-modal-footer"><button id="confirm">选择</button><button id="back">关闭</button></div></div>
-  <div class="ant-select-dropdown" style="display:none"><div class="ant-select-item-option-content">初始类目</div><div class="ant-select-item-option-content">中文类目</div></div>
+  <div class="ant-select-dropdown" id="language-dropdown" style="display:none"><div id="language-list" role="listbox" style="height:0;width:0;overflow:hidden"></div>${languageOptions.map(label=>'<div class="ant-select-item-option"><div class="ant-select-item-option-content">'+label+'</div></div>').join('')}</div>
   <button id="save">保存并移入待发布</button><script>
     window.searchRows=${JSON.stringify(rows)};window.events=[];window.searches=[];window.selected=[];window.saves=0;window.nativeQuery='';
     const modal=document.querySelector('.ant-modal'),resultBox=document.querySelector('#results'),input=document.querySelector('[name=searchCategory]');
     input.addEventListener('input',()=>window.nativeQuery=input.value);
     function renderResults(rows){resultBox.innerHTML='<div class="search-result"></div>';const parent=resultBox.firstElementChild;for(const row of rows){const element=document.createElement('div');element.className='search-result-item';element.innerHTML=row.text.replace(/铅笔/g,'<span class="f-red">铅笔</span>');if(row.id)element.setAttribute('data-category-id',row.id);if(row.leaf!==undefined)element.setAttribute('data-leaf',String(row.leaf));element.__vueParentComponent={props:{categoryId:'hidden-not-a-platform-id'}};element.onclick=()=>{window.selected.push(row.text);window.events.push('select:'+row.text);${closeAfterSelect?'modal.style.display="none";':''}};parent.append(element);}document.querySelector('#confirm').style.display='none';}
     document.querySelector('#back').onclick=()=>{window.events.push('back');resultBox.innerHTML='';document.querySelector('#confirm').style.display='';};
-    document.querySelector('.ant-select-selection-item').onclick=()=>{window.events.push('language-open');document.querySelector('.ant-select-dropdown').style.display='';};
-    document.querySelectorAll('.ant-select-item-option-content').forEach(option=>option.onclick=()=>{window.events.push('language:'+option.textContent);document.querySelector('.ant-select-selection-item').textContent=option.textContent;document.querySelector('.ant-select-dropdown').style.display='none';});
+    document.querySelector('.ant-select-selection-item').onclick=()=>{window.events.push('language-open');document.querySelector('#language-dropdown').style.display='';document.querySelector('[role=combobox]').setAttribute('aria-expanded','true');};
+    document.querySelectorAll('.ant-select-item-option-content').forEach(option=>option.onclick=()=>{window.events.push('language:'+option.textContent);document.querySelector('.ant-select-selection-item').textContent=option.textContent;document.querySelector('#language-dropdown').style.display='none';document.querySelector('[role=combobox]').setAttribute('aria-expanded','false');});
     document.querySelector('#search').onclick=()=>{window.events.push('search');window.searches.push(window.nativeQuery);renderResults(window.searchRows);};
     document.querySelector('#save').onclick=()=>window.saves++;
     ${initialSearch?'renderResults([{text:"旧分类(Old)/旧结果(Old result)"}]);':''}
     window.reopen=()=>{modal.style.display='';resultBox.innerHTML='';document.querySelector('#confirm').style.display='';};
   </script>`;
   await page.route('**/*',route=>route.fulfill({contentType:'text/html; charset=utf-8',body}));await page.goto(unknownLeaf?url.replace('sheinProduct','otherProduct'):url);
-  const args={page,poll,expected:{...expected,url:page.url()},point:async({selector,text})=>{
-    const candidates=page.locator(selector).filter({hasText:text});
-    const target=await candidates.evaluateAll((nodes,text)=>nodes.filter(node=>getComputedStyle(node).display!=='none'&&node.getClientRects().length&&node.textContent.trim()===text).map(node=>{node.setAttribute('data-fixture-hit','1');return node.textContent;}),text);
-    assert.equal(target.length,1,'fixture click must be unique: '+selector+' '+text);
-    await page.locator('[data-fixture-hit="1"]').click();await page.locator('[data-fixture-hit="1"]').evaluateAll(nodes=>nodes.forEach(node=>node.removeAttribute('data-fixture-hit')));
+  const args={page,poll,expected:{...expected,url:page.url()},point:async locator=>{
+    const hit=await page.evaluate(requiredPlatformUiPoint,{expected:{...expected,url:page.url()},locator});
+    assert.ok(hit,'real adapter must locate: '+locator.selector+' '+locator.text);
+    await page.mouse.click(hit.point.x,hit.point.y);
   }};
+  return args;
+}
+
+// Compatibility fixture: some category dialogs return to a selected tree after
+// a result click and require the footer's explicit confirmation. This does not
+// assume that every current SHEIN search result uses that two-step interaction.
+async function confirmationTreeFixture(t,{path=splitDxmSearchedCategoryPath(pencilA),disabled=false,keepSearchResults=false,closeAfterConfirm=true}={}){
+  const args=await searchFixture(t,{rows:[{text:pencilA}],closeAfterSelect:false}),point=args.point;
+  args.confirmAttempts=[];
+  args.point=async locator=>{if(locator.text==='选择')args.confirmAttempts.push(locator);return point(locator);};
+  await args.page.evaluate(({path,disabled,keepSearchResults,closeAfterConfirm})=>{
+    const modal=document.querySelector('.ant-modal'),results=document.querySelector('#results'),confirm=document.querySelector('#confirm');
+    window.confirms=0;
+    confirm.onclick=()=>{window.confirms++;window.events.push('confirm');if(closeAfterConfirm)modal.style.display='none';};
+    results.addEventListener('click',event=>{
+      if(!event.target.closest('.search-result-item'))return;
+      modal.querySelectorAll('.categories-box,.w-960').forEach(node=>node.remove());
+      const body=modal.querySelector('.modal-body'),breadcrumb=document.createElement('div');
+      breadcrumb.className='w-960';breadcrumb.textContent=path.join(' > ');body.append(breadcrumb);
+      for(const [depth,label] of path.entries()){
+        const column=document.createElement('div'),item=document.createElement('div'),name=document.createElement('span');
+        column.className='categories-box';item.className='categories-item';name.className='categories-item-name';
+        item.setAttribute('data-leaf',String(depth===path.length-1));item.setAttribute('aria-selected','true');
+        name.textContent=label.replace(/\s*\([^()]*\)\s*$/,'');item.append(name);column.append(item);body.append(column);
+      }
+      if(!keepSearchResults)results.innerHTML='';
+      confirm.disabled=disabled;confirm.style.display='';
+    });
+  },{path,disabled,keepSearchResults,closeAfterConfirm});
   return args;
 }
 
@@ -95,15 +124,38 @@ test('full-path parsing preserves bilingual text and slash characters inside nam
   assert.throws(()=>splitDxmSearchedCategoryPath('文具(Stationery/铅笔'),/路径不完整/);
 });
 
-test('Chinese search leaves old results first and reads only visible full-path candidates',async t=>{
+test('live SHEIN initial catalog supports Chinese search without a nonexistent Chinese option',async t=>{
   const args=await searchFixture(t,{initialSearch:true});const result=await searchDxmCategoryCatalog({...args,query:'铅笔'});
-  assert.equal(result.language,'中文类目');assert.equal(result.source,'store-search');assert.equal(result.candidates.length,2);assert.deepEqual(result.issues,[]);
+  assert.equal(result.language,'初始类目');assert.equal(result.source,'store-search');assert.equal(result.candidates.length,2);assert.deepEqual(result.issues,[]);
   assert.equal(result.candidates[0].idKind,'observed-path');assert.equal(result.candidates[0].platformCategoryId,null);assert.equal(result.candidates[0].leaf,true);
   assert.equal(result.candidates[0].label,result.candidates[1].label);assert.notEqual(result.candidates[0].candidateId,result.candidates[1].candidateId);
   assert.deepEqual(result.candidates[1].path,splitDxmSearchedCategoryPath(pencilB));
   assert.equal(JSON.stringify(result).includes('hidden-not-a-platform-id'),false);
   const trace=await args.page.evaluate(()=>({events:window.events,searches:window.searches,selected:window.selected,saves:window.saves,column:document.querySelector('#columnSearch').value}));
-  assert.deepEqual(trace,{events:['back','language-open','language:中文类目','search'],searches:['铅笔'],selected:[],saves:0,column:'unchanged'});
+  assert.deepEqual(trace,{events:['back','search'],searches:['铅笔'],selected:[],saves:0,column:'unchanged'});
+});
+
+test('English mode selects the observed initial catalog, scoped to the language dropdown',async t=>{
+  const args=await searchFixture(t,{language:'英文类目'});
+  await args.page.evaluate(()=>{const unrelated=document.createElement('div');unrelated.className='ant-select-dropdown';unrelated.innerHTML='<div class="ant-select-item-option-content">中文类目</div><div class="ant-select-item-option-content">初始类目</div>';document.body.append(unrelated);});
+  const result=await searchDxmCategoryCatalog({...args,query:'铅笔'});
+  assert.equal(result.language,'初始类目');assert.equal(result.candidates.length,2);
+  assert.deepEqual(await args.page.evaluate(()=>window.events),['language-open','language:初始类目','search']);
+});
+
+test('an explicitly offered Chinese catalog remains supported',async t=>{
+  const args=await searchFixture(t,{language:'英文类目',languageOptions:['英文类目','中文类目']});
+  const result=await searchDxmCategoryCatalog({...args,query:'铅笔'});
+  assert.equal(result.language,'中文类目');
+  assert.deepEqual(await args.page.evaluate(()=>window.events),['language-open','language:中文类目','search']);
+});
+
+test('missing or ambiguous language options fail clearly before searching or saving',async t=>{
+  const args=await searchFixture(t,{language:'英文类目',languageOptions:['英文类目']});
+  await assert.rejects(searchDxmCategoryCatalog({...args,query:'铅笔'}),/没有唯一可用的中文\/初始类目选项/);
+  assert.deepEqual(await args.page.evaluate(()=>({searches:window.searches,saves:window.saves,selected:window.selected})),{searches:[],saves:0,selected:[]});
+  await args.page.evaluate(()=>{document.querySelector('#language-list').insertAdjacentHTML('afterend','<div class="ant-select-item-option-content">初始类目</div><div class="ant-select-item-option-content">初始类目</div>');});
+  await assert.rejects(searchDxmCategoryCatalog({...args,query:'铅笔'}),/没有唯一可用的中文\/初始类目选项/);
 });
 
 test('search apply restores the query and selects exactly the confirmed full path without saving',async t=>{
@@ -111,6 +163,48 @@ test('search apply restores the query and selects exactly the confirmed full pat
   const result=await applyDxmSearchedCategory({...args,query:catalog.query,category:catalog.candidates[1]});
   assert.equal(result.selected,true);assert.equal(result.dialogClosed,true);assert.equal(result.requiresReadback,true);assert.deepEqual(result.path,catalog.candidates[1].path);
   assert.deepEqual(await args.page.evaluate(()=>({selected:window.selected,saves:window.saves,searches:window.searches})),{selected:[pencilB],saves:0,searches:['铅笔','铅笔']});
+});
+
+test('search apply confirms a matching selected tree exactly once without saving',async t=>{
+  const args=await confirmationTreeFixture(t),catalog=await searchDxmCategoryCatalog({...args,query:'铅笔'});
+  const result=await applyDxmSearchedCategory({...args,query:catalog.query,category:catalog.candidates[0]});
+  assert.equal(result.selected,true);assert.equal(result.dialogClosed,true);assert.equal(result.requiresReadback,true);
+  assert.deepEqual(result.path,catalog.candidates[0].path);assert.equal(args.confirmAttempts.length,1);
+  assert.deepEqual(await args.page.evaluate(()=>({selected:window.selected,confirms:window.confirms,saves:window.saves})),{selected:[pencilA],confirms:1,saves:0});
+});
+
+for(const [name,options] of [
+  ['the same leaf under different parents',{path:splitDxmSearchedCategoryPath(pencilB)}],
+  ['a disabled confirmation button',{disabled:true}],
+  ['results still visible alongside an apparently matching tree',{keepSearchResults:true}],
+])test('search apply does not confirm '+name,async t=>{
+  const args=await confirmationTreeFixture(t,options),catalog=await searchDxmCategoryCatalog({...args,query:'铅笔'});
+  await assert.rejects(applyDxmSearchedCategory({...args,query:catalog.query,category:catalog.candidates[0]}));
+  assert.equal(args.confirmAttempts.length,0);
+  assert.deepEqual(await args.page.evaluate(()=>({selected:window.selected,confirms:window.confirms,saves:window.saves})),{selected:[pencilA],confirms:0,saves:0});
+});
+
+test('a confirmation click with no observed closure is never retried or reported selected',async t=>{
+  const args=await confirmationTreeFixture(t,{closeAfterConfirm:false}),catalog=await searchDxmCategoryCatalog({...args,query:'铅笔'});
+  await assert.rejects(applyDxmSearchedCategory({...args,query:catalog.query,category:catalog.candidates[0]}));
+  assert.equal(args.confirmAttempts.length,1);
+  assert.deepEqual(await args.page.evaluate(()=>({selected:window.selected,confirms:window.confirms,saves:window.saves})),{selected:[pencilA],confirms:1,saves:0});
+  assert.notEqual(await args.page.evaluate(readDxmCategorySearch,{expected}),null);
+});
+
+for(const mode of ['account change','pause'])test('search apply stops before footer confirmation after '+mode,async t=>{
+  const args=await confirmationTreeFixture(t),catalog=await searchDxmCategoryCatalog({...args,query:'铅笔'}),point=args.point;
+  let stopped=false;
+  args.point=async locator=>{
+    await point(locator);
+    if(locator.selector?.includes('.search-result-item')){
+      if(mode==='pause')stopped=true;
+      else await args.page.locator('.user-name').evaluate(node=>node.textContent='different-account');
+    }
+  };
+  await assert.rejects(applyDxmSearchedCategory({...args,query:catalog.query,category:catalog.candidates[0],isStopped:()=>stopped}),mode==='pause'?/已暂停/:/账号发生变化/);
+  assert.equal(args.confirmAttempts.length,0);
+  assert.deepEqual(await args.page.evaluate(()=>({selected:window.selected,confirms:window.confirms,saves:window.saves})),{selected:[pencilA],confirms:0,saves:0});
 });
 
 test('observed real IDs disambiguate identical full paths, while unidentifiable duplicates are excluded',async t=>{
